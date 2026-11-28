@@ -11,9 +11,10 @@ import {
   type SessionRelayAnswer
 } from '@shared/all/domains/sessionRelay';
 import { RUNNER_VAULT_BACKUP_DIR } from '@shared/all/helpers/runnerVaultBackup';
-import type {
-  HypervisorHost,
-  HypervisorRemote
+import {
+  holderOf,
+  type HypervisorHost,
+  type HypervisorRemote
 } from '@shared/all/helpers/board-agent-core/session-hypervisor';
 import type {
   RunnerSessionsReport,
@@ -147,7 +148,8 @@ export function sessionsReport(
         title: s.title.slice(0, 200),
         state: s.state,
         mode: s.mode,
-        card: s.cardId
+        card: s.cardId,
+        holder: holderOf(s.startedBy ?? host.owner())
       }))
     })),
     offers,

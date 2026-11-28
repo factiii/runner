@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
+import { isSecondRunner } from '@shared/all/helpers/board-agent-core/runner-dir';
 import { isRunnerBehind } from '@shared/all/helpers/runningJobs';
 
 import { RELEASE_PUBLIC_KEY, verifyReleaseSignature } from './releaseKey';
@@ -323,7 +324,7 @@ function installedPackageDir(): string | null {
  *  out (or this runner updates with Factiii Desktop). For the automatic
  *  update's check; `installLatest` looks again itself. */
 export async function latestAvailable(): Promise<string | null> {
-  if (process.env.FACTIII_BUNDLED_RUNNER === '1') return null;
+  if (process.env.FACTIII_BUNDLED_RUNNER === '1' || isSecondRunner()) return null;
   const current = currentVersion();
   const npmLatest = publishedLatest();
   const github = await githubLatestRelease();
@@ -358,6 +359,11 @@ export async function installLatest(
   // beside it that nothing runs.
   if (process.env.FACTIII_BUNDLED_RUNNER === '1') {
     console.error('[update] this runner ships inside Factiii Desktop and updates with the app.');
+    return false;
+  }
+  // `npm install -g` would replace the package the main runner runs from.
+  if (isSecondRunner()) {
+    console.error('[update] a second runner never updates the machine\'s global package.');
     return false;
   }
   // Only ever forward. A release unpublished from npm stays "latest" in the

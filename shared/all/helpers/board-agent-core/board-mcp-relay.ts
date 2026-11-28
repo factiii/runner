@@ -69,7 +69,7 @@ const idOf = (value: Loose): JsonRpcId | null =>
  * its blank line is in. Nothing waits for the end of the stream: a tool call
  * that reports progress shows it while it runs.
  */
-async function readSse(
+export async function readSse(
   body: ReadableStream<Uint8Array>,
   onData: (data: string) => void
 ): Promise<void> {

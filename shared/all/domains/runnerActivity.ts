@@ -82,6 +82,9 @@ export type RunnerJob = {
   error: string | null;
   /** A Vault job's count of items (files tagged). Null when not counted. */
   items: number | null;
+  /** How far along, 0 to 1, for a job that knows (a recording moved or
+   *  cut). Absent or null when it does not. */
+  progress?: number | null;
   /** A Vault job: metadata only, no log, no text. */
   vault: boolean;
   /** A terminal session's board and card: the row opens it. */
@@ -167,11 +170,15 @@ export const RUNNER_JOB_STATUS_LABELS: Record<RunnerJobStatus, string> = {
   stopped: 'Stopped'
 };
 
-/** The row's right side: how long, how it ended, its items, who stopped it. */
+/** The row's right side: how long, how far, how it ended, its items, who
+ *  stopped it. */
 export function runnerJobTail(job: RunnerJob, now: number): string {
   return [
     runnerJobDuration(job, now),
     job.status === 'running' ? null : RUNNER_JOB_STATUS_LABELS[job.status],
+    job.status === 'running' && typeof job.progress === 'number'
+      ? `${Math.floor(job.progress * 100)}%`
+      : null,
     job.items !== null
       ? `${job.items} item${job.items === 1 ? '' : 's'}`
       : null,

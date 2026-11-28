@@ -4,6 +4,7 @@ import { basename, dirname, join } from 'path';
 import { z } from 'zod';
 
 import type {
+  HeldSessionMessage,
   BoardAgentActionMap,
   PendingDangerousApproval,
   RepoDefaults,
@@ -34,7 +35,7 @@ import {
   teardownSession
 } from '../card-ai/card-session';
 import { ClaudeModeEngine } from '../card-ai/claude-mode';
-import type { ChatPane } from '../terminal-ai/chatCli';
+import { CHAT_CLIS, type ChatPane } from '../terminal-ai/chatCli';
 import { listConversations } from '../terminal-ai/chatHistory';
 import { ChatRuns } from '../terminal-ai/chatRun';
 import { pasteIntoAgent, terminalInterrupt } from '../terminal-ai/chatTerminal';
@@ -193,7 +194,8 @@ import type {
 import {
   answerSessionOp,
   type HypervisorBoard,
-  type HypervisorSession
+  type HypervisorSession,
+  sameHolder
 } from './session-hypervisor';
 import { SessionInbox } from './session-inbox';
 import { SimulatorStore } from './simulator-store';
@@ -381,6 +383,14 @@ const SEND_WHEN_READY_MS = 10 * 60_000;
 const SEND_WHEN_READY_POLL_MS = 1000;
 
 /** A terminal session's state as list_sessions says it. */
+/** A tab's agent state as the session tools word it. */
+const AGENT_STATE_WORDS = {
+  working: 'working',
+  idle: 'idle',
+  blocked: 'needs you',
+  unreported: 'unreported'
+} as const;
+
 function hypervisorState(
   s: BaseSession,
   chatRunning: boolean
@@ -449,6 +459,9 @@ const SECRETS_STORE_WRITES: ReadonlySet<string> = new Set([
   'secretsImportBackupApply',
   'secretsInboxAnswer'
 ]);
+
+/** How much of a held message the holder's rail shows. */
+const HELD_MESSAGE_PREVIEW = 1000;
 
 /** How often each session's IDE checks where its agent is working. */
 const WORK_PATH_POLL_MS = 5000;
@@ -552,6 +565,7 @@ export class BoardAgentEngine {
       // Claude is in a tab.
       onHold: (id, hold) => this.terminal.setChatHold(id, hold),
       codexAccess: () => this.core.codexAccess(),
+      holderRole: (id) => this.terminal.get(id)?.startedBy?.role ?? 'owner',
       // The session's CLI: its chat runs that one (chatCli.ts).
       provider: (id) => this.terminal.get(id)?.provider
     });
@@ -574,15 +588,21 @@ export class BoardAgentEngine {
         return target ? this.chatRuns.cli(id).findPane(target, id) : null;
       },
       neverPrompted: (id, pane) => this.neverPrompted(id, pane),
-      paste: async (id, pane, text) => {
+      agent: (id, paneId) =>
+        this.terminal.agents(id).find((a) => a.paneId === paneId) ?? null,
+      paste: async (id, paneId, text) => {
         const target = this.getCardTarget(id);
         if (!target) throw new Error('The session is gone.');
-        await pasteIntoAgent(target, pane.paneId, text);
+        await pasteIntoAgent(target, paneId, text);
       },
       chatSend: (id, text) => this.chatRuns.send(id, text)
     });
     this.sessionInbox = new SessionInbox({
-      deliver: (id, text) => inboxDeliverer.deliver(id, text)
+      deliver: (id, text, paneId) => inboxDeliverer.deliver(id, text, paneId),
+      // One that waited for approval leaves the holder's rail.
+      onSettled: (entry) => {
+        if (entry.approvalFrom) this.emitHeldMessages(entry.postId);
+      }
     });
     this.scratchpad = new ScratchpadStore(
       () => this.core.target(),
@@ -3132,6 +3152,11 @@ export class BoardAgentEngine {
   bareGitAct(p: BoardAgentActionMap['bareGitAct']['payload']) {
     return this.terminal.bareGitAct(p);
   }
+  bareGitPullRequests(
+    p: BoardAgentActionMap['bareGitPullRequests']['payload']
+  ) {
+    return this.terminal.bareGitPullRequests(p);
+  }
   bareListProcesses(p: BoardAgentActionMap['bareListProcesses']['payload']) {
     return this.terminal.bareListProcesses(p);
   }
@@ -3672,6 +3697,62 @@ export class BoardAgentEngine {
     return this.owner(String(postId))?.get(String(postId))?.startedBy;
   }
 
+  /** Messages from other people's sessions that wait for this session's
+   *  holder, with the start of each. The daemon sends these to the holder
+   *  only. */
+  heldMessages(postId: string): HeldSessionMessage[] {
+    return this.sessionInbox.pending(String(postId)).flatMap((e) => {
+      if (!e.approvalFrom) return [];
+      // The body: the row already names the sender the header would.
+      const body = e.text.slice(e.text.indexOf('\n\n') + 2);
+      return [
+        {
+          id: e.id,
+          fromName: e.approvalFrom.name,
+          fromUserId: e.approvalFrom.userId,
+          preview: body.slice(0, HELD_MESSAGE_PREVIEW),
+          length: body.length,
+          at: e.at
+        }
+      ];
+    });
+  }
+
+  private emitHeldMessages(postId: string): void {
+    const session = this.terminal.get(postId);
+    if (session) this.emitter.emitSessionUpdate(session);
+  }
+
+  /** The person holding the session approves or declines a message from
+   *  another person's session. */
+  async sessionMessageAnswer(
+    {
+      postId,
+      messageId,
+      approve
+    }: BoardAgentActionMap['sessionMessageAnswer']['payload'],
+    ctx: ActionContext
+  ): Promise<BoardAgentActionMap['sessionMessageAnswer']['result']> {
+    const id = String(postId);
+    const holder: SessionStarter = this.sessionStarter(id) ?? {
+      userId: '',
+      name: '',
+      role: 'owner'
+    };
+    if (!sameHolder(starterOf(ctx), holder)) {
+      throw new Error('Only the person holding this session can answer this.');
+    }
+    // Checked against this session: the holder answers only for their own.
+    if (
+      !this.sessionInbox.pending(id).some((e) => e.id === messageId) ||
+      !(await this.sessionInbox.answer(messageId, approve))
+    ) {
+      throw new Error('That message is no longer waiting.');
+    }
+    this.emitHeldMessages(id);
+    return { approved: approve };
+  }
+
   /** The runner whose session started this one through the server's relay
    *  (BaseSession.startedByRunner), for Activity's "started by <runner>". */
   sessionStartedByRunner(postId: string): string | undefined {
@@ -3858,6 +3939,12 @@ export class BoardAgentEngine {
         mode: code ? 'Code' : 'Chat',
         cardId: sessionCardId(s),
         worktree: code ? s.workspacePath : '',
+        agents: this.terminal.agents(s.postId).map((a) => ({
+          tab: a.tab,
+          paneId: a.paneId,
+          state: AGENT_STATE_WORDS[a.state ?? 'unreported'],
+          doing: a.line
+        })),
         startedBy: s.startedBy,
         startedVia: s.startedVia,
         startedByRunner: s.startedByRunner
@@ -3903,24 +3990,47 @@ export class BoardAgentEngine {
       },
       message: async (id, text, opts) => {
         const entry = await this.sessionInbox.add(id, text, opts);
+        if (entry.approvalFrom) this.emitHeldMessages(id);
         return {
           id: entry.id,
-          // Just added: never `cancelled` yet.
-          state: entry.state === 'cancelled' ? 'failed' : entry.state,
+          // Just added: never `cancelled` or `declined` yet.
+          state:
+            entry.state === 'cancelled' || entry.state === 'declined'
+              ? 'failed'
+              : entry.state,
           hold: entry.hold
         };
       },
       cancel: (messageId, from) => this.sessionInbox.cancel(messageId, from),
       waiting: (id) => this.sessionInbox.pending(id).length,
       hold: (id) => this.sessionInbox.pending(id)[0]?.hold,
-      transcript: async (id) =>
-        (
-          await this.bareChatTranscript({
-            postId: id,
-            sessionId: '',
-            offset: 0
-          })
-        ).events,
+      transcript: async (id, paneId) => {
+        if (!paneId) {
+          return (
+            await this.bareChatTranscript({
+              postId: id,
+              sessionId: '',
+              offset: 0
+            })
+          ).events;
+        }
+        // One tab's agent. Claude records which pane it runs in; Codex does
+        // not, so a Codex tab has no transcript of its own to read.
+        const target = this.getCardTarget(id);
+        if (!target) return [];
+        return (
+          await readChatTranscript(
+            target,
+            id,
+            target.paths.workspace,
+            '',
+            0,
+            undefined,
+            CHAT_CLIS.claude,
+            paneId
+          )
+        ).events;
+      },
       work: async (id) => {
         const session = this.terminal.get(id);
         if (!session || !isWorktreeSession(session, this.core.target())) {
@@ -4786,6 +4896,11 @@ export class BoardAgentEngine {
       case 'cardFeedback':
         this.cardFeedback(payload as { postId: string; feedback: string });
         return undefined as BoardAgentActionMap[A]['result'];
+      case 'sessionMessageAnswer':
+        return (await this.sessionMessageAnswer(
+          payload as BoardAgentActionMap['sessionMessageAnswer']['payload'],
+          ctx
+        )) as BoardAgentActionMap[A]['result'];
       case 'cardKill':
         await this.cardKill(payload as { postId: string });
         return undefined as BoardAgentActionMap[A]['result'];
@@ -4871,6 +4986,10 @@ export class BoardAgentEngine {
       case 'bareGitAct':
         return (await this.bareGitAct(
           payload as BoardAgentActionMap['bareGitAct']['payload']
+        )) as BoardAgentActionMap[A]['result'];
+      case 'bareGitPullRequests':
+        return (await this.bareGitPullRequests(
+          payload as BoardAgentActionMap['bareGitPullRequests']['payload']
         )) as BoardAgentActionMap[A]['result'];
       case 'bareListProcesses':
         return (await this.bareListProcesses(

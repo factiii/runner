@@ -1,7 +1,7 @@
 import type { RunnerJobTargetWait } from '../../domains/electron';
 
-// Cross-board waits on a job's `target` (.specs/runner-secrets-gate.md "One
-// job at a time per space"). Each board already runs its own jobs one at a
+// Cross-board waits on a job's `target` (.specs/runner-secrets-gate.md
+// "Targets"). Each board already runs its own jobs one at a
 // time; a job that names a target (say "factiii-server") also waits while a
 // job with the same target runs on ANY board of this runner, so two boards
 // cannot deploy the same production app at once. FIFO per target. In memory

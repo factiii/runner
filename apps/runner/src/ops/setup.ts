@@ -1,6 +1,7 @@
+import { type OpsIdentity, opsTargetRefusal, PROD_OPS } from '@shared/all/helpers/board-agent-core/ops-identity';
+
 import { BOARD_SLUG } from './protocol';
 import { opsServicePlist } from './servers';
-import { OPS_GROUP, OPS_USER } from './settings';
 
 // The setup / repair script for the one OS admin prompt (.specs/ops-user.md,
 // "Setup and repair"). Printed by `factiii-runner ops setup-script`, read by
@@ -43,19 +44,25 @@ export type MacMigration = {
   app?: string;
 };
 
-function migrationBlock(home: string, m: MacMigration): string {
+function migrationBlock(home: string, m: MacMigration, id: OpsIdentity): string {
   const boards = m.boards.map((slug) => {
     if (!BOARD_SLUG.test(slug)) throw new Error(`not a board name: ${slug}`);
     return slug;
   });
-  const own = `${OPS_USER}:${OPS_USER}`;
+  // Dev only: root copies from here, so a planted link must not aim it at the
+  // real ops user's store.
+  const guardLinks = (paths: string[]) =>
+    id === PROD_OPS
+      ? ''
+      : `for p in ${paths.join(' ')}; do [ ! -L "$p" ] || { echo "Refusing a link: $p" >&2; exit 1; }; done\n`;
+  const own = `${id.user}:${id.user}`;
   // Valid JSON, and so never the heredoc's end word on a line of its own.
   const config = JSON.stringify(JSON.parse(m.config) as unknown, null, 2);
   const perBoard = boards
     .map(
-      (slug) => `install -d -o ${OPS_USER} -g ${OPS_USER} -m 0700 ${home}/boards/${slug}
+      (slug) => `${guardLinks([`"$STAGE/boards/${slug}"`, `"$RUNNER_DIR/${slug}"`, `"$RUNNER_DIR/${slug}/secrets"`])}install -d -o ${id.user} -g ${id.user} -m 0700 ${home}/boards/${slug}
 if [ -f "$STAGE/boards/${slug}/github-token" ] && [ ! -L "$STAGE/boards/${slug}/github-token" ]; then
-  install -o ${OPS_USER} -g ${OPS_USER} -m 0600 "$STAGE/boards/${slug}/github-token" ${home}/boards/${slug}/github-token
+  install -o ${id.user} -g ${id.user} -m 0600 "$STAGE/boards/${slug}/github-token" ${home}/boards/${slug}/github-token
 fi
 if [ ! -f ${home}/boards/${slug}/secrets/age-identity.enc ] && [ -f "$RUNNER_DIR/${slug}/secrets/age-identity.enc" ]; then
   echo "Copying the ${slug} store"
@@ -69,10 +76,10 @@ fi`
   const app = m.app
     ? `
 # The app the ops service runs from: the ops user's, so the normal user (and
-# the AI) cannot change what runs as factiii-ops.
+# the AI) cannot change what runs as ${id.user}.
 APP=${sq(m.app)}
-if [ -d "$APP" ]; then
-  chown -R ${OPS_USER}:wheel "$APP"
+if [ -d "$APP" ]${id === PROD_OPS ? '' : ' && [ ! -L "$APP" ]'}; then
+  chown -R ${id.user}:wheel "$APP"
   chmod -R go-w "$APP"
 fi
 `
@@ -83,7 +90,7 @@ fi
 # has run on the ops half).
 STAGE=${sq(m.stageDir)}
 RUNNER_DIR=${sq(m.runnerDir)}
-cat > ${home}/ops-config.json <<'OPSCONFIG'
+${guardLinks(['"$STAGE"', '"$STAGE/boards"', '"$RUNNER_DIR"'])}cat > ${home}/ops-config.json <<'OPSCONFIG'
 ${config}
 OPSCONFIG
 chown ${own} ${home}/ops-config.json
@@ -100,14 +107,16 @@ ${app}`;
  *  reach prod with it. Made once, kept on repair; prod accepts it after the
  *  prod-authorize-ops-key job. A planted link is refused, since chown and
  *  chmod as root would follow it. */
-export function opsSshKeyBlock(home: string): string {
-  const own = `${OPS_USER}:${OPS_USER}`;
+export function opsSshKeyBlock(home: string, id: OpsIdentity = PROD_OPS): string {
+  // Factiii Dev's ops user never holds a way into production.
+  if (!id.prodSsh) return '';
+  const own = `${id.user}:${id.user}`;
   const key = `${home}/.ssh/prod_ed25519`;
   return `
-# The ops user's SSH key for prod. Only ${OPS_USER} can read it.
+# The ops user's SSH key for prod. Only ${id.user} can read it.
 [ ! -L ${home}/.ssh ] && [ ! -L ${key} ] && [ ! -L ${key}.pub ] || { echo "Refusing a link in ${home}/.ssh" >&2; exit 1; }
-install -d -o ${OPS_USER} -g ${OPS_USER} -m 0700 ${home}/.ssh
-[ -f ${key} ] || ssh-keygen -q -t ed25519 -N '' -C '${OPS_USER} prod' -f ${key}
+install -d -o ${id.user} -g ${id.user} -m 0700 ${home}/.ssh
+[ -f ${key} ] || ssh-keygen -q -t ed25519 -N '' -C '${id.user} prod' -f ${key}
 chown ${own} ${key} ${key}.pub
 chmod 0600 ${key}
 chmod 0644 ${key}.pub
@@ -161,13 +170,19 @@ export function macSetupScript(opts: {
   migrate?: MacMigration;
   /** Also make the runner's own account (its name is then `user`). */
   account?: { name: string; fullName: string };
+  identity?: OpsIdentity;
 }): string {
+  const id = opts.identity ?? PROD_OPS;
+  // Factiii Dev has no account of its own: that one is the real runner's.
+  if (id !== PROD_OPS && opts.account) throw new Error(`${id.user} makes no account.`);
+  const refusal = opsTargetRefusal(id, { home: opts.opsHome, run: opts.runDir, user: opts.user, app: opts.migrate?.app }, 'darwin');
+  if (refusal) throw new Error(refusal);
   const user = checked('user', opts.user);
   const accountBlock = opts.account ? macAccountBlock(opts.account) : '';
   const home = checked('ops home', opts.opsHome);
   const run = checked('run dir', opts.runDir);
-  const plist = opsServicePlist({ opsHome: home, program: opts.serveProgram, env: opts.serveEnv });
-  const migration = opts.migrate ? migrationBlock(home, opts.migrate) : '';
+  const plist = opsServicePlist({ opsHome: home, program: opts.serveProgram, env: opts.serveEnv, identity: id });
+  const migration = opts.migrate ? migrationBlock(home, opts.migrate, id) : '';
   return `#!/bin/sh
 # Factiii ops user: setup and repair (.specs/ops-user.md). Run once with
 # admin rights:  sudo sh ops-setup.sh
@@ -175,71 +190,71 @@ set -eu
 [ "$(id -u)" = 0 ] || { echo "Run with sudo." >&2; exit 1; }
 
 free_id() {  # first id in 400-499 used by no user and no group
-  for id in $(seq 461 499); do
+  for id in $(seq ${id.firstId} ${id.lastId}); do
     dscl . -list /Users UniqueID | awk '{print $2}' | grep -qx "$id" && continue
     dscl . -list /Groups PrimaryGroupID | awk '{print $2}' | grep -qx "$id" && continue
     echo "$id"; return
   done
-  echo "No free id in 461-499" >&2; exit 1
+  echo "No free id in ${id.firstId}-${id.lastId}" >&2; exit 1
 }
 
-# Group factiii-ops (the user's own) and the user, hidden, no login.
-if ! dscl . -read /Users/${OPS_USER} >/dev/null 2>&1; then
+# Group ${id.user} (the user's own) and the user, hidden, no login.
+if ! dscl . -read /Users/${id.user} >/dev/null 2>&1; then
   ID=$(free_id)
-  dscl . -create /Groups/${OPS_USER}
-  dscl . -create /Groups/${OPS_USER} PrimaryGroupID "$ID"
-  dscl . -create /Groups/${OPS_USER} RealName "Factiii Ops"
-  dscl . -create /Users/${OPS_USER}
-  dscl . -create /Users/${OPS_USER} UniqueID "$ID"
-  dscl . -create /Users/${OPS_USER} PrimaryGroupID "$ID"
-  dscl . -create /Users/${OPS_USER} RealName "Factiii Ops"
-  dscl . -create /Users/${OPS_USER} UserShell /usr/bin/false
-  dscl . -create /Users/${OPS_USER} NFSHomeDirectory ${home}
-  dscl . -create /Users/${OPS_USER} Password '*'
-  dscl . -create /Users/${OPS_USER} IsHidden 1
+  dscl . -create /Groups/${id.user}
+  dscl . -create /Groups/${id.user} PrimaryGroupID "$ID"
+  dscl . -create /Groups/${id.user} RealName "${id.realName}"
+  dscl . -create /Users/${id.user}
+  dscl . -create /Users/${id.user} UniqueID "$ID"
+  dscl . -create /Users/${id.user} PrimaryGroupID "$ID"
+  dscl . -create /Users/${id.user} RealName "${id.realName}"
+  dscl . -create /Users/${id.user} UserShell /usr/bin/false
+  dscl . -create /Users/${id.user} NFSHomeDirectory ${home}
+  dscl . -create /Users/${id.user} Password '*'
+  dscl . -create /Users/${id.user} IsHidden 1
 fi
 
 ${accountBlock}
-# Group factiii: who may reach the socket. The normal user only.
-if ! dscl . -read /Groups/${OPS_GROUP} >/dev/null 2>&1; then
+# Group ${id.group}: who may reach the socket. The normal user only.
+if ! dscl . -read /Groups/${id.group} >/dev/null 2>&1; then
   GID=$(free_id)
-  dscl . -create /Groups/${OPS_GROUP}
-  dscl . -create /Groups/${OPS_GROUP} PrimaryGroupID "$GID"
-  dscl . -create /Groups/${OPS_GROUP} RealName "Factiii runner"
+  dscl . -create /Groups/${id.group}
+  dscl . -create /Groups/${id.group} PrimaryGroupID "$GID"
+  dscl . -create /Groups/${id.group} RealName "${id.groupRealName}"
 fi
-dseditgroup -o edit -a ${user} -t user ${OPS_GROUP}
+dseditgroup -o edit -a ${user} -t user ${id.group}
 # So the new membership is resolved now, not at the next login.
 dscacheutil -flushcache || true
 
 # Dirs, owners, modes (the table in the spec).
-install -d -o ${OPS_USER} -g ${OPS_USER} -m 0700 ${home} ${home}/boards ${home}/repos ${home}/servers ${home}/logs
-install -d -o ${OPS_USER} -g ${OPS_GROUP} -m 0750 ${run} ${run}/boards
-install -d -o ${OPS_USER} -g ${OPS_GROUP} -m 1730 ${run}/peer
-chown ${OPS_USER}:${OPS_USER} ${home}
+install -d -o ${id.user} -g ${id.user} -m 0700 ${home} ${home}/boards ${home}/repos ${home}/servers ${home}/logs
+install -d -o ${id.user} -g ${id.group} -m 0750 ${run} ${run}/boards
+install -d -o ${id.user} -g ${id.group} -m 1730 ${run}/peer
+chown ${id.user}:${id.user} ${home}
 chmod 0700 ${home}
-chown ${OPS_USER}:${OPS_GROUP} ${run} ${run}/boards ${run}/peer
+chown ${id.user}:${id.group} ${run} ${run}/boards ${run}/peer
 chmod 0750 ${run} ${run}/boards
 chmod 1730 ${run}/peer
-${opsSshKeyBlock(home)}${migration}
+${opsSshKeyBlock(home, id)}${migration}
 # The ops service.
-cat > /Library/LaunchDaemons/com.factiii.ops.plist <<'PLIST'
+cat > /Library/LaunchDaemons/${id.label}.plist <<'PLIST'
 ${plist}PLIST
-chown root:wheel /Library/LaunchDaemons/com.factiii.ops.plist
-chmod 0644 /Library/LaunchDaemons/com.factiii.ops.plist
+chown root:wheel /Library/LaunchDaemons/${id.label}.plist
+chmod 0644 /Library/LaunchDaemons/${id.label}.plist
 # bootout returns before launchd has torn the old service down, and a
 # bootstrap in that window fails with "5: Input/output error" (Repair on a
 # running service). Wait for it to go, then retry the bootstrap briefly.
-launchctl bootout system/com.factiii.ops 2>/dev/null || true
+launchctl bootout system/${id.label} 2>/dev/null || true
 i=0
-while launchctl print system/com.factiii.ops >/dev/null 2>&1 && [ $i -lt 20 ]; do sleep 0.5; i=$((i+1)); done
+while launchctl print system/${id.label} >/dev/null 2>&1 && [ $i -lt 20 ]; do sleep 0.5; i=$((i+1)); done
 i=0
-until launchctl bootstrap system /Library/LaunchDaemons/com.factiii.ops.plist; do
+until launchctl bootstrap system /Library/LaunchDaemons/${id.label}.plist; do
   i=$((i+1))
   [ $i -ge 5 ] && { echo "Could not start the ops service (launchctl bootstrap)." >&2; exit 1; }
   sleep 1
 done
 
-echo "Done. Log out and back in so ${user} is in group ${OPS_GROUP}."
+echo "Done. Log out and back in so ${user} is in group ${id.group}."
 `;
 }
 
@@ -247,7 +262,13 @@ export function linuxSetupScript(opts: {
   user: string;
   opsHome: string;
   serveProgram: string[];
+  identity?: OpsIdentity;
+  /** The run dir, checked for Factiii Dev. */
+  runDir?: string;
 }): string {
+  const id = opts.identity ?? PROD_OPS;
+  const refusal = opsTargetRefusal(id, { home: opts.opsHome, run: opts.runDir ?? '', user: opts.user }, 'linux');
+  if (refusal) throw new Error(refusal);
   const user = checked('user', opts.user);
   const home = checked('ops home', opts.opsHome);
   const exec = opts.serveProgram.map((a) => checked('program', a)).join(' ');
@@ -255,24 +276,24 @@ export function linuxSetupScript(opts: {
 # Factiii ops user: setup and repair (.specs/ops-user.md). sudo sh ops-setup.sh
 set -eu
 [ "$(id -u)" = 0 ] || { echo "Run with sudo." >&2; exit 1; }
-getent group ${OPS_GROUP} >/dev/null || groupadd --system ${OPS_GROUP}
-id ${OPS_USER} >/dev/null 2>&1 || useradd --system --home-dir ${home} --shell /usr/sbin/nologin --user-group ${OPS_USER}
-usermod -aG ${OPS_GROUP} ${user}
-install -d -o ${OPS_USER} -g ${OPS_USER} -m 0700 ${home} ${home}/boards ${home}/repos ${home}/servers ${home}/logs
-${opsSshKeyBlock(home)}cat > /etc/systemd/system/factiii-ops.service <<'UNIT'
+getent group ${id.group} >/dev/null || groupadd --system ${id.group}
+id ${id.user} >/dev/null 2>&1 || useradd --system --home-dir ${home} --shell /usr/sbin/nologin --user-group ${id.user}
+usermod -aG ${id.group} ${user}
+install -d -o ${id.user} -g ${id.user} -m 0700 ${home} ${home}/boards ${home}/repos ${home}/servers ${home}/logs
+${opsSshKeyBlock(home, id)}cat > /etc/systemd/system/${id.user}.service <<'UNIT'
 [Unit]
 Description=Factiii ops user: secrets, jobs, servers
 After=network-online.target
 
 [Service]
-User=${OPS_USER}
-Group=${OPS_GROUP}
+User=${id.user}
+Group=${id.group}
 ExecStart=${exec}
 Environment=HOME=${home}
 Environment=SHELL=/bin/bash
-RuntimeDirectory=factiii-ops
+RuntimeDirectory=${id.user}
 RuntimeDirectoryMode=0750
-StateDirectory=factiii-ops
+StateDirectory=${id.user}
 UMask=0077
 Restart=always
 RestartSec=10
@@ -285,7 +306,7 @@ ReadWritePaths=${home}
 WantedBy=multi-user.target
 UNIT
 systemctl daemon-reload
-systemctl enable --now factiii-ops.service
-echo "Done. Log out and back in so ${user} is in group ${OPS_GROUP}."
+systemctl enable --now ${id.user}.service
+echo "Done. Log out and back in so ${user} is in group ${id.group}."
 `;
 }

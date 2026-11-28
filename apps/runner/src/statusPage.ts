@@ -3,6 +3,10 @@ import os from 'node:os';
 import path from 'node:path';
 
 import { toolDirs } from '@shared/all/helpers/board-agent-core/host-env';
+import {
+  isSecondRunner,
+  SECOND_RUNNER_REFUSAL
+} from '@shared/all/helpers/board-agent-core/runner-dir';
 import type { RunnerHealthLevel } from '@shared/all/domains/electron';
 
 import { CONFIG_DIR } from './paths';
@@ -27,6 +31,8 @@ const TAILNET_EVERY_MS = 10 * 60_000;
 const TIMEOUT_MS = 10_000;
 
 export function readStatusPage(): StatusPageConfig | null {
+  // The page watches the real runners: a second one never reports there.
+  if (isSecondRunner()) return null;
   const saved = readBootJson<Partial<StatusPageConfig>>(FILE);
   return saved?.url && saved.token
     ? { url: saved.url, token: saved.token }
@@ -101,6 +107,7 @@ export async function sendBeat(
     tailnet?: Tailnet | null;
   }
 ): Promise<number> {
+  if (isSecondRunner()) throw new Error(SECOND_RUNNER_REFUSAL);
   const res = await fetch(heartbeatUrl(config.url), {
     method: 'POST',
     headers: {

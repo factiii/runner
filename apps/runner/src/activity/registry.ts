@@ -65,6 +65,8 @@ export type JobHandle = {
   log(text: string): void;
   setEngine(engine: RunnerJobEngine | null): void;
   setItems(items: number): void;
+  /** How far along, 0 to 1 (runnerJobTail shows it). */
+  setProgress(progress: number): void;
   /** Close it. A job stopped from Activity ends `stopped` whatever this
    *  says. Safe to call twice. */
   end(status: 'done' | 'failed', error?: string): void;
@@ -148,6 +150,10 @@ export class JobRegistry {
       setItems: (items) => {
         const entry = this.live.get(id);
         if (entry && Number.isFinite(items)) entry.job = { ...entry.job, items: Math.max(0, Math.floor(items)) };
+      },
+      setProgress: (progress) => {
+        const entry = this.live.get(id);
+        if (entry && Number.isFinite(progress)) entry.job = { ...entry.job, progress: Math.min(1, Math.max(0, progress)) };
       },
       end: (status, error) => this.end(id, status, error)
     };

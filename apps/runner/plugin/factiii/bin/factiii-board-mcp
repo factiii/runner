@@ -126,7 +126,11 @@ function main() {
         // Proves that FACTIII_SESSION is this session's: the runner sets it
         // with it, and refuses a session id this does not match. Absent from
         // a session older than it, which the session tools then trust less.
-        sessionToken: process.env.FACTIII_SESSION_TOKEN || ''
+        sessionToken: process.env.FACTIII_SESSION_TOKEN || '',
+        // Which of the session's tabs this agent runs in: tmux's own id for
+        // the pane. Several agents can share a session, and this is how
+        // message_session tells them apart. Absent outside tmux.
+        pane: process.env.TMUX_PANE || ''
       })}\n`
     );
   });

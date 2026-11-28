@@ -2,9 +2,11 @@ import type {
   BareGitCommit,
   BareGitFileStatus,
   BareGitPanelInfo,
+  BareGitTrashEntry,
   BareGitUpstream,
   BoardAgentActionMap
 } from '../../domains/electron';
+import { formatBytes } from '../../domains/oakbox';
 
 // Normalising a bareGitStatus answer is identical on web and mobile, and the
 // version skew below is the kind of rule that must not drift between them.
@@ -186,11 +188,9 @@ export function remoteButton(
   return fetch;
 }
 
-/** "Last fetched 5 minutes ago", in GitHub Desktop's words. */
-export function lastFetchedLabel(ms: number, now: number): string {
-  if (!ms) return 'Never fetched';
+/** "5 minutes ago" / "just now", for a time `ms` read against `now`. */
+export function agoLabel(ms: number, now: number): string {
   const seconds = Math.max(0, Math.round((now - ms) / 1000));
-  if (seconds < 60) return 'Last fetched just now';
   const units: [number, string][] = [
     [60 * 60 * 24, 'day'],
     [60 * 60, 'hour'],
@@ -199,10 +199,35 @@ export function lastFetchedLabel(ms: number, now: number): string {
   for (const [size, unit] of units) {
     if (seconds >= size) {
       const n = Math.floor(seconds / size);
-      return `Last fetched ${n} ${unit}${n === 1 ? '' : 's'} ago`;
+      return `${n} ${unit}${n === 1 ? '' : 's'} ago`;
     }
   }
-  return 'Last fetched just now';
+  return 'just now';
+}
+
+/** "Last fetched 5 minutes ago", in GitHub Desktop's words. */
+export function lastFetchedLabel(ms: number, now: number): string {
+  if (!ms) return 'Never fetched';
+  return `Last fetched ${agoLabel(ms, now)}`;
+}
+
+/** A discard that keeps more than this in the trash says so first. */
+export const TRASH_WARN_BYTES = 20_000_000;
+
+/** The line a discard question adds for a large trash copy, '' under the
+ *  threshold. It warns; the discard is still offered. */
+export const trashSizeNote = (bytes: number): string =>
+  bytes > TRASH_WARN_BYTES
+    ? ` This keeps a ${formatBytes(bytes)} copy in the trash for 14 days.`
+    : '';
+
+/** What a trash row says it holds: "a.txt", "a.txt (some lines)",
+ *  "a.txt and 3 more". */
+export function trashLabel(entry: BareGitTrashEntry): string {
+  const first = entry.paths[0] ?? 'Changes';
+  if (entry.lines) return `${first} (some lines)`;
+  const more = entry.paths.length - 1;
+  return more > 0 ? `${first} and ${more} more` : first;
 }
 
 /** A commit message as the commit box holds it: the first line, then the

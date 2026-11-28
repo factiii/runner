@@ -8,6 +8,8 @@ import {
 import net from 'net';
 import path from 'path';
 
+import { isSecondRunner } from './runner-dir';
+
 // Blocks of TCP ports an agent may bind, as $FACTIII_PORTS. Every session
 // (terminal, chat or card) gets a block of its own, and each board one more
 // for shells with no session (board jobs, setup). Two sessions handed the
@@ -134,6 +136,17 @@ function osFreePort(): Promise<number> {
   });
 }
 
+/** A second runner (Factiii Dev) draws from here: below the OS's ephemeral
+ *  range (macOS 49152+, Linux 32768+), which is where the main runner's blocks
+ *  come from. Registries stay per runner, and the main one's is never read or
+ *  rewritten. */
+export const SECOND_RUNNER_PORTS = { min: 20000, max: 29999 };
+
+async function secondRunnerPort(): Promise<number> {
+  const { min, max } = SECOND_RUNNER_PORTS;
+  return min + Math.floor(Math.random() * (max - min + 1));
+}
+
 function canBind(port: number, host: string): Promise<boolean> {
   return new Promise<boolean>((resolve) => {
     const srv = net.createServer();
@@ -158,7 +171,8 @@ async function allocateBlock(
   opts: AllocateOpts = {}
 ): Promise<number[]> {
   const space = path.resolve(spaceDir);
-  const nextPort = opts.nextPort ?? osFreePort;
+  const nextPort =
+    opts.nextPort ?? (isSecondRunner() ? secondRunnerPort : osFreePort);
   const isFree = opts.isFree ?? portIsFree;
   for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {
     const before = readRegistry(spaceDir);

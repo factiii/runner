@@ -4,6 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
 
+import { POSTER_MAX_BYTES, POSTER_MAX_SIDE } from '@shared/all/domains/recordingStore';
 import {
   parseKeyframeTimes,
   planTrim,
@@ -78,12 +79,49 @@ export async function trimRecordingFile(
 /** A private folder for one trim, removed by `done` whatever happened. The
  *  take is in the clear there while ffmpeg reads it (an honest limit for a
  *  Vault recording: seconds to minutes, mode 0700, then removed). */
-export function trimWorkspace(): { source: string; output: string; done: () => void } {
+export function trimWorkspace(): { source: string; output: string; poster: string; done: () => void } {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'factiii-recording-'));
   fs.chmodSync(dir, 0o700);
   return {
     source: path.join(dir, 'take.mp4'),
     output: path.join(dir, 'trimmed.mp4'),
+    poster: path.join(dir, 'poster.jpg'),
     done: () => fs.rmSync(dir, { recursive: true, force: true })
   };
+}
+
+const POSTER_TIMEOUT_MS = 60_000;
+
+/** One JPEG frame from the start of `source`, its longer side at most
+ *  POSTER_MAX_SIDE, as the apps' poster (capturePoster): the frame a Runner
+ *  Cloud post shows on Cloud. Null when it cannot be drawn or is too big. */
+export async function posterFrame(
+  source: string,
+  output: string,
+  tools: FfmpegTools,
+  runner: RunTool = runTool
+): Promise<{ jpeg: string; width: number; height: number } | null> {
+  try {
+    const side = POSTER_MAX_SIDE;
+    await runner(
+      tools.ffmpeg,
+      [
+        '-v', 'error', '-y', '-i', source, '-frames:v', '1',
+        '-vf', `scale='min(${side},iw)':'min(${side},ih)':force_original_aspect_ratio=decrease`,
+        '-q:v', '5', output
+      ],
+      POSTER_TIMEOUT_MS
+    );
+    const size = await runner(
+      tools.ffprobe,
+      ['-v', 'error', '-select_streams', 'v:0', '-show_entries', 'stream=width,height', '-of', 'csv=p=0', output],
+      POSTER_TIMEOUT_MS
+    );
+    const [width, height] = size.trim().split(',').map(Number);
+    const jpeg = fs.readFileSync(output);
+    if (!width || !height || jpeg.length === 0 || jpeg.length > POSTER_MAX_BYTES) return null;
+    return { jpeg: jpeg.toString('base64'), width, height };
+  } catch {
+    return null;
+  }
 }

@@ -24,6 +24,7 @@ import {
   stagePaths,
   unstagePaths
 } from '../board-agent-core/git';
+import { listPullRequests } from '../board-agent-core/git-panel-pulls';
 import type { GitPanelPolicy } from '../board-agent-core/git-panel-write';
 import {
   readFileDiffs,
@@ -37,6 +38,7 @@ import type {
   LogEntry,
   SessionSummary
 } from '../board-agent-core/session';
+import { installInWorktree } from '../board-agent-core/repo-install';
 import { toSummary } from '../board-agent-core/session';
 import type { SpaceCore } from '../board-agent-core/space-core';
 import { worktreeFor } from '../board-agent-core/spacePaths';
@@ -92,7 +94,11 @@ import {
   socketsFor
 } from './processes';
 import type { TerminalSession } from './session';
-import { parseTerminalTabs, TAB_LIST_FORMAT } from './tabNames';
+import {
+  PARENTS_MARK,
+  parseTerminalTabs,
+  TAB_LIST_FORMAT
+} from './tabNames';
 import { restartTerminalSession, tmuxName } from './terminal';
 import type { Subscribe } from './watcher';
 import { WorkspaceWatcher } from './watcher';
@@ -455,6 +461,15 @@ export class TerminalModeEngine implements ModeEngine {
     return agent;
   }
 
+  /** The agents in a session's tabs, lowest tab first, as their hooks last
+   *  reported them. One whose tab tmux no longer names is left out. */
+  agents(postId: string): (PaneAgent & { paneId: string })[] {
+    return [...(this.paneAgents.get(postId) ?? [])]
+      .map(([paneId, agent]) => ({ ...agent, paneId }))
+      .filter((agent) => agent.tab > 0)
+      .sort((a, b) => a.tab - b.tab);
+  }
+
   /** Fold the session's agents into its one state and line, and tell the app
    *  if either moved. With none left — the last one exited
    *  or its tab closed — the row goes idle and keeps its last line. */
@@ -583,6 +598,20 @@ export class TerminalModeEngine implements ModeEngine {
     const session = this.sessions.get(postId);
     // A no-git card runs out of the workspace, which has no branch to count.
     if (!session || session.mode !== 'bare') return;
+    // The folder became a checkout after the session started (git init, a
+    // clone into it): Source Control follows it from the next refresh (the
+    // session opened again, a file changed, its agent went idle), not only
+    // in a new session. setWorkPath starts the watch, and this count, again.
+    if (
+      session.workPath &&
+      !session.workPathGit &&
+      (await isGitCheckout(this.core.target(), session.workPath))
+    ) {
+      if (this.sessions.get(postId) === session) {
+        this.setWorkPath(postId, session.workPath, true);
+      }
+      return;
+    }
     const followed =
       session.workPath && session.workPathGit ? session.workPath : '';
     // The board's workspace (where a Chat session starts, and its seeded
@@ -1064,6 +1093,14 @@ export class TerminalModeEngine implements ModeEngine {
         path
       );
       this.emitter.addLog(session, 'system', 'Worktree ready.');
+      // The repo's own install command, here where its output shows. A
+      // failure is said and the session opens all the same.
+      session.installError = await installInWorktree(
+        this.core.target(),
+        path,
+        (line, failed) =>
+          this.emitter.addLog(session, failed ? 'error' : 'system', line)
+      );
     } else {
       session.workspacePath = '';
       this.emitter.addLog(session, 'system', 'Workspace ready.');
@@ -1694,7 +1731,8 @@ export class TerminalModeEngine implements ModeEngine {
     if (!workdir) return { staged: '', unstaged: '', writable: false };
     return {
       ...(await readFileDiffs(this.core.target(), workdir, path)),
-      writable: this.gitWriteAccess(postId, workdir).writable
+      writable: this.gitWriteAccess(postId, workdir).writable,
+      canDiscardLines: true
     };
   }
 
@@ -1727,6 +1765,20 @@ export class TerminalModeEngine implements ModeEngine {
     return {
       status: await this.gitPanelAnswer(postId, workdir),
       ...result
+    };
+  }
+
+  /** Origin's open pull requests, for the branch menu. Read only, so a
+   *  panel that may not write here still lists them. */
+  async bareGitPullRequests({
+    postId
+  }: BoardAgentActionMap['bareGitPullRequests']['payload']): Promise<
+    BoardAgentActionMap['bareGitPullRequests']['result']
+  > {
+    const workdir = this.gitWorkdir(postId);
+    if (!workdir) return { pullRequests: [] };
+    return {
+      pullRequests: await listPullRequests(this.core.target(), workdir)
     };
   }
 
@@ -1838,14 +1890,20 @@ export class TerminalModeEngine implements ModeEngine {
     const sanitizedPostId = postId.replace(/[^a-zA-Z0-9._-]/g, '_');
     const prefix = `terminal-${sanitizedPostId}-`;
     try {
-      // list-panes -a reads every session in one shot, this card's included.
+      // list-panes -a reads every session in one shot, this card's included;
+      // every process's parent tells which tabs are busy.
       const stdout = await target.sh(
-        `${tmuxCli(target)} list-panes -a -F '${TAB_LIST_FORMAT}' 2>/dev/null || true`
+        `${tmuxCli(target)} list-panes -a -F '${TAB_LIST_FORMAT}' 2>/dev/null || true; echo '${PARENTS_MARK}'; ps -A -o ppid= 2>/dev/null || true`
       );
       const rows = parseTerminalTabs(stdout, prefix);
       // No staleness, so no digest read on the strip's 4s poll.
       // `bareTerminalHealth` answers that for a whole board in one call.
-      return rows.map(({ id, name, dead }) => ({ id, name, dead }));
+      return rows.map(({ id, name, dead, busy }) => ({
+        id,
+        name,
+        dead,
+        busy
+      }));
     } catch {
       return [];
     }

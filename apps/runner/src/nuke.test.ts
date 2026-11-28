@@ -5,6 +5,7 @@ import path from 'node:path';
 import { after, describe, it } from 'node:test';
 
 import type { RunnerNukeProgress } from '@shared/all/domains/electron';
+import { tmuxSocketName } from '@shared/all/helpers/board-agent-core/runner-dir';
 import {
   actionAllowed,
   OWNER_ONLY_ACTIONS,
@@ -572,7 +573,7 @@ describe('the host', () => {
     });
     const killed = seen.filter((c) => c.includes('kill-session')).map((c) => c.at(-1));
     assert.deepEqual(killed, ['card-1', 'term-2']);
-    assert.ok(seen.every((c) => c[0] !== 'tmux' || (c[1] === '-L' && c[2] === 'factiii')));
+    assert.ok(seen.every((c) => c[0] !== 'tmux' || (c[1] === '-L' && c[2] === tmuxSocketName())));
     assert.ok(seen.some((c) => c.join(' ') === 'pkill -TERM -P 101'));
     assert.deepEqual(lines, ['Stopped 2 tmux sessions.']);
   });

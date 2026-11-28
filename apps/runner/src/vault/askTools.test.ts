@@ -200,6 +200,36 @@ describe('Ask research tools on a runner', () => {
     assert.equal(owner.steps.at(-1), 'Could not open that file');
   });
 
+  it('never finds, lists or reads a folder’s .keep placeholder', async () => {
+    // Read and embedded as a real file would be, on the x-ray's own axis.
+    const keep = await add('Health/.keep', 'placeholder xray', OWNER, 0);
+    for (const folder of [null, 'Health']) {
+      const entered = { ...(await vault.enter(OWNER)), folder };
+      const { call, read } = await turn(OWNER, {
+        entered,
+        read: (id, chars) => vault.askText(id, entered, chars)
+      });
+      const listed = (await call('list_my_files', {})) as { name: string }[];
+      const meant = (await call('search_my_files', { query: 'lungs' })) as { name: string }[];
+      const exact = (await call('search_my_files', { query: 'placeholder', exact: true })) as { name: string }[];
+      for (const rows of [listed, meant, exact]) assert.ok(!rows.some((row) => row.name === 'Health/.keep'));
+      assert.ok(listed.some((row) => row.name === 'Health/xray.txt'));
+      assert.deepEqual(await call('read_my_file', { uploadId: keep.id }), { error: 'No such file for this user.' });
+      assert.deepEqual(read, []);
+      // The runner's own retrieval for a model without tools.
+      for (const question of ['placeholder xray', 'chest x-ray', '.keep']) {
+        assert.ok(!(await vault.askFind(question, entered)).some((file) => file.id === keep.id));
+      }
+      embedder.current = 'missing';
+      assert.deepEqual(await vault.askFind('placeholder', entered), []);
+      embedder.current = 'ready';
+      assert.equal(await vault.askText(keep.id, entered, 100), null);
+    }
+    // The Files list still has it: it is what shows an empty folder.
+    const { files } = (await vault.handle('vaultFiles', { limit: 200 }, OWNER)) as { files: RunnerVaultFile[] };
+    assert.ok(files.some((file) => file.id === keep.id));
+  });
+
   it('answers the tag and category tools from the tree the app sent, counted on the runner', async () => {
     const { call, steps } = await turn(OWNER);
     assert.deepEqual(await call('list_my_tags', {}), [

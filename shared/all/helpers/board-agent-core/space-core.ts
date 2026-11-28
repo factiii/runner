@@ -1,5 +1,5 @@
 import { timingSafeEqual } from 'crypto';
-import { chmod, copyFile, mkdir, readFile } from 'fs/promises';
+import { chmod, copyFile, mkdir, readFile, writeFile } from 'fs/promises';
 import path from 'path';
 
 import {
@@ -20,6 +20,7 @@ import { markOnboardingComplete } from './agent';
 import { cliHomes } from './agent-homes';
 import { AuditLog } from './audit';
 import { type BoardMcpChannel, openBoardMcpRelay } from './board-mcp-relay';
+import { fileKeptBranchCard } from './kept-branch-card';
 import { writeCodexConfig } from './codex-config';
 import { type CodexAccess, resolveCodexAccess } from './codex-permissions';
 import { removeDefaultHomeLeftovers } from './default-home-cleanup';
@@ -116,6 +117,8 @@ import {
   withTmuxRestoreTurn
 } from './tmux';
 import { ensureToolchain, type RequestSudo } from './toolchain';
+import { DEV_RUNNER_WRAPPER, devRunnerDir } from './ops-identity';
+import { runnerDir } from './runner-dir';
 
 /** What the owner's prompt names as the asker for a session's token. */
 const SESSION_ORIGIN = 'A session on this board';
@@ -237,6 +240,8 @@ export class SpaceCore {
    *  reads it, and what in here does (the `board-mcp` op of the secrets
    *  socket, and `tunnel-token` on a server from before the tunnel
    *  credential) reads it per request and keeps no copy. */
+  private keptBranchQueue: Promise<void> = Promise.resolve();
+
   private accessToken(): string | undefined {
     const source = this.runnerTokenSource;
     return typeof source === 'function' ? source() : source;
@@ -464,7 +469,26 @@ export class SpaceCore {
         throw err;
       }
     };
-    return { ...target, spawn };
+    return {
+      ...target,
+      spawn,
+      fileKeptBranches: (branches) => this.queueKeptBranches(target, branches)
+    };
+  }
+
+  /** One at a time: an owner's approval can hold a card for minutes, and each
+   *  run rereads the ledger, so a branch queued twice gets one card. */
+  private queueKeptBranches(target: ExecTarget, branches: string[]): void {
+    if (!this.hasBoardMcp() || !this.serverUrl) return;
+    const board = {
+      upstream: `${this.serverUrl.replace(/\/$/, '')}/mcp/board`,
+      accessToken: () => this.accessToken(),
+      spaceSlug: this.spaceSlug
+    };
+    this.keptBranchQueue = this.keptBranchQueue
+      .then(() => fileKeptBranchCard(target, board, branches))
+      // Not recorded, so the next End or startup tries again.
+      .catch(() => undefined);
   }
 
   /**
@@ -669,7 +693,7 @@ export class SpaceCore {
         // stdio MCP server). Only a session this runner spawned, and only on
         // a paired runner: both refusals come before any call to the server.
         // The relay reads the access token for each message it forwards.
-        boardMcp: async (token, channel, session, sessionToken) => {
+        boardMcp: async (token, channel, session, sessionToken, pane) => {
           await this.bridgeOrigin(token);
           // Which session is asking: proven by its FACTIII_SESSION_TOKEN, or
           // only claimed by a session from before the token (none sent).
@@ -699,6 +723,7 @@ export class SpaceCore {
                 channel,
                 session,
                 verified,
+                pane,
                 links,
                 hypervisor
               })
@@ -1438,6 +1463,14 @@ export class SpaceCore {
         // Best effort, like the plugin lane. A missing helper costs the agent
         // that one capability; it must not take the whole space down with it.
       }
+    }
+    // Factiii Dev: a session's `factiii-runner` must be Dev's. PATH may also
+    // hold the real runner's global package, and this dir comes first.
+    if (runnerDir() === devRunnerDir()) {
+      await mkdir(bin, { recursive: true }).catch(() => {});
+      await writeFile(path.join(bin, 'factiii-runner'), DEV_RUNNER_WRAPPER, {
+        mode: 0o755
+      }).catch(() => {});
     }
   }
 

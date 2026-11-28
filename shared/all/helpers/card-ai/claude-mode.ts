@@ -27,6 +27,7 @@ import {
 import { buildPrompt } from '../board-agent-core/prompt';
 import prompts from '../board-agent-core/prompts.json';
 import type { AgentProvider } from '../board-agent-core/providers';
+import { installInWorktree } from '../board-agent-core/repo-install';
 import type {
   AgentEventSink,
   BaseSession,
@@ -408,7 +409,14 @@ export class ClaudeModeEngine implements ModeEngine {
       cwd: session.workspacePath || undefined,
       prompt,
       allowedTools: tools,
-      disallowedTools: options?.disallowedTools,
+      // A member's session uses message_session, which checks holders.
+      disallowedTools:
+        [
+          options?.disallowedTools,
+          session.startedBy?.role === 'member' ? 'SendMessage' : ''
+        ]
+          .filter(Boolean)
+          .join(',') || undefined,
       permissionMode: options?.permissionMode,
       appendSystemPrompt: buildPrompt(prompts.system),
       effort: session.effort,
@@ -532,6 +540,14 @@ export class ClaudeModeEngine implements ModeEngine {
         path
       );
       this.emitter.addLog(session, 'system', 'Worktree ready.');
+      // The repo's own install command, before the agent starts. A failure
+      // is said and the run goes on.
+      session.installError = await installInWorktree(
+        this.core.target(),
+        path,
+        (line, failed) =>
+          this.emitter.addLog(session, failed ? 'error' : 'system', line)
+      );
     } else {
       // No git: the card works in the space home.
       session.workspacePath = '';

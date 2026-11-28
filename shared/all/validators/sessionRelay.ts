@@ -40,7 +40,10 @@ const relaySessionSchema = z.object({
   title: z.string().max(200),
   state: z.enum(RELAY_SESSION_STATES),
   mode: z.enum(['Chat', 'Code']),
-  card: cardId.nullable()
+  card: cardId.nullable(),
+  holder: z
+    .object({ userId: z.string().max(32), name: z.string().max(200) })
+    .optional()
 });
 
 const relayBoardSchema = z.object({
@@ -169,6 +172,10 @@ export const sessionOpSchema = z.discriminatedUnion('op', [
     ...opBase
   }),
   z.object({ op: z.literal('start'), start: startArgs, ...opBase }),
+  /** From the server itself, never relayed from a runner: an outside
+   *  assistant's end_card_session its owner approved (.specs/mcp-approvals.md
+   *  "Start and stop an agent"). */
+  z.object({ op: z.literal('end'), session: sessionId, ...opBase }),
   z.object({
     op: z.literal('file'),
     session: sessionId,

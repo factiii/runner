@@ -7,7 +7,7 @@ import { bytesLabel } from '@shared/all/helpers/runnerPartsCopy';
 
 import { tilde } from './diskCaches';
 
-// Free up space (.specs/runner-setup.md "Machine health and Free up space"): what the runner
+// Free up space (.specs/runner-health.md "Machine health and Free up space"): what the runner
 // made and makes again on its own, and the caches of the tools boards use.
 // Old build output in a board's `builds`, a board's job checkout (`jobs`,
 // re-added by the next job) unused for a week, the service log's old copy,

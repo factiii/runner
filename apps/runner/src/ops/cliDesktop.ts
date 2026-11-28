@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
+import { type OpsIdentity, PROD_OPS } from '@shared/all/helpers/board-agent-core/ops-identity';
 import type { Command } from 'commander';
 
 import { listConfiguredSlugs, localConfigProvider } from '../agent-adapter';
@@ -59,7 +60,8 @@ function readStdin(): Promise<string> {
 export function appServeProgram(
   app: string,
   opsHome: string,
-  runDir: string
+  runDir: string,
+  id: OpsIdentity = PROD_OPS
 ): { program: string[]; env: Record<string, string> } {
   const plist = fs.readFileSync(path.join(app, 'Contents', 'Info.plist'), 'utf-8');
   const exe = /<key>CFBundleExecutable<\/key>\s*<string>([^<]+)<\/string>/.exec(plist)?.[1];
@@ -68,7 +70,9 @@ export function appServeProgram(
   if (!fs.existsSync(entry)) throw new Error(`${app} carries no runner (${entry}).`);
   return {
     program: [path.join(app, 'Contents', 'MacOS', exe), entry, 'ops', 'serve', '--home', opsHome, '--run', runDir],
-    env: { ELECTRON_RUN_AS_NODE: '1', FACTIII_BUNDLED_RUNNER: '1', [OPS_APP_ENV]: app }
+    // No OPS_APP_ENV for Factiii Dev: that turns on the release updater, which
+    // would swap the real app's release into it.
+    env: { ELECTRON_RUN_AS_NODE: '1', FACTIII_BUNDLED_RUNNER: '1', ...(id === PROD_OPS ? { [OPS_APP_ENV]: app } : {}) }
   };
 }
 

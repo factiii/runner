@@ -1,7 +1,10 @@
 import type { AddPlace, OakboxBackend } from '../helpers/oakboxBackend';
 import { defaultAddPlace } from '../helpers/oakboxBackend';
 import { STORE_MARKS } from '../helpers/vaultSearchMerge';
+import type { DataLocation } from '../validators/oakboxBackend';
 import type { RunnerStoreName } from './electron';
+// Types only: screenRecording.ts reaches validators.ts, which reads this file.
+import type { RecordingPostOptions, Trim } from './screenRecording';
 
 // Where a screen recording's video and transcript live
 // (.specs/screen-recording.md → Where a recording is stored): the standard
@@ -13,8 +16,8 @@ import type { RunnerStoreName } from './electron';
 // - Runner Cloud: the owner's runner; free. The post keeps a reference (the
 //   runner and the file's id there) and a small poster frame on Cloud, so it
 //   renders while the runner is off.
-// - Vault: the owner's runner, owner only (Vault rules 2 and 3): only on a
-//   private post, played only over the direct link to the owner.
+// - Vault: the owner's runner, owner only (Vault rules 2 and 3). No post: the
+//   take is a file in the Vault, and nothing of it reaches Factiii's server.
 
 /** One of the three places, in the order every list names them. */
 export type RecordingPlace = AddPlace;
@@ -28,19 +31,14 @@ export const RECORDING_PLACES: readonly RecordingPlace[] = [
 /** Why a place cannot take this recording, in one line under it. */
 export const RECORDING_PLACE_NEEDS_RUNNER =
   'Add your computer in Oakbox, Account > Backend, to keep recordings on it.';
-export const RECORDING_VAULT_NEEDS_PRIVATE =
-  'Only for a private post: a recording in your Vault is yours alone.';
-/** A take that went up to Cloud while it recorded has passed Factiii's
- *  servers, which a Vault recording never does. */
-export const RECORDING_VAULT_ALREADY_UPLOADED =
-  'This take already went up to Cloud while you recorded. To keep one in your Vault, set your default to Runner Cloud or Vault before recording.';
 
 /** What each place costs or means, under its name. */
 export const RECORDING_PLACE_NOTES: Record<RecordingPlace, string> = {
   cloud: 'Counts against your Cloud storage plan.',
   runner:
     'Free. Plays while your computer is on; a poster frame stays on Cloud.',
-  vault: 'Free. Only you can watch it, over a direct link to your computer.'
+  vault:
+    'Free. Saved to your Vault with no post. Nothing about it reaches Factiii.'
 };
 
 export type RecordingPlaceChoice = {
@@ -52,25 +50,32 @@ export type RecordingPlaceChoice = {
   disabledReason: string | null;
 };
 
+/** Who writes a take's suggested title when it is kept on the runner. */
+export const RECORDING_TITLE_NOTE: Record<RunnerStoreName, string> = {
+  runner: 'Titled by the Claude or Codex CLI on your computer.',
+  vault: 'Titled only by Ollama on your computer, if it is installed.'
+};
+
+/** Why a take on the runner has no suggested title. No other AI stands in. */
+export const recordingTitleFailed = (
+  store: RunnerStoreName,
+  reason: string
+): string =>
+  store === 'vault'
+    ? `No title: a Vault recording uses only Ollama on your computer. ${reason}`
+    : `No title from your computer's CLI. ${reason}`;
+
 /** The three places for this recording, each with why it cannot be picked
- *  (no computer chosen; the Vault on a post that is not private, or for a
- *  take that went up while it recorded). `uploadedWhileRecording` is the
- *  take's own (whether the recorder had an uploader for it), never the
- *  default as read now: a default read stale at Start, or changed since,
- *  would say otherwise. */
+ *  (no computer chosen). Any take can go in the Vault, one that went up to
+ *  Cloud while it recorded too: it moves there and its Cloud copy goes
+ *  (Jon, 2026-11-27). */
 export function recordingPlaceChoices(
-  backend: OakboxBackend,
-  isPrivate: boolean,
-  uploadedWhileRecording: boolean
+  backend: OakboxBackend
 ): RecordingPlaceChoice[] {
   return RECORDING_PLACES.map((place) => {
     let disabledReason: string | null = null;
     if (place !== 'cloud' && backend.runnerId === null)
       disabledReason = RECORDING_PLACE_NEEDS_RUNNER;
-    else if (place === 'vault' && !isPrivate)
-      disabledReason = RECORDING_VAULT_NEEDS_PRIVATE;
-    else if (place === 'vault' && uploadedWhileRecording)
-      disabledReason = RECORDING_VAULT_ALREADY_UPLOADED;
     return {
       place,
       label: STORE_MARKS[place].title,
@@ -80,43 +85,57 @@ export function recordingPlaceChoices(
   });
 }
 
-const allowed = (
-  backend: OakboxBackend,
-  isPrivate: boolean,
-  uploadedWhileRecording: boolean,
-  place: RecordingPlace
-) =>
-  recordingPlaceChoices(backend, isPrivate, uploadedWhileRecording).some(
+const allowed = (backend: OakboxBackend, place: RecordingPlace) =>
+  recordingPlaceChoices(backend).some(
     (choice) => choice.place === place && choice.disabledReason === null
   );
 
 /**
  * Where the recording goes: the pick when it can be taken, else the default
- * location, else the place nearest it that can: a Vault default on a post
- * made public keeps the take on the computer (Runner Cloud), and a runner
- * place with no computer falls back to Cloud.
+ * location, else the place nearest it that can: a runner place with no
+ * computer falls back to Cloud.
  */
 export function recordingPlaceFor(
   backend: OakboxBackend,
-  picked: RecordingPlace | null,
-  isPrivate: boolean,
-  uploadedWhileRecording: boolean
+  picked: RecordingPlace | null
 ): RecordingPlace {
-  const can = (place: RecordingPlace) =>
-    allowed(backend, isPrivate, uploadedWhileRecording, place);
+  const can = (place: RecordingPlace) => allowed(backend, place);
   if (picked !== null && can(picked)) return picked;
   const fallback: RecordingPlace[] = [defaultAddPlace(backend), 'runner'];
   return fallback.find(can) ?? 'cloud';
 }
+
+/** The recorder's Default menu: the account's default location (the same
+ *  setting as Oakbox Account > Backend), where the next take goes. A runner
+ *  store only with a computer chosen, as the cards. */
+export const recordingDefaultChoices = (
+  backend: OakboxBackend
+): {
+  place: RecordingPlace;
+  location: DataLocation;
+  label: string;
+  disabled: boolean;
+}[] =>
+  RECORDING_PLACES.map((place) => ({
+    place,
+    location: LOCATION_OF[place],
+    label: STORE_MARKS[place].title,
+    disabled: place !== 'cloud' && backend.runnerId === null
+  }));
+
+const LOCATION_OF: Record<RecordingPlace, DataLocation> = {
+  cloud: 'CLOUD',
+  runner: 'RUNNER',
+  vault: 'VAULT'
+};
 
 /** A take kept outside Cloud never goes up while it records: the bytes would
  *  pass Factiii's servers (.specs/screen-recording.md → Upload while
  *  recording, which is Cloud's). Nor does one while the default is not known
  *  (`null`: not read yet, or the read failed): it is held on the device and
  *  goes up whole at Post if Cloud is picked then. */
-export const uploadsWhileRecording = (
-  backend: OakboxBackend | null
-): boolean => backend !== null && defaultAddPlace(backend) === 'cloud';
+export const uploadsWhileRecording = (backend: OakboxBackend | null): boolean =>
+  backend !== null && defaultAddPlace(backend) === 'cloud';
 
 /** The runner store a place is, or null for Cloud. */
 export const runnerStoreOf = (place: RecordingPlace): RunnerStoreName | null =>
@@ -232,6 +251,19 @@ export const runnerRecordingName = (
   return `Screen recording ${stamp}.${extension}`;
 };
 
+const VAULT_TITLE_MAX_CHARS = 80;
+
+/** A Vault take's file name: its title in place of "Screen recording", the
+ *  time kept so two takes never share a name. */
+export const vaultRecordingName = (title: string, fallback: string): string => {
+  const clean = title
+    .replace(/[/\\:*?"<>|\p{Cc}]/gu, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, VAULT_TITLE_MAX_CHARS);
+  return clean ? fallback.replace('Screen recording', clean) : fallback;
+};
+
 // ── The poster frame kept on Cloud ──
 
 /** The poster frame's longer side, and its JPEG quality: small enough to be
@@ -253,3 +285,92 @@ export function posterSize(
     height: Math.max(1, Math.round(height * scale))
   };
 }
+
+// ── The copy saved at Stop ──
+
+/**
+ * What a take was saved as without being asked (.specs/screen-recording.md →
+ * Saved at Stop): an author-only draft post on Cloud or Runner Cloud, or a
+ * file in the Vault. Kept with the take in the recorder's state, so leaving
+ * the page and coming back finds it saved and never saves it twice. `trim`
+ * and the words of the draft are what the copy holds now, to tell an edit
+ * made in place from one that needs a new copy.
+ */
+export type SavedRecording =
+  | {
+      kind: 'draft';
+      place: 'cloud' | 'runner';
+      runnerId: number | null;
+      postId: string;
+      url: string;
+      // A Cloud take's upload (null on Runner Cloud), and whether the server
+      // has prepared it: it cuts a take once, in place, so a Cloud draft
+      // not prepared yet still takes a trim without a new copy.
+      uploadId: string | null;
+      prepared: boolean;
+      trim: Trim;
+      options: RecordingPostOptions;
+    }
+  | {
+      kind: 'vault';
+      place: 'vault';
+      runnerId: number;
+      fileId: string;
+      // "Screen recording <time>.mp4": the title replaces its first words.
+      baseName: string;
+      name: string;
+      trim: Trim;
+      title: string;
+    };
+
+// ── A recording draft opened again (.specs/screen-recording.md → Drafts) ──
+
+/** The upload of a draft that is a screen recording: one on the owner's
+ *  runner, or a Cloud take sent in parts (named by createRecordingUpload's
+ *  default). */
+export const isRecordingUpload = (upload: {
+  name: string | null;
+  onRunner?: RunnerRecordingRef;
+}): boolean =>
+  !!upload.onRunner || /^screen-recording\.(mp4|mov)$/.test(upload.name ?? '');
+
+/** A recording draft (posts.drafts with `recordings`) as the recorder
+ *  edits it, or null when it holds no recording. Its trim is the whole of
+ *  what it holds now. */
+export const savedRecordingOfDraft = <
+  U extends { id: string; name: string | null; onRunner?: RunnerRecordingRef }
+>(
+  post: {
+    id: string;
+    title?: string | null;
+    content?: string | null;
+    // The space's slug, as the post DTO carries it.
+    space?: string | null;
+    uploads?: U[] | null;
+  },
+  preparedUploadIds: string[],
+  url: string
+): { saved: SavedRecording; upload: U } | null => {
+  const upload = post.uploads?.find(isRecordingUpload);
+  if (!upload) return null;
+  return {
+    upload,
+    saved: {
+      kind: 'draft',
+      place: upload.onRunner ? 'runner' : 'cloud',
+      runnerId: upload.onRunner?.runnerId ?? null,
+      postId: post.id,
+      url,
+      uploadId: upload.onRunner ? null : upload.id,
+      // Cut on the runner as it was sent; a Cloud take once prepared.
+      prepared: !!upload.onRunner || preparedUploadIds.includes(upload.id),
+      trim: { start: 0, end: 0 },
+      options: {
+        title: post.title ?? '',
+        content: post.content ?? '',
+        spaceSlug: post.space ?? '',
+        isPrivate: true
+      }
+    }
+  };
+};

@@ -65,9 +65,13 @@ function setup() {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'daemon-mail-'));
   dirs.push(dir);
   const wakes: boolean[] = [];
+  const unreads: boolean[] = [];
   const clock = { now: Date.now() };
   const mail = createDaemonMail(dir, String(OWNER_ID), {
-    wake: (push) => wakes.push(push),
+    wake: (push, unread) => {
+      wakes.push(push);
+      unreads.push(unread);
+    },
     now: () => clock.now
   });
   mail.bindLink(owner, onLink);
@@ -119,7 +123,7 @@ function setup() {
       },
       scope
     ) as { stored: number; receipt: string };
-  return { mail, dir, wakes, clock, hello, primary, turn, auth, deliver };
+  return { mail, dir, wakes, unreads, clock, hello, primary, turn, auth, deliver };
 }
 
 afterEach(() => {
@@ -221,6 +225,56 @@ describe('daemon mail', () => {
       rows: unknown[];
     };
     assert.equal(page.rows.length, 1);
+    t.mail.close();
+  });
+
+  const raw = (
+    t: ReturnType<typeof setup>,
+    scope: VouchedScope,
+    chatId: string,
+    notify: boolean
+  ) =>
+    t.mail.handle(
+      'mailDeliver',
+      {
+        deliveryId: crypto.randomBytes(12).toString('hex'),
+        senderDeviceId: 500,
+        senderCurve25519: b64(crypto.randomBytes(32)),
+        chatId,
+        envelopes: [{ deviceId: 1, type: 1, body: 'QUJD' }],
+        notify
+      },
+      scope
+    );
+
+  it('a muted chat gets no push, and still counts as unread', () => {
+    const t = setup();
+    t.turn(true);
+    t.mail.handle('mailFetch', { auth: t.auth(t.primary, 'fetch'), muted: ['quiet'] }, owner);
+    raw(t, peer(7), 'quiet', true);
+    raw(t, peer(7), 'loud', true);
+    assert.deepEqual(t.wakes, [false, true]);
+    assert.deepEqual(t.unreads, [true, true]);
+    t.mail.close();
+  });
+
+  it('across a block a sender delivers only without a push', () => {
+    const t = setup();
+    t.turn(true);
+    const blocked: VouchedScope = { ...peer(7), mailRetract: true } as VouchedScope;
+    assert.throws(() => raw(t, blocked, 'c1', true));
+    raw(t, blocked, 'c1', false);
+    assert.deepEqual(t.wakes, [false]);
+    assert.deepEqual(t.unreads, [false]);
+    t.mail.close();
+  });
+
+  it('mailRetract without mail delivers nothing', () => {
+    const t = setup();
+    t.turn(true);
+    const claimed = { ...peer(7), mail: false, mailRetract: true } as VouchedScope;
+    assert.throws(() => raw(t, claimed, 'c1', false), new RegExp(VAULT_MAIL_NOT_MEMBER));
+    assert.deepEqual(t.wakes, []);
     t.mail.close();
   });
 

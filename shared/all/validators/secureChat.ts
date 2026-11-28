@@ -1,10 +1,15 @@
 import { z } from 'zod';
 
 import {
+  SECURE_DEVICE_PLATFORMS,
   SECURE_LIMITS,
+  SECURE_REPORT_NO_TEXT,
+  SECURE_SENDER_CHOSE_SERVER,
   SECURE_VAULT_LIMITS,
   type SecureEnvelopeInput,
+  type SecureReportInput,
   type SecureSendInput,
+  type SecureSendSealedInput,
   type SecureVaultAck,
   type SecureVaultDeliver,
   type SecureVaultFetch,
@@ -28,15 +33,26 @@ const chatIdSchema = z.string().min(1).max(64);
 /** The name the person sees for a device ("Chrome on Mac", "iPhone 16"). */
 const deviceNameSchema = z.string().trim().min(1).max(100);
 
-/** secure.registerPrimary: the phone's keys, self-signed. */
+/** What the device is (`E2eeDevice.platform`). Missing: an app older than
+ *  the field, which is a phone or a browser being linked. */
+const devicePlatformSchema = z.enum(SECURE_DEVICE_PLATFORMS).optional();
+
+/** secure.registerPrimary: the device's keys, self-signed. A plain BROWSER
+ *  is refused. `ifNoPrimary`: the desktop app, which becomes the main device
+ *  only of someone who has none; with `startOver`, also in place of a main
+ *  computer they no longer have (never a phone). */
 export const secureRegisterPrimarySchema = e2eeDeviceKeysSchema.extend({
-  name: deviceNameSchema
+  name: deviceNameSchema,
+  platform: devicePlatformSchema,
+  ifNoPrimary: z.boolean().optional(),
+  startOver: z.boolean().optional()
 });
 
-/** secure.linkStart: a browser's keys, self-signed, to become a pending
- *  linked device. */
+/** secure.linkStart: a browser's, desktop app's or second phone's keys,
+ *  self-signed, to become a pending linked device. */
 export const secureLinkStartSchema = e2eeDeviceKeysSchema.extend({
-  name: deviceNameSchema
+  name: deviceNameSchema,
+  platform: devicePlatformSchema
 });
 
 /** The token inside the link QR (SECURE_LINK_QR_PREFIX + token). */
@@ -56,10 +72,16 @@ export const secureLinkApproveSchema = z.object({
 
 export const secureChatIdSchema = z.object({ chatId: chatIdSchema });
 
+/** A group's name sealed under the chat's own key (base64): what the server
+ *  stores in place of the name (.specs/secure-chat.md → Chat names). */
+const nameSealedSchema = z.string().min(1).max(1000);
+
 export const secureCreateChatSchema = z
   .object({
     kind: z.enum(['DM', 'GROUP']),
+    /** Plaintext: apps older than sealed names. */
     name: z.string().trim().min(1).max(100).optional(),
+    nameSealed: nameSealedSchema.optional(),
     /** The others; the caller is added as the chat's admin. */
     memberIds: z
       .array(userIdSchema)
@@ -80,29 +102,100 @@ export const secureAddMembersSchema = z.object({
 
 export const secureRemoveMemberSchema = z.object({
   chatId: chatIdSchema,
-  userId: userIdSchema
+  userId: userIdSchema,
+  /** The name sealed again under a new key the removed person never had. */
+  nameSealed: nameSealedSchema.optional()
 });
 
-export const secureRenameChatSchema = z.object({
+export const secureRenameChatSchema = z
+  .object({
+    chatId: chatIdSchema,
+    /** Plaintext: apps older than sealed names. */
+    name: z.string().trim().min(1).max(100).optional(),
+    nameSealed: nameSealedSchema.optional()
+  })
+  .refine((v) => (v.name === undefined) !== (v.nameSealed === undefined), {
+    message: 'A name or a sealed name.'
+  });
+
+/** An older app sent the messages' text: refused whole, nothing stored. */
+const noText = z.undefined({ message: SECURE_REPORT_NO_TEXT }).optional();
+
+export const secureReportSchema = z
+  .object({
+    chatId: chatIdSchema,
+    senderId: userIdSchema,
+    reportIds: z
+      .array(z.string().regex(/^[A-Za-z0-9_-]{22}$/))
+      .min(1)
+      .max(SECURE_LIMITS.maxReportMessages),
+    ruleId: z.number().int().positive().optional(),
+    childSafety: z.boolean().optional(),
+    messages: noText,
+    comment: noText
+  })
+  .strict() satisfies z.ZodType<SecureReportInput>;
+
+export const secureLiftSendingLimitSchema = z.object({ userId: userIdSchema });
+
+export const secureSetMutedSchema = z.object({
   chatId: chatIdSchema,
-  name: z.string().trim().min(1).max(100)
+  muted: z.boolean()
 });
 
 const envelopeSchema = z.object({
   deviceId: e2eeDeviceIdSchema,
   type: z.union([z.literal(0), z.literal(1)]),
-  body: b64Schema(SECURE_LIMITS.maxEnvelopeBytes)
+  body: b64Schema(SECURE_LIMITS.maxEnvelopeBytes),
+  ref: z
+    .string()
+    .regex(/^[A-Za-z0-9_-]{1,64}$/)
+    .optional()
 }) satisfies z.ZodType<SecureEnvelopeInput>;
 
-export const secureSendSchema = z.object({
-  senderDeviceId: e2eeDeviceIdSchema,
-  chatId: chatIdSchema.optional(),
+export const secureSendSchema = z
+  .object({
+    senderDeviceId: e2eeDeviceIdSchema,
+    chatId: chatIdSchema.optional(),
+    envelopes: z
+      .array(envelopeSchema)
+      .min(1)
+      .max(SECURE_LIMITS.maxEnvelopesPerSend),
+    notify: z.boolean(),
+    notifyUserIds: z
+      .array(userIdSchema)
+      .max(SECURE_LIMITS.maxMembers)
+      .optional(),
+    retract: z.literal(true).optional(),
+    vaultChoice: z.literal(SECURE_SENDER_CHOSE_SERVER).optional()
+  })
+  .refine((v) => !v.vaultChoice || v.chatId !== undefined, {
+    message: 'A choice to use the server is for a message in a chat.'
+  }) satisfies z.ZodType<SecureSendInput>;
+
+/** secure.sendSealed: one person's devices, no session (Sealed sender). */
+export const secureSendSealedSchema = z.object({
+  chatId: chatIdSchema,
+  deliveryKey: b64Schema(32),
   envelopes: z
-    .array(envelopeSchema)
+    .array(
+      z.object({
+        deviceId: e2eeDeviceIdSchema,
+        body: b64Schema(SECURE_LIMITS.maxSealedBytes),
+        ref: envelopeSchema.shape.ref
+      })
+    )
     .min(1)
-    .max(SECURE_LIMITS.maxEnvelopesPerSend),
-  notify: z.boolean()
-}) satisfies z.ZodType<SecureSendInput>;
+    .max(SECURE_LIMITS.maxLinkedDevices + 1),
+  notify: z.boolean(),
+  push: z.boolean(),
+  vaultChoice: z.literal(SECURE_SENDER_CHOSE_SERVER).optional()
+}) satisfies z.ZodType<SecureSendSealedInput>;
+
+export const secureReportLevelSchema = z.object({
+  deviceId: e2eeDeviceIdSchema,
+  level: z.number().int().min(0).max(1000)
+});
 
 export const secureFetchSchema = z.object({
   deviceId: e2eeDeviceIdSchema,
@@ -185,7 +278,8 @@ export const secureVaultDeliverSchema = z.object({
 
 export const secureVaultFetchSchema = z.object({
   auth: vaultDeviceAuthSchema,
-  cursor: z.number().int().min(0).optional()
+  cursor: z.number().int().min(0).optional(),
+  muted: z.array(chatIdSchema).max(SECURE_VAULT_LIMITS.maxMutedChats).optional()
 }) satisfies z.ZodType<SecureVaultFetch['payload']>;
 
 export const secureVaultAckSchema = z.object({

@@ -32,9 +32,13 @@ import {
  *  `gone`: no such session any more. */
 export type InboxDelivery = 'delivered' | 'gone' | RelayMessageHold;
 
-/** `cancelled`: taken back by its sender while it waited. Only here: a
- *  message that crossed the relay is the server's to hold. */
-export type InboxState = RelayMessageState | 'cancelled';
+/** `cancelled`: taken back by its sender while it waited. `declined`: the
+ *  person holding the session said no. Only here: a message that crossed the
+ *  relay is the server's to hold. */
+export type InboxState = RelayMessageState | 'cancelled' | 'declined';
+
+/** The person whose session sent a message that waits for approval. */
+export type InboxSender = { userId: string; name: string };
 
 export type InboxEntry = {
   id: string;
@@ -49,6 +53,12 @@ export type InboxEntry = {
   /** Who sent it (`<board>/<session>`), the only one who may cancel it.
    *  Absent: relayed from another runner. */
   from?: string;
+  /** From a session another person holds: not tried until the person
+   *  holding this session approves it (`answer`). */
+  approvalFrom?: InboxSender;
+  /** For the agent in this tmux pane only, one of several in the session.
+   *  Absent: the session's own agent. */
+  paneId?: string;
 };
 
 export type InboxAddOptions = {
@@ -57,12 +67,18 @@ export type InboxAddOptions = {
   /** How long it may wait, when shorter than SESSION_MESSAGE_HOLD_MS. */
   holdMs?: number;
   from?: string;
+  approvalFrom?: InboxSender;
+  paneId?: string;
 };
 
 export type SessionInboxOptions = {
-  /** One try at putting `text` in the session's chat. Never cuts a turn
-   *  short: answers `busy` instead. */
-  deliver: (postId: string, text: string) => Promise<InboxDelivery>;
+  /** One try at putting `text` in the session's chat, or with `paneId` into
+   *  the agent in that tab. Never cuts a turn short: answers `busy` instead. */
+  deliver: (
+    postId: string,
+    text: string,
+    paneId?: string
+  ) => Promise<InboxDelivery>;
   now?: () => number;
   /** How often waiting messages are tried again. */
   retryMs?: number;
@@ -121,7 +137,11 @@ export class SessionInbox {
           SESSION_MESSAGE_HOLD_MS,
           opts.holdMs && opts.holdMs > 0 ? opts.holdMs : SESSION_MESSAGE_HOLD_MS
         ),
-      from: opts.from
+      from: opts.from,
+      ...(opts.paneId ? { paneId: opts.paneId } : {}),
+      ...(opts.approvalFrom
+        ? { approvalFrom: opts.approvalFrom, hold: 'approval' as const }
+        : {})
     };
     this.waiting.push(entry);
     await this.flush();
@@ -143,6 +163,25 @@ export class SessionInbox {
     return true;
   }
 
+  /** The holder's answer to a message waiting for approval: approved, it
+   *  is tried at once in its place; declined, it is never delivered. False
+   *  when no such message waits for approval. */
+  async answer(id: string, approve: boolean): Promise<boolean> {
+    await this.flushing;
+    const entry = this.waiting.find((e) => e.id === id);
+    if (!entry?.approvalFrom) return false;
+    if (!approve) {
+      this.settle(entry, 'declined');
+      if (this.waiting.length === 0) this.close();
+      return true;
+    }
+    delete entry.approvalFrom;
+    delete entry.hold;
+    await this.flush();
+    this.arm();
+    return true;
+  }
+
   /** A message's state, while it is kept. */
   state(id: string): InboxState | null {
     const waiting = this.waiting.find((e) => e.id === id);
@@ -157,7 +196,8 @@ export class SessionInbox {
   }
 
   /** Try every waiting message once, oldest first, one session at a time:
-   *  a session's second message never overtakes its first. */
+   *  a session's second message never overtakes its first. A message for one
+   *  tab's agent waits only behind others for that tab. */
   flush(): Promise<void> {
     if (!this.flushing) {
       this.flushing = this.flushOnce().finally(() => {
@@ -181,10 +221,17 @@ export class SessionInbox {
         this.settle(entry, 'expired');
         continue;
       }
-      if (blocked.has(entry.postId)) continue;
+      // Waits for a person, so it holds up no other message.
+      if (entry.approvalFrom) continue;
+      const lane = `${entry.postId} ${entry.paneId ?? ''}`;
+      if (blocked.has(lane)) continue;
       let result: InboxDelivery;
       try {
-        result = await this.opts.deliver(entry.postId, entry.text);
+        result = await this.opts.deliver(
+          entry.postId,
+          entry.text,
+          entry.paneId
+        );
       } catch {
         // A failed try (tmux gone for a moment) is a busy one: kept.
         result = 'busy';
@@ -193,7 +240,7 @@ export class SessionInbox {
       else if (result === 'gone') this.settle(entry, 'failed');
       else {
         entry.hold = result;
-        blocked.add(entry.postId);
+        blocked.add(lane);
       }
     }
     if (this.waiting.length === 0) this.close();

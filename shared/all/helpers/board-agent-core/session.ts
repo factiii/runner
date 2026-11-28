@@ -57,6 +57,8 @@ export type BaseSession = {
   agentLive?: boolean;
   /** See SessionSummary.chatHold. Terminal mode only. */
   chatHold?: ChatHold;
+  /** See SessionSummary.installError. */
+  installError?: string;
   /** Live tunnels this session's terminals opened. Terminal mode only. */
   exposed?: ExposedPort[];
   /** See SessionSummary.agentActivity. Terminal mode only. */
@@ -139,6 +141,7 @@ export function toSummary(session: BaseSession): SessionSummary {
     chatHold: session.mode === 'bare' ? (session.chatHold ?? '') : undefined,
     // The chat runs the session's own CLI (SessionSummary.chatCli).
     chatCli: session.mode === 'bare' ? session.provider : undefined,
+    installError: session.installError || undefined,
     exposed: session.exposed,
     agentActivity: session.agentActivity,
     git: session.git,

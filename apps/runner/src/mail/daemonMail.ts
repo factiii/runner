@@ -43,6 +43,9 @@ import { DEFAULT_MAIL_LIMITS, type MailLimits, type MailStore, openMailStore } f
 // - `mailDeliver`: the owner, and anyone the server vouches as in a secure
 //   chat with the owner (`scope.mail`). Rate and size caps per sender
 //   (mailStore.ts). Answered with a signed receipt over the ciphertexts.
+//   A sender a block stands with (`scope.mailRetract`) may deliver only with
+//   no push: the one thing of theirs the owner's device still files is their
+//   taking something back.
 // - `mailFetch`, `mailAck`: the owner's link, and on top of it one of the
 //   owner's devices proving itself with its own key: the primary the owner
 //   named at setup, or a device that primary link-signed. Our server vouching
@@ -63,6 +66,8 @@ const FILE_MODE = 0o600;
 
 const SETTING_ENABLED = 'enabled';
 const SETTING_PRIMARY = 'primary';
+/** The chat ids the owner muted, as their device last named them. */
+const SETTING_MUTED = 'muted';
 /** `device:<id>` holds the ed25519 key first seen under that device id. */
 const SETTING_DEVICE = 'device:';
 /** `device:key:<ed25519>` holds the device id that key first fetched under
@@ -128,8 +133,9 @@ export function mailLinkAllowed(
 }
 
 export type DaemonMailOptions = {
-  /** Tell the server "wake the owner" (`runner:mail-wake`). */
-  wake: (push: boolean) => void;
+  /** Tell the server "wake the owner" (`runner:mail-wake`). `push`: alert
+   *  them. `unread`: it is a message that counts as unread, muted or not. */
+  wake: (push: boolean, unread: boolean) => void;
   now?: () => number;
   limits?: MailLimits;
   /** Tests: `:memory:`. */
@@ -325,6 +331,8 @@ export function createDaemonMail(
         }
         // Outside a chat (link history) only the owner's own devices send.
         if (!input.chatId && !isOwner) throw new Error(VAULT_MAIL_NOT_MEMBER);
+        const retractOnly = scope.role === 'member' && scope.mailRetract === true;
+        if (retractOnly && input.notify) throw new Error(VAULT_MAIL_NOT_MEMBER);
         const stored = open().deliver({
           senderUserId,
           senderDeviceId: input.senderDeviceId,
@@ -334,8 +342,11 @@ export function createDaemonMail(
           envelopes: input.envelopes
         });
         // The owner's own device sent it: their other devices are pinged,
-        // nobody is pushed.
-        options.wake(input.notify && !isOwner);
+        // nobody is pushed. Nor for a chat they muted, which still counts
+        // as unread.
+        const unread = input.notify && !isOwner;
+        const muted = JSON.parse(open().getSetting(SETTING_MUTED) ?? '[]') as string[];
+        options.wake(unread && !muted.includes(input.chatId ?? ''), unread);
         const digest = crypto
           .createHash('sha256')
           .update(secureVaultDigestText(input.envelopes), 'utf8')
@@ -351,6 +362,7 @@ export function createDaemonMail(
         requireOwner(scope);
         const input = secureVaultFetchSchema.parse(payload);
         const deviceId = deviceOf(input.auth, 'fetch');
+        if (input.muted) open().setSetting(SETTING_MUTED, JSON.stringify(input.muted));
         return open().fetch(deviceId, input.cursor);
       }
       case 'mailAck': {

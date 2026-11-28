@@ -16,7 +16,11 @@ import {
   RUNNER_BETA_NOTE,
   runnerPlatformSupport
 } from '@shared/all/domains/runnerPlatforms';
-import { defaultRunnerDir } from '@shared/all/helpers/board-agent-core/runner-dir';
+import {
+  defaultRunnerDir,
+  isSecondRunner,
+  SECOND_RUNNER_REFUSAL
+} from '@shared/all/helpers/board-agent-core/runner-dir';
 
 import { prompt } from './auth';
 import { configExists } from './config';
@@ -149,7 +153,14 @@ export function localAiMachine(target: ReturnType<typeof hostTarget>): {
         return ollamaModelsDir();
       },
       resolveBin,
-      stream: streamLines,
+      // Ollama's models are the machine's: every `ollama rm` passes here.
+      stream: async (bin, args, onLine) => {
+        if (args[0] === 'rm' && isSecondRunner()) {
+          onLine(SECOND_RUNNER_REFUSAL);
+          return 1;
+        }
+        return streamLines(bin, args, onLine);
+      },
       service
     }
   };

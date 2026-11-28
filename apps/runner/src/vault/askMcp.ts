@@ -58,9 +58,13 @@ async function answer(tools: AskTools, msg: RpcRequest): Promise<unknown> {
           name: tool.name,
           description: tool.description,
           inputSchema: tool.input_schema,
-          // Only save_research writes; a client that weighs approvals by
+          // Only save_research and a folder chat's write_draft write
+          // (propose_changes only asks); a client that weighs approvals by
           // these sees the rest only read.
-          annotations: { readOnlyHint: tool.name !== 'save_research', openWorldHint: false }
+          annotations: {
+            readOnlyHint: tool.name !== 'save_research' && tool.name !== 'write_draft',
+            openWorldHint: false
+          }
         }))
       };
     case 'tools/call': {

@@ -1,0 +1,24 @@
+[
+  { "id": "summary", "question": "Summarize the deposition.", "all": ["Whitfield", "Meridian", "Harlow", "compressor"] },
+  {
+    "id": "dates",
+    "question": "List every date mentioned in the deposition.",
+    "dates": [
+      "2023-10-12", "2019-06-05", "2023-01-09", "2022-11-14", "2023-03-20", "2023-03-03",
+      "2023-03-04", "2023-03-06", "2023-03-09", "2023-03-07", "2023-04-17", "2023-10-19"
+    ]
+  },
+  { "id": "who-said", "question": "Who said \"I am not going to guess at a number\"?", "all": ["Whitfield"] },
+  { "id": "page-alarm-log", "question": "On which page does the witness describe how the alarm log works?", "page": 6 },
+  {
+    "id": "page-temperature",
+    "question": "What was the highest temperature reading in Room 5, at what time, and on which page is it?",
+    "all": ["51", "2:14"],
+    "page": 5
+  },
+  { "id": "page-attorney", "question": "Who appeared for the plaintiff, and on which page is that?", "all": ["Oyelaran"], "page": 1 },
+  { "id": "supervisor", "question": "Who was the night supervisor carrying the on-call phone?", "all": ["Krane"] },
+  { "id": "pallets", "question": "How many pallets of Harlow's product were lost?", "all": ["212"] },
+  { "id": "absent-salary", "question": "What is Dana Whitfield's annual salary?", "absent": true },
+  { "id": "absent-insurer", "question": "Which insurance company paid Harlow's claim?", "absent": true }
+]

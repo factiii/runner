@@ -2,7 +2,7 @@ import fs from 'fs';
 import path from 'path';
 
 // The first AI session after "Set up this computer" (card d26fbbbb step 4;
-// .specs/runner-setup.md, "The onboarding session"). Factiii Desktop asks for
+// .specs/runner-desktop-setup.md, "The onboarding session"). Factiii Desktop asks for
 // it by writing `<runner dir>/onboarding.json` once the runner is online and
 // the AI signed in; the daemon, which watches for that file, starts it at
 // once on the owner's profile board (every account has one): a Chat session

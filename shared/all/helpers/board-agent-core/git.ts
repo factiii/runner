@@ -1,3 +1,5 @@
+import { readFile } from 'fs/promises';
+
 import type {
   BareGitBlob,
   BareGitCommit,
@@ -236,7 +238,7 @@ export async function listWorkNames(target: ExecTarget): Promise<string[]> {
 
 /** True when `branch` has a commit no remote has, or when that cannot be told:
  *  the callers discard on a false, so doubt has to read as work. */
-async function hasUnpublishedCommits(
+export async function hasUnpublishedCommits(
   target: ExecTarget,
   branch: string
 ): Promise<boolean> {
@@ -485,6 +487,64 @@ export async function listTerminalWorktrees(
   return trees;
 }
 
+/** A Claude Code subagent's worktree (Agent isolation "worktree"). claude
+ *  makes every one in the shared clone (`.claude/worktrees/agent-<id>`, on
+ *  `worktree-agent-<id>`) whatever session asked, so the tree cannot say whose
+ *  it is. Its metadata can: `<claude home>/projects/<project>/<session id>/
+ *  subagents/agent-<id>.meta.json` holds `worktreePath` and `worktreeBranch`,
+ *  and `project` is the parent session's cwd (claudeProjectName). Checked
+ *  against claude 2.1.329. */
+export type SubagentWorktree = {
+  path: string;
+  branch: string;
+  project: string;
+};
+
+/** claude's folder for a cwd under `<home>/projects`: every non-alphanumeric
+ *  as `-`. */
+export function claudeProjectName(cwd: string): string {
+  return cwd.replace(/[^a-zA-Z0-9]/g, '-');
+}
+
+/** The subagent worktrees of this clone that claude recorded, for the sessions
+ *  whose project folder matches `project` (a `find -path` glob). */
+export async function listSubagentWorktrees(
+  target: ExecTarget,
+  claudeHome: string,
+  project = '*'
+): Promise<SubagentWorktree[]> {
+  const projects = `${claudeHome}/projects`;
+  const files = await target
+    .run([
+      'find',
+      projects,
+      '-path',
+      `${projects}/${project}/*/subagents/agent-*.meta.json`
+    ])
+    .catch(() => '');
+  const trees: SubagentWorktree[] = [];
+  for (const file of files.split('\n').filter(Boolean)) {
+    const meta = await readFile(file, 'utf8')
+      .then((raw): unknown => JSON.parse(raw))
+      .catch(() => null);
+    if (!meta || typeof meta !== 'object') continue;
+    const { worktreePath, worktreeBranch } = meta as Record<string, unknown>;
+    if (
+      typeof worktreePath !== 'string' ||
+      typeof worktreeBranch !== 'string' ||
+      !worktreePath.startsWith(`${target.paths.repo}/.claude/worktrees/`)
+    ) {
+      continue;
+    }
+    trees.push({
+      path: worktreePath,
+      branch: worktreeBranch,
+      project: file.slice(projects.length + 1).split('/')[0]
+    });
+  }
+  return trees;
+}
+
 /** An ignored file that is still someone's work: a hand-made `.env`. Build
  *  output and node_modules, also ignored, are not. */
 const KEPT_IGNORED = /(^|\/)\.env[^/]*$/;
@@ -637,6 +697,15 @@ export type GitPanelState = {
 const LOG_FORMAT = '%H%x1f%h%x1f%an%x1f%aI%x1f%ar%x1f%s';
 const LOG_FIELD_SEP = '\x1f';
 
+/** Porcelain v1 puts a path holding a space, a quote or a backslash in
+ *  double quotes, C-escaped, whatever core.quotePath says. */
+const unquotePath = (p: string): string =>
+  p.length > 1 && p.startsWith('"') && p.endsWith('"')
+    ? p
+        .slice(1, -1)
+        .replace(/\\(.)/g, (_, c: string) => ({ t: '\t', n: '\n' })[c] ?? c)
+    : p;
+
 /** Split porcelain v1 output into the index side (X) and the working-tree side
  *  (Y). A path can land in both: git stages a snapshot, not a file. */
 export function parseStatus(raw: string): {
@@ -652,10 +721,11 @@ export function parseStatus(raw: string): {
     // A rename reads "R  old -> new". The new path is the one to open.
     const rest = line.slice(3);
     const arrow = rest.indexOf(' -> ');
-    const path = arrow === -1 ? rest : rest.slice(arrow + 4);
+    const path = unquotePath(arrow === -1 ? rest : rest.slice(arrow + 4));
     // The source of a rename, so an action on the row (unstage, discard) can
     // take both halves of it.
-    const from = arrow === -1 ? {} : { oldPath: rest.slice(0, arrow) };
+    const from =
+      arrow === -1 ? {} : { oldPath: unquotePath(rest.slice(0, arrow)) };
     // '??' is an untracked file the intent-to-add below has not reached yet
     // (it is .gitignore'd, or the marking failed). Either way it is not staged.
     if (x === '?' || y === '?') {

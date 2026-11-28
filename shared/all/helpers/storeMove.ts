@@ -14,23 +14,26 @@ import type { RunnerStore, VaultStore } from './vaultSearchMerge';
 // - Cloud → Runner Cloud or Vault: the app fetches the Cloud copy, sends it
 //   to the runner over the direct link, then deletes it from the Cloud.
 // - Vault → Cloud is not offered: the Vault never leaves the runner (rule 3).
+// - A file synced from OneDrive does not move: its bytes are in the drive,
+//   and the next sync would write it back. It can be copied out instead
+//   ("Keep a copy in…", `copyItem`), and the original stays in OneDrive.
 //
 // The logic is here, the I/O is each app's (`MoveIO`), so web and phone move
 // the same way.
 
 /** Where an item can be moved to from `from`. Cloud → the runner only with a
- *  computer chosen; nothing from the Vault to the Cloud, and nothing to the
- *  Cloud at all with `cloud: false` (Runner mode, which uses nothing of
- *  Factiii's content: `onRunner`). */
+ *  computer chosen; nothing from the Vault to the Cloud. Runner mode offers
+ *  Move to Cloud too: it only stops anything going there by itself, and a
+ *  move is the person's own explicit choice (Jon, 2026-11-21). */
 export function moveTargets(
   from: VaultStore,
-  { runner, cloud = true }: { runner: boolean; cloud?: boolean }
+  { runner }: { runner: boolean }
 ): VaultStore[] {
   switch (from) {
     case 'vault':
       return ['runner'];
     case 'runner':
-      return cloud ? ['vault', 'cloud'] : ['vault'];
+      return ['vault', 'cloud'];
     case 'cloud':
       return runner ? ['runner', 'vault'] : [];
   }
@@ -53,16 +56,31 @@ export const MOVE_PUBLISHED =
   'This file is published. Take the post down to move it.';
 export const MOVE_SYNCED =
   'This file is synced from your OneDrive, so it stays in the Cloud.';
+export const MOVE_SYNCED_RUNNER =
+  'This file is synced from your OneDrive, so it stays in Runner Cloud.';
 export const MOVE_NO_RUNNER =
   'Add your computer in Account > Backend to keep files in Runner Cloud or your Vault.';
 
+/** After a move to the Cloud in Runner mode, whose list shows only the
+ *  computer's files. */
+export const MOVED_TO_CLOUD_HIDDEN =
+  'It shows in Organize when your default location is Cloud (Account > Backend).';
+
+/** A runner file a post plays from: the post names it where it is, and a
+ *  deleted post deletes it, so it stays put while the post exists. */
+export const MOVE_ON_POST =
+  'This recording is on a post, and moving it would break that post, so it stays here.';
+export const MOVE_POST_CHECK_FAILED =
+  'Could not check whether a post uses this file, so it stayed where it is. Try again.';
+
 /** Why an item cannot move at all, when it cannot. */
-export type MoveBlock = 'notYours' | 'published' | 'synced';
+export type MoveBlock = 'notYours' | 'published' | 'synced' | 'syncedRunner';
 
 export const MOVE_BLOCK_NOTE: Record<MoveBlock, string> = {
   notYours: MOVE_NOT_YOURS,
   published: MOVE_PUBLISHED,
-  synced: MOVE_SYNCED
+  synced: MOVE_SYNCED,
+  syncedRunner: MOVE_SYNCED_RUNNER
 };
 
 /** A Cloud file that cannot move: another account's in a shared vault, one
@@ -80,13 +98,34 @@ export function cloudMoveBlock(file: {
 }
 
 /** A runner file that cannot move: one on a runner shared with the reader,
- *  or one someone else added. Only the runner's owner moves (`vaultMove`). */
+ *  or one someone else added. Only the runner's owner moves (`vaultMove`).
+ *  Nor one the runner synced from OneDrive (the runner keeps it too). */
 export function runnerMoveBlock(hit: {
   mine?: boolean;
+  oneDrive?: true;
   runner: { shared?: boolean };
 }): MoveBlock | null {
-  return hit.runner.shared || hit.mine === false ? 'notYours' : null;
+  if (hit.runner.shared || hit.mine === false) return 'notYours';
+  return hit.oneDrive ? 'syncedRunner' : null;
 }
+
+/** Where a file synced from OneDrive can be copied to, the original staying
+ *  in the drive: from Cloud to the chosen computer's stores, from Runner
+ *  Cloud to the Vault or the Cloud. Nothing else is copied this way. */
+export function copyTargets(
+  block: MoveBlock | null | undefined,
+  { runner }: { runner: boolean }
+): VaultStore[] {
+  if (block === 'synced') return runner ? ['runner', 'vault'] : [];
+  return block === 'syncedRunner' ? ['vault', 'cloud'] : [];
+}
+
+/** Each target's button for a copy. */
+export const COPY_LABEL: Record<VaultStore, string> = {
+  vault: 'Keep a copy in Vault',
+  runner: 'Keep a copy in Runner Cloud',
+  cloud: 'Keep a copy in Cloud'
+};
 
 /** The Cloud's answer before a move there: no room on the plan. */
 export const cloudNoRoom = (bytes: number, leftBytes: number): string =>
@@ -127,11 +166,16 @@ export type MoveIO = {
     moved: { from: string }[];
     failed: { uploadId: string; error: string }[];
   }>;
+  /** The ids of this runner's files that a live post plays from. The whole
+   *  list comes down and is matched here, so no Vault file's id is sent. */
+  filesOnPosts: () => Promise<ReadonlySet<string>>;
   /** Bytes left in the Cloud, or null when it cannot be told (the server
    *  still refuses at the ceiling). */
   cloudRoom: () => Promise<number | null>;
   copyToCloud: (item: MoveItem) => Promise<void>;
   copyToRunner: (item: MoveItem, to: RunnerStore) => Promise<void>;
+  /** A runner file into the runner's other store, the original kept. */
+  copyOnRunner: (item: MoveItem, to: RunnerStore) => Promise<void>;
   deleteFromRunner: (item: MoveItem) => Promise<void>;
   deleteFromCloud: (item: MoveItem) => Promise<void>;
 };
@@ -159,21 +203,34 @@ export async function moveItems(
   items: MoveItem[],
   to: VaultStore,
   io: MoveIO,
-  { runner, cloud = true }: { runner: boolean; cloud?: boolean }
+  { runner }: { runner: boolean }
 ): Promise<MoveResult> {
   const result: MoveResult = { moved: [], failed: [] };
   const fail = (item: MoveItem, error: string) =>
     result.failed.push({ id: item.id, name: item.name, error });
 
-  const movable = items.filter((item) => {
+  const allowed = items.filter((item) => {
     if (item.store === to) return false;
-    if (moveTargets(item.store, { runner, cloud }).includes(to)) return true;
+    if (moveTargets(item.store, { runner }).includes(to)) return true;
     fail(
       item,
       item.store === 'vault' && to === 'cloud'
         ? VAULT_STAYS_NOTE
         : `${MOVE_LABEL[to]} is not offered for this item.`
     );
+    return false;
+  });
+
+  // A runner file a post plays from stays. Not known means not moved.
+  let onPosts: ReadonlySet<string> | null = new Set();
+  if (allowed.some((item) => item.store !== 'cloud')) {
+    onPosts = await io.filesOnPosts().catch(() => null);
+  }
+  const movable = allowed.filter((item) => {
+    if (item.store === 'cloud') return true;
+    if (!onPosts) fail(item, MOVE_POST_CHECK_FAILED);
+    else if (onPosts.has(item.id)) fail(item, MOVE_ON_POST);
+    else return true;
     return false;
   });
 
@@ -243,6 +300,28 @@ export async function moveItems(
   }
   return result;
 }
+
+/** Keep a copy of a OneDrive-synced file in `to`; the original stays in the
+ *  drive. Throws why not. */
+export async function copyItem(
+  item: MoveItem,
+  to: VaultStore,
+  io: MoveIO
+): Promise<void> {
+  if (item.store === 'cloud') {
+    if (to === 'cloud') throw new Error('It is already in the Cloud.');
+    return io.copyToRunner(item, to);
+  }
+  if (to !== 'cloud') return io.copyOnRunner(item, to);
+  const left = await io.cloudRoom().catch(() => null);
+  if (left !== null && (item.size ?? 0) > left) {
+    throw new Error(cloudNoRoom(item.size ?? 0, left));
+  }
+  return io.copyToCloud(item);
+}
+
+export const copySummary = (to: VaultStore): string =>
+  `Copied to ${STORE_NAME[to]}. The original stays in your OneDrive.`;
 
 /** One line for the toast after a move. */
 export function moveSummary(result: MoveResult, to: VaultStore): string {

@@ -61,6 +61,27 @@ export function serviceNameSuffix(dir: string): string {
   return crypto.createHash('sha256').update(dir).digest('hex').slice(0, 8);
 }
 
+/** A runner in any dir but the default: Factiii Dev beside the real runner.
+ *  It shares the machine's tools, and owns nothing machine-wide. */
+export function isSecondRunner(env: NodeJS.ProcessEnv = process.env): boolean {
+  const dir = overrideDir(env);
+  return !!dir && dir !== defaultRunnerDir();
+}
+
+/** Why a second runner refuses what would reach the other runner. */
+export const SECOND_RUNNER_REFUSAL =
+  'This is a second runner on this machine (FACTIII_RUNNER_DIR), and that action reaches the main runner too, so it is refused here.';
+
+/** This runner's tmux socket (`tmux -L`). The default dir keeps `factiii`
+ *  forever: renaming it would orphan every live session on an update. Any
+ *  other dir gets its own server, so its env, config, sessions and resurrect
+ *  never meet the main runner's. */
+export function tmuxSocketName(env: NodeJS.ProcessEnv = process.env): string {
+  return isSecondRunner(env)
+    ? `factiii-${serviceNameSuffix(runnerDir(env))}`
+    : 'factiii';
+}
+
 /** The macOS LaunchAgent label of this env's runner, as `service install`
  *  names it: `com.factiii.runner` for the default dir, suffixed for any other.
  *  Factiii Dev (FACTIII_RUNNER_DIR=~/.factiii-runner-dev) watches its own job

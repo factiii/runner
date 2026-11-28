@@ -62,8 +62,8 @@ async function add(name: string, body: string, store?: 'vault' | 'runner') {
   return file as RunnerVaultFile;
 }
 
-async function read(uploadId: string): Promise<string> {
-  const head = await call('vaultDownload', { uploadId });
+async function read(uploadId: string, store?: 'vault' | 'runner'): Promise<string> {
+  const head = await call('vaultDownload', { uploadId, ...(store ? { store } : {}) });
   const { content } = await call('vaultRead', { ticket: head.ticket, offset: 0, length: head.size });
   return Buffer.from(content, 'base64').toString();
 }
@@ -222,6 +222,61 @@ describe('the encrypted Vault on the daemon', () => {
     assert.equal(files.length, 2);
   });
 
+  it('backs up while locked with no key, and a restore merges what is missing', async () => {
+    const namesNow = async () => (await call('vaultFiles', { store: 'vault' })).files.map((file) => file.name).sort();
+    const backedUp = await namesNow();
+    await call('vaultLock', {});
+    const backed = await call('vaultSnapshotRun', {});
+    const [snapshot] = backed.snapshots;
+    assert.ok(snapshot);
+    const copy = path.join(backed.dir, snapshot.name);
+    assert.equal(bytesUnder(copy).includes(Buffer.from('PLAIN-BEFORE-MARKER')), false);
+    assert.equal(fs.existsSync(path.join(copy, 'keys.json')), false);
+    await assert.rejects(() => call('vaultSnapshotRestore', { name: snapshot.name }), (err: Error) => isVaultLocked(err.message));
+    await assert.rejects(() => call('vaultSnapshots', {}, MEMBER));
+
+    // A file deleted since comes back; one added since stays.
+    await call('vaultUnlock', { vaultKey });
+    await add('after-backup.txt', 'AFTER-BACKUP-MARKER');
+    await call('vaultDelete', { uploadIds: [first.id], store: 'vault' });
+    const restored = await call('vaultSnapshotRestore', { name: snapshot.name });
+    assert.deepEqual(restored.restored, { files: 1, notes: 0, missing: [] });
+    assert.equal((await call('vaultKeyStatus', {})).state, 'unlocked');
+    assert.deepEqual(await namesNow(), [...backedUp, 'after-backup.txt'].sort());
+    assert.match(await read(first.id), /PLAIN-BEFORE-MARKER/);
+    // Run again, it adds nothing.
+    assert.deepEqual((await call('vaultSnapshotRestore', { name: snapshot.name })).restored?.files, 0);
+    assert.equal(fs.existsSync(path.join(vaultRoot, 'set-aside')), false);
+    await call('vaultLock', {});
+  });
+
+  it('backs up Runner Cloud without its key, and gives the key to the owner alone', async () => {
+    const [kept] = (await call('vaultFiles', { store: 'runner' })).files;
+    assert.ok(kept);
+    // Closed, so its last writes are in its dump.
+    await daemon.close();
+    const backed = await call('vaultSnapshotRun', { store: 'runner' });
+    const [snapshot] = backed.snapshots;
+    assert.ok(snapshot);
+    assert.match(snapshot.name, /^runner-cloud-/);
+    const copy = path.join(backed.dir, snapshot.name);
+    const key = fs.readFileSync(path.join(runnerDir, 'runner-cloud.key'), 'utf-8').trim();
+    assert.equal(bytesUnder(copy).includes(Buffer.from('RUNNER-STORAGE-MARKER')), false);
+    assert.equal(bytesUnder(copy).includes(Buffer.from(key)), false);
+    assert.equal(bytesUnder(copy).includes(Buffer.from(key, 'base64')), false);
+    assert.equal((await call('vaultSnapshots', { store: 'runner' })).key, undefined);
+    assert.equal((await call('vaultSnapshots', { store: 'runner', withKey: true })).key, key);
+    assert.equal((await call('vaultSnapshots', { withKey: true })).key, undefined);
+
+    await call('vaultDelete', { uploadIds: [kept.id], store: 'runner' });
+    assert.deepEqual((await call('vaultFiles', { store: 'runner' })).files, []);
+    const restored = await call('vaultSnapshotRestore', { store: 'runner', name: snapshot.name });
+    assert.equal(restored.restored?.files, 1);
+    const { files } = await call('vaultFiles', { store: 'runner' });
+    assert.deepEqual(files.map((file) => file.id), [kept.id]);
+    assert.match(await read(kept.id, 'runner'), /RUNNER-STORAGE-MARKER/);
+  });
+
   it('erases a locked Vault whose key is lost, and keeps Runner Cloud', async () => {
     await call('vaultLock', {});
     // The owner's alone, and only with the word typed.
@@ -235,6 +290,7 @@ describe('the encrypted Vault on the daemon', () => {
     assert.equal(fs.existsSync(path.join(vaultRoot, 'keys.json')), false);
     assert.equal(fs.existsSync(path.join(vaultRoot, 'db.sealed')), false);
     assert.equal(fs.existsSync(path.join(vaultRoot, 'objects')), false);
+    assert.equal(fs.existsSync(path.join(vaultRoot, 'set-aside')), false);
     // An empty Vault, open, ready to be set up again.
     assert.deepEqual((await call('vaultFiles', { store: 'vault' })).files, []);
     assert.ok((await call('vaultKeySetupStart', {})).vaultKey);

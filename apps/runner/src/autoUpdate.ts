@@ -1,4 +1,4 @@
-// The automatic update (.specs/runner-setup.md "Updates"): on by default, a
+// The automatic update (.specs/runner-setup.md "Install and update"): on by default, a
 // runner looks for a newer release a while after it starts, within a minute of
 // the server announcing one (`runner:release`, `soon`), and once a day in case
 // that announcement never came; it installs it when nothing is running. A version that failed to

@@ -82,6 +82,36 @@ export const vaultKeySettingsSchema = z.object({
     .max(VAULT_LOCK_IDLE_MINUTES_MAX)
 });
 
+/** How long the Vault's nightly backups are kept (.specs/oakbox-stores.md →
+ *  Backups for the runner stores). */
+export const VAULT_SNAPSHOT_RETENTION_DAYS = [7, 30, 90] as const;
+export const VAULT_SNAPSHOT_DEFAULT_RETENTION = 30;
+
+/** Which store's backups an action means: the Vault (the default, so an app
+ *  from before Runner Cloud's backups keeps working) or Runner Cloud. */
+export const vaultSnapshotStoreSchema = z.object({
+  store: z.enum(['vault', 'runner']).default('vault')
+});
+
+export const vaultSnapshotsSchema = vaultSnapshotStoreSchema.extend({
+  /** Runner Cloud only: also answer its key, for the owner's device to keep
+   *  (a backup never carries it). */
+  withKey: z.boolean().optional()
+});
+
+export const vaultSnapshotSettingsSchema = vaultSnapshotStoreSchema.extend({
+  /** An absolute folder on the runner; null is the default one. */
+  dir: z.string().trim().min(1).max(1024).nullable(),
+  retentionDays: z.union([z.literal(7), z.literal(30), z.literal(90)])
+});
+
+export const vaultSnapshotRestoreSchema = vaultSnapshotStoreSchema.extend({
+  name: z.string().regex(/^(vault|runner-cloud)-\d{8}T\d{6}Z$/),
+  /** The key of the store the backup came from, from the owner's device:
+   *  needed only when that is not this runner's store (a new computer). */
+  key: z.string().trim().min(1).max(100).optional()
+});
+
 /** The Vault key's canonical characters, or null when it cannot be one:
  *  case, spaces and dashes dropped, look-alikes mapped (I and L to 1, O to
  *  0). */

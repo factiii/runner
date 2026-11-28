@@ -39,20 +39,20 @@ export const TRONS_PER_CENT = TRONS_PER_USD / 100; // 10,000
 // apart. Every store price is DERIVED from it by storePriceCents below.
 export const PREMIUM_MONTHLY_CENTS = 999;
 
-/** How long Premium stays on after the paid days ran out while Stripe retries
- *  a failed renewal (.specs/products.md → A failed renewal). The server's one
- *  Premium answer honours it (helpers/paymentGrace.ts); the notices say it. */
-export const PAYMENT_GRACE_DAYS = 3;
+/** Premium stays on while Stripe retries a failed renewal, and ends when it
+ *  gives up (.specs/products.md → A failed renewal; Jon, 2026-11-24). This is
+ *  only the backstop for a "gave up" event that never arrived: longer than
+ *  Stripe's retry schedule (Billing → Revenue recovery → Retries, 8 tries in
+ *  2 weeks by default), counted from the first failure. Raise it if that
+ *  schedule is ever set longer. The server's one Premium answer honours it
+ *  (helpers/paymentGrace.ts). */
+export const PAYMENT_GRACE_MAX_DAYS = 30;
 
 /** The line a plan screen and Purchase History show while a failed renewal is
  *  being retried. `until` is null once the grace has run out. */
 export const paymentGraceLine = (until: Date | string | null): string =>
   until && new Date(until) > new Date()
-    ? `Premium stays on until ${new Date(until).toLocaleDateString(undefined, {
-        day: 'numeric',
-        month: 'long',
-        year: 'numeric'
-      })} while we retry your card.`
+    ? 'Premium stays on while we retry your card.'
     : 'Premium is off until the payment goes through.';
 
 /** Purchase History, web and the Factiii phone, for a failed renewal: the

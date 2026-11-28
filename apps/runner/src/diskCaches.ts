@@ -3,7 +3,7 @@ import path from 'node:path';
 
 import type { RunnerCleanupItem, RunnerDiskUse } from '@shared/all/domains/electron';
 
-// Free up space beyond what the runner made (.specs/runner-setup.md "Machine
+// Free up space beyond what the runner made (.specs/runner-health.md "Machine
 // health and Free up space"): the caches of the tools every board uses, each cleared by that
 // tool's own command (or, for Xcode's build output, one fixed folder), and
 // a read of the biggest folders so the owner sees what else holds the disk.

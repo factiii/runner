@@ -19,7 +19,7 @@ import { CONFIG_DIR, safeSlug, spaceDirPath } from "./paths";
 import { promptPassword } from "./promptPassword";
 
 // `factiii-runner migrate export | import | check`: move what this runner
-// keeps to a new runner (.specs/runner-migration.md).
+// keeps to a new runner (.specs/runner-setup.md "Moving to a new machine").
 //
 // The file carries each board's secrets (a secrets backup per board, sealed
 // under one migration passphrase: secrets-backup.ts), the machine-wide agent

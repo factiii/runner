@@ -125,12 +125,15 @@ export type SecretsBridgeHandlers = {
    *  FACTIII_SESSION ('' from a bridge or session that predates it), for the
    *  session tools (session-card-tools.ts), and `sessionToken` its
    *  FACTIII_SESSION_TOKEN, verbatim and unvalidated ('' from a bridge or
-   *  session that predates it): the handler checks it against `session`. */
+   *  session that predates it): the handler checks it against `session`.
+   *  `pane` is the tmux pane the agent runs in (its TMUX_PANE, '' when it
+   *  sent none), its own word: it only tells a session's agents apart. */
   boardMcp?: (
     token: string,
     channel: BoardMcpChannel,
     session: string,
-    sessionToken: string
+    sessionToken: string,
+    pane: string
   ) => Promise<BoardMcpRelay>;
   /** The space's jobs, for a session ON this runner (`factiii-runner job` in
    *  a Deploy-button run, a card or a terminal), which has no Factiii login
@@ -394,7 +397,11 @@ export async function startSecretsBridge(opts: {
       // Not in the run queue: nothing is asked of the owner.
       if (request.op === 'whoami') {
         const whoami = handlers.whoami;
-        void (whoami ? whoami(tokenOf(request)) : Promise.reject(new Error(UNKNOWN_CALLER)))
+        void (
+          whoami
+            ? whoami(tokenOf(request))
+            : Promise.reject(new Error(UNKNOWN_CALLER))
+        )
           .then(() => reply({ type: 'whoami' }))
           .catch((err: unknown) =>
             reply({ type: 'error', message: errorText(err) })
@@ -411,12 +418,12 @@ export async function startSecretsBridge(opts: {
           reply,
           open: handlers.boardMcp,
           token: tokenOf(request),
-          session:
-            typeof request.session === 'string' ? request.session : '',
+          session: typeof request.session === 'string' ? request.session : '',
           sessionToken:
             typeof request.sessionToken === 'string'
               ? request.sessionToken
               : '',
+          pane: typeof request.pane === 'string' ? request.pane : '',
           rest: buffer.slice(newline + 1)
         });
         return;
@@ -561,7 +568,7 @@ export async function startSecretsBridge(opts: {
  * server; this is only the wire).
  *
  * The first line is the request, like every op: `{ op: 'board-mcp', token,
- * session, sessionToken }`.
+ * session, sessionToken, pane }`.
  * The answer is `{ type: 'board-mcp-ready' }`, or `{ type: 'error' }` and the
  * connection is closed. After `board-mcp-ready`, each line is one frame:
  *
@@ -584,6 +591,7 @@ function serveBoardMcp(opts: {
   token: string;
   session: string;
   sessionToken: string;
+  pane: string;
   /** What arrived after the request line in the same chunk. */
   rest: string;
 }): (chunk: Buffer) => void {
@@ -647,7 +655,8 @@ function serveBoardMcp(opts: {
       log: (text) => reply({ type: 'log', text })
     },
     opts.session,
-    opts.sessionToken
+    opts.sessionToken,
+    opts.pane
   )
     .then((opened) => {
       // Gone while the handler checked the token.

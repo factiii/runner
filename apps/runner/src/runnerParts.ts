@@ -8,6 +8,11 @@ import {
   uninstallTool
 } from '@shared/all/helpers/board-agent-core';
 
+import {
+  isSecondRunner,
+  SECOND_RUNNER_REFUSAL
+} from '@shared/all/helpers/board-agent-core/runner-dir';
+
 import type { StartJob } from './activity/registry';
 import { type CleanupIo, planCleanup, runCleanup } from './cleanup';
 import { cacheItems, clearCache, type DiskIo, diskUse } from './diskCaches';
@@ -65,6 +70,22 @@ function writeLedger(tools: string[]): void {
  *  machine's health. */
 type ServerRead = () => Promise<RunnerServerReadiness | null>;
 
+/** Free up space's plan and run. The tools' caches and Ollama's models are
+ *  the machine's, so a second runner neither lists nor clears them: only
+ *  what is in its own folder. */
+export function machineCleanup(
+  base: CleanupIo,
+  disk: DiskIo,
+  second: boolean = isSecondRunner()
+): CleanupIo {
+  if (second) return { ...base, unusedModels: () => [] };
+  return {
+    ...base,
+    caches: () => cacheItems(disk),
+    clearCache: (id, onLine) => clearCache(disk, id, onLine)
+  };
+}
+
 function partsMachine(server?: ServerRead): PartsMachine {
   const target = hostTarget(CONFIG_DIR);
   const session = buildChecks(doctorHost(target));
@@ -77,11 +98,7 @@ function partsMachine(server?: ServerRead): PartsMachine {
     size: diskSize(run),
     remove: (p) => fs.rmSync(p, { recursive: true, force: true })
   };
-  const cleanup: CleanupIo = {
-    ...cleanupIo(run, localAi.model),
-    caches: () => cacheItems(disk),
-    clearCache: (id, onLine) => clearCache(disk, id, onLine)
-  };
+  const cleanup = machineCleanup(cleanupIo(run, localAi.model), disk);
   return {
     platform: process.platform,
     results(fresh) {
@@ -137,8 +154,13 @@ function partsMachine(server?: ServerRead): PartsMachine {
 /** A top memory consumer's safe stop (machineHealth.ts MEMORY_KINDS).
  *  Shutting the simulators down keeps their apps and data; booting one
  *  again is the simulator panel's Boot. */
-async function stopForMemory(what: RunnerMemoryStop, onLine: (line: string) => void): Promise<boolean> {
+export async function stopForMemory(what: RunnerMemoryStop, onLine: (line: string) => void): Promise<boolean> {
   if (what !== 'simulators') return false;
+  // `shutdown all` would stop the main runner's simulators too.
+  if (isSecondRunner()) {
+    onLine(SECOND_RUNNER_REFUSAL);
+    return false;
+  }
   if (process.platform !== 'darwin') {
     onLine('Only a Mac runs iOS simulators.');
     return false;

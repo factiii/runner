@@ -2,6 +2,12 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
+import {
+  opsIdentity,
+  type OpsIdentity,
+  PROD_OPS
+} from '@shared/all/helpers/board-agent-core/ops-identity';
+import { launchdLabel, SECOND_RUNNER_REFUSAL } from '@shared/all/helpers/board-agent-core/runner-dir';
 import type { Command } from 'commander';
 
 import { listConfiguredSlugs } from '../agent-adapter';
@@ -17,7 +23,7 @@ import {
 } from './servers';
 import { linuxSetupScript, type MacMigration, macSetupScript } from './setup';
 import { linuxTeardownScript, macTeardownScript } from './teardown';
-import { defaultOpsHome, defaultRunDir, OPS_USER, writeOpsSettings } from './settings';
+import { defaultOpsHome, defaultRunDir, writeOpsSettings } from './settings';
 import { printOpsStatus, opsStatusReport } from './status';
 import { verifyMacApp } from './updateVerify';
 
@@ -31,10 +37,30 @@ function serveProgram(opsHome: string, runDir: string): string[] {
   return [process.execPath, path.resolve(process.argv[1] ?? 'factiii-runner'), 'ops', 'serve', '--home', opsHome, '--run', runDir];
 }
 
+/** What Factiii Dev's identity may not run: the machine's servers and the
+ *  release swap are the real ops user's alone. */
+const DEV_REFUSED = new Set(['plists', 'apply-update']);
+/** All a runner with no ops identity may run: neither touches a path. */
+const NO_IDENTITY = new Set(['servers', 'verify-update']);
+
+export function opsCommandRefusal(
+  name: string,
+  id: OpsIdentity | null = opsIdentity()
+): string | null {
+  if (!id) return NO_IDENTITY.has(name) ? null : SECOND_RUNNER_REFUSAL;
+  return id !== PROD_OPS && DEV_REFUSED.has(name) ? SECOND_RUNNER_REFUSAL : null;
+}
+
 export function registerOpsCommands(program: Command): void {
   const ops = program
     .command('ops')
-    .description('The ops user: secrets, jobs and Factiii servers under factiii-ops (off by default)');
+    .description('The ops user: secrets, jobs and Factiii servers under their own user (off by default)')
+    .hook('preAction', (_ops, action) => {
+      const refusal = opsCommandRefusal(action.name());
+      if (!refusal) return;
+      console.error(refusal);
+      process.exit(1);
+    });
 
   ops
     .command('status')
@@ -55,19 +81,23 @@ export function registerOpsCommands(program: Command): void {
       .description(`Turn the ops user ${name} for this runner (takes effect at the next start)`)
       .option('--run <dir>', 'the ops run dir', defaultRunDir())
       .action((opts: { run: string }) => {
-        writeOpsSettings(CONFIG_DIR, { enabled, runDir: opts.run });
-        console.log(`Ops user ${name}. Restart the runner: launchctl kickstart -k gui/$(id -u)/com.factiii.runner`);
+        // Dev's run dir is its identity's, whatever the flag says.
+        const runDir = opsIdentity() === PROD_OPS ? opts.run : defaultRunDir();
+        writeOpsSettings(CONFIG_DIR, { enabled, runDir });
+        console.log(`Ops user ${name}. Restart the runner: launchctl kickstart -k gui/$(id -u)/${launchdLabel()}`);
       });
   }
 
   ops
     .command('serve')
-    .description('Serve the ops socket (run by the com.factiii.ops daemon as factiii-ops)')
+    .description('Serve the ops socket (run by the ops LaunchDaemon as the ops user)')
     .option('--home <dir>', 'the ops home', defaultOpsHome())
     .option('--run <dir>', 'the ops run dir', defaultRunDir())
     .action(async (opts: { home: string; run: string }) => {
-      if (os.userInfo().username !== OPS_USER) {
-        console.error(`ops serve runs as ${OPS_USER} only (the LaunchDaemon starts it).`);
+      // opsIdentity goes by this user first, so only an ops user passes.
+      const id = opsIdentity();
+      if (!id || os.userInfo().username !== id.user) {
+        console.error(`ops serve runs as ${id?.user ?? PROD_OPS.user} only (the LaunchDaemon starts it).`);
         process.exit(1);
       }
       const served = await runOpsServe({ opsHome: opts.home, runDir: opts.run });
@@ -114,12 +144,13 @@ export function registerOpsCommands(program: Command): void {
     .option('--stage <dir>', 'macOS: install what `ops stage` wrote and copy each board store (the migration)')
     .option('--account <name>', "macOS: also make the runner's own standard account, which joins group factiii in place of --user")
     .action((opts: { home: string; run: string; user: string; app?: string; stage?: string; account?: string }) => {
+      const identity = opsIdentity() ?? PROD_OPS;
       if (process.platform === 'linux') {
         const program = serveProgram(opts.home, opts.run);
-        process.stdout.write(linuxSetupScript({ user: opts.user, opsHome: opts.home, serveProgram: program }));
+        process.stdout.write(linuxSetupScript({ user: opts.user, opsHome: opts.home, runDir: opts.run, serveProgram: program, identity }));
         return;
       }
-      const fromApp = opts.app ? appServeProgram(path.resolve(opts.app), opts.home, opts.run) : null;
+      const fromApp = opts.app ? appServeProgram(path.resolve(opts.app), opts.home, opts.run, identity) : null;
       let migrate: MacMigration | undefined;
       if (opts.stage) {
         const stage = path.resolve(opts.stage);
@@ -142,7 +173,8 @@ export function registerOpsCommands(program: Command): void {
           runDir: opts.run,
           serveProgram: fromApp?.program ?? serveProgram(opts.home, opts.run),
           serveEnv: fromApp?.env,
-          migrate
+          migrate,
+          identity
         })
       );
     });
@@ -155,7 +187,7 @@ export function registerOpsCommands(program: Command): void {
     .option('--user <name>', 'the normal user, who leaves group factiii', os.userInfo().username)
     .option('--app <path>', 'macOS: give this app bundle back to the user')
     .action((opts: { home: string; run: string; user: string; app?: string }) => {
-      const args = { user: opts.user, opsHome: opts.home, runDir: opts.run };
+      const args = { user: opts.user, opsHome: opts.home, runDir: opts.run, identity: opsIdentity() ?? PROD_OPS };
       process.stdout.write(
         process.platform === 'linux'
           ? linuxTeardownScript(args)

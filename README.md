@@ -1,4 +1,4 @@
-# @factiii/runner 0.46.0: source
+# @factiii/runner 1.1.0: source
 
 The source of [`@factiii/runner`](https://www.npmjs.com/package/@factiii/runner),
 the program that lets you drive AI coding agents on a computer you own from the
@@ -16,7 +16,9 @@ merged here; please open an issue instead.
   `pnpm-lock.yaml` pins every package to the version the release was built with.
 - Check the build: `pnpm build:check` builds twice, fails unless both are
   byte-identical, and writes their checksums to `SHA256SUMS` (a release
-  commits the one its own check wrote, vault-core's line included)
+  commits the one its own check wrote, vault-core's line included). The
+  `dist/*.js` files in a release tarball are these, byte for byte: the
+  release is refused when they differ
 - Test: `pnpm test` (vault-core's tests, then the runner's)
 - Release tarballs: see Releases. Install one with `npm install -g ./factiii-runner-<version>.tgz`.
 

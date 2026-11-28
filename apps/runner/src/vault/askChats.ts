@@ -6,12 +6,15 @@ import type {
   RunnerAskChat,
   RunnerAskChatMessage,
   RunnerAskEngine,
+  RunnerChangeSet,
   RunnerVaultFile
 } from '@shared/all/domains/electron';
 import { LOCAL_AI_MODELS } from '@shared/all/helpers/localAiModels';
 import { vaultChatSchema } from '@shared/all/validators';
 
+import { AUDIT_MIGRATIONS } from './audit';
 import type { VaultDb } from './db';
+import { CHANGE_GONE, PENDING_MS } from './folderChanges';
 
 // Oakbox Ask chats made with a runner's model (.specs/runner-vault-ask.md "Runner
 // chats"), kept in the Vault's own database and nowhere else: Factiii's server
@@ -53,7 +56,21 @@ CREATE TABLE "RunnerAskMessage" (
     // A chat whose last turn was stopped says so when it is opened again.
     id: 'runner_0002_ask_chat_stopped',
     sql: `ALTER TABLE "RunnerAskChat" ADD COLUMN "stopped" BOOLEAN NOT NULL DEFAULT false;`
-  }
+  },
+  {
+    // A folder chat (.specs/runner-chat-files.md "Folder scope"): fixed when
+    // the chat is made, so a follow-up never widens it.
+    id: 'runner_0003_ask_chat_folder',
+    sql: `ALTER TABLE "RunnerAskChat" ADD COLUMN "folder" TEXT;`
+  },
+  {
+    // What a folder chat's turn changed or asked to change
+    // (folderChanges.ts), kept on its answer so the report and its Undo
+    // survive a restart.
+    id: 'runner_0004_ask_message_changes',
+    sql: `ALTER TABLE "RunnerAskMessage" ADD COLUMN "changes" JSONB NOT NULL DEFAULT '[]';`
+  },
+  ...AUDIT_MIGRATIONS
 ];
 
 /** The chats the list shows, as the cloud's (askChatStore.ts). */
@@ -72,6 +89,7 @@ type ChatRow = {
   model: string | null;
   error: string | null;
   stopped: boolean;
+  folder: string | null;
   updatedAt: Date;
 };
 
@@ -81,9 +99,10 @@ type MessageRow = {
   steps: string[];
   sources: RunnerVaultFile[];
   ms: number | null;
+  changes?: RunnerChangeSet[];
 };
 
-const CHAT_COLUMNS = '"id", "title", "engine", "model", "error", "stopped", "updatedAt"';
+const CHAT_COLUMNS = '"id", "title", "engine", "model", "error", "stopped", "folder", "updatedAt"';
 
 /** The Local AI table's name for an Ollama tag, else the tag. */
 export const modelTitle = (engine: RunnerAskEngine, model: string | null): string => {
@@ -100,7 +119,8 @@ const toChat = (row: ChatRow): RunnerAskChat => ({
   modelTitle: modelTitle(row.engine, row.model),
   updatedAt: new Date(row.updatedAt).toISOString(),
   error: row.error,
-  stopped: row.stopped
+  stopped: row.stopped,
+  folder: row.folder
 });
 
 /** What a turn in a chat runs on, and the thread before it. */
@@ -108,6 +128,8 @@ export type ChatThread = {
   engine: RunnerAskEngine;
   model: string | null;
   history: { role: 'you' | 'answer'; text: string }[];
+  /** A folder chat's folder; null for the whole store. */
+  folder: string | null;
 };
 
 export class VaultChats {
@@ -153,7 +175,7 @@ export class VaultChats {
 
   private messages(chatId: string): Promise<MessageRow[]> {
     return this.db.query<MessageRow>(
-      `SELECT "role", "text", "steps", "sources", "ms" FROM "RunnerAskMessage"
+      `SELECT "role", "text", "steps", "sources", "ms", "changes" FROM "RunnerAskMessage"
         WHERE "chatId" = $1 ORDER BY "position" ASC`,
       [chatId]
     );
@@ -165,7 +187,16 @@ export class VaultChats {
   ): Promise<BoardAgentActionMap['vaultChat']['result']> {
     const chat = toChat(await this.owned(chatId, caller));
     const messages = (await this.messages(chatId)).map(
-      (m): RunnerAskChatMessage => ({ ...m, ms: m.ms === null ? null : Number(m.ms) })
+      (m): RunnerAskChatMessage => ({
+        ...m,
+        ms: m.ms === null ? null : Number(m.ms),
+        // A question nobody answered for a day reads as dropped.
+        changes: (m.changes ?? []).map((set) =>
+          set.status === 'pending' && Date.now() - Date.parse(set.at) > PENDING_MS
+            ? { ...set, status: 'expired' }
+            : set
+        )
+      })
     );
     return { chat, messages };
   }
@@ -177,7 +208,7 @@ export class VaultChats {
     const history = (await this.messages(chatId))
       .slice(-HISTORY)
       .map((m) => ({ role: m.role, text: m.text.slice(0, HISTORY_CHARS) }));
-    return { engine: chat.engine, model: chat.model, history };
+    return { engine: chat.engine, model: chat.model, history, folder: chat.folder };
   }
 
   /** Save a question before it is answered: the next message of `chatId`,
@@ -185,19 +216,19 @@ export class VaultChats {
   async question(
     caller: string,
     text: string,
-    pick: { engine: RunnerAskEngine; model: string | null },
+    pick: { engine: RunnerAskEngine; model: string | null; folder: string | null },
     chatId?: string
   ): Promise<string> {
     if (chatId) {
-      await this.append(chatId, { role: 'you', text, steps: [], sources: [], ms: null });
+      await this.append(chatId, { role: 'you', text, steps: [], sources: [], ms: null, changes: [] });
       return chatId;
     }
     const id = randomUUID();
     await this.db.batch([
       {
-        sql: `INSERT INTO "RunnerAskChat" ("id", "userId", "title", "engine", "model")
-              VALUES ($1, $2, $3, $4, $5)`,
-        params: [id, Number(caller), text.slice(0, TITLE_CHARS), pick.engine, pick.model]
+        sql: `INSERT INTO "RunnerAskChat" ("id", "userId", "title", "engine", "model", "folder")
+              VALUES ($1, $2, $3, $4, $5, $6)`,
+        params: [id, Number(caller), text.slice(0, TITLE_CHARS), pick.engine, pick.model, pick.folder]
       },
       {
         sql: `INSERT INTO "RunnerAskMessage" ("chatId", "position", "role", "text")
@@ -211,6 +242,32 @@ export class VaultChats {
   /** Save a turn's answer, with its steps, sources and time. */
   answered(chatId: string, answer: Omit<MessageRow, 'role'>): Promise<void> {
     return this.append(chatId, { role: 'answer', ...answer });
+  }
+
+  /** One change set of the caller's chat, with the chat's folder, and
+   *  `save`, which keeps it as it is now. */
+  async changeSet(
+    chatId: string,
+    changeId: string,
+    caller: string
+  ): Promise<{ chat: RunnerAskChat; set: RunnerChangeSet; save(next: RunnerChangeSet): Promise<void> }> {
+    const chat = toChat(await this.owned(chatId, caller));
+    const [message] = await this.db.query<{ id: number; changes: RunnerChangeSet[] }>(
+      `SELECT "id", "changes" FROM "RunnerAskMessage" WHERE "chatId" = $1 AND "changes" @> $2::jsonb`,
+      [chatId, JSON.stringify([{ id: changeId }])]
+    );
+    const set = message?.changes.find((one) => one.id === changeId);
+    if (!message || !set) throw new Error(CHANGE_GONE);
+    return {
+      chat,
+      set,
+      save: async (next) => {
+        await this.db.query('UPDATE "RunnerAskMessage" SET "changes" = $2::jsonb WHERE "id" = $1', [
+          message.id,
+          JSON.stringify(message.changes.map((one) => (one.id === changeId ? next : one)))
+        ]);
+      }
+    };
   }
 
   /** Keep why a turn failed, for when the chat is opened again. */
@@ -232,10 +289,18 @@ export class VaultChats {
   private async append(chatId: string, m: MessageRow): Promise<void> {
     await this.db.batch([
       {
-        sql: `INSERT INTO "RunnerAskMessage" ("chatId", "position", "role", "text", "steps", "sources", "ms")
-              SELECT $1, COALESCE(MAX("position") + 1, 0), $2, $3, $4::jsonb, $5::jsonb, $6
+        sql: `INSERT INTO "RunnerAskMessage" ("chatId", "position", "role", "text", "steps", "sources", "ms", "changes")
+              SELECT $1, COALESCE(MAX("position") + 1, 0), $2, $3, $4::jsonb, $5::jsonb, $6, $7::jsonb
                 FROM "RunnerAskMessage" WHERE "chatId" = $1`,
-        params: [chatId, m.role, m.text, JSON.stringify(m.steps), JSON.stringify(m.sources), m.ms]
+        params: [
+          chatId,
+          m.role,
+          m.text,
+          JSON.stringify(m.steps),
+          JSON.stringify(m.sources),
+          m.ms,
+          JSON.stringify(m.changes ?? [])
+        ]
       },
       {
         sql: `UPDATE "RunnerAskChat" SET "error" = NULL, "stopped" = false, "updatedAt" = CURRENT_TIMESTAMP WHERE "id" = $1`,

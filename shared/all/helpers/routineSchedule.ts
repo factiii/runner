@@ -1,4 +1,4 @@
-// When a Routine runs next (.todos/routines.md). A routine's schedule is a
+// When a Routine runs next (.specs/routines.md). A routine's schedule is a
 // wall-clock time on chosen weekdays in its owner's IANA time zone, so 8:00 in
 // New York stays 8:00 across a daylight-saving change. Pure: the server's
 // sweep, the router and the clients' "Next run" readout all call it.

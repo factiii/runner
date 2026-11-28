@@ -131,6 +131,14 @@ describe('a runner with only its Vault', () => {
     assert.equal(status.runnerStorage, null);
   });
 
+  it('shows OneDrive as not connected without making Runner Cloud', async () => {
+    const state = await call('vaultOneDrive', { op: 'status' });
+    assert.equal(state.connected, false);
+    assert.deepEqual(state.folders, []);
+    assert.equal(fs.existsSync(path.dirname(storePaths(runnerDir, 'runner').db)), false);
+    await assert.rejects(call('vaultOneDrive', { op: 'status' }, STRANGER));
+  });
+
   it('refuses Claude and Codex on the Vault, before any model runs', async () => {
     for (const engine of ['claude', 'codex']) {
       await assert.rejects(

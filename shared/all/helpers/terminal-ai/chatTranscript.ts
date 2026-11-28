@@ -74,7 +74,6 @@ const SUMMARY_MAX = 160;
 const PREVIEW_LINES = 6;
 const PREVIEW_MAX = 600;
 
-
 /** Text the CLI injects as a user turn that the person did not type: hook and
  *  command wrappers, reminders, task notifications. */
 const INJECTED_RE =
@@ -185,7 +184,10 @@ export function parseTranscriptLine(line: string): ChatEvent[] {
   const content = message.content;
 
   if (row.type === 'user') {
-    if (Array.isArray(content) && content.some((b: Block) => b.type === 'tool_result')) {
+    if (
+      Array.isArray(content) &&
+      content.some((b: Block) => b.type === 'tool_result')
+    ) {
       return content
         .filter((b: Block) => b.type === 'tool_result')
         .map((b: Block, n) => ({
@@ -273,7 +275,9 @@ const LINE_END_SCRIPT = [
  *  starts that one from the top and the reply's `sessionId` tells the client
  *  to start over. `workspace` is where to look while no tab is running the
  *  CLI, and `conversation` the chat's own there; with neither, the chat has
- *  said nothing yet. */
+ *  said nothing yet. With `paneId`, the conversation of the CLI open in that
+ *  tab and no other (one agent of several in a session): nothing when it is
+ *  not open there. */
 export async function readChatTranscript(
   target: ExecTarget,
   postId: string,
@@ -281,7 +285,8 @@ export async function readChatTranscript(
   sessionId: string,
   offset: number,
   conversation: string | undefined,
-  cli: ChatCli
+  cli: ChatCli,
+  paneId?: string
 ): Promise<ChatTranscript> {
   const none: ChatTranscript = {
     found: false,
@@ -291,7 +296,8 @@ export async function readChatTranscript(
     provider: cli.id
   };
   if (sessionId && !SESSION_ID_RE.test(sessionId)) return none;
-  const pane = await cli.findPane(target, postId);
+  const pane = await cli.findPane(target, postId, paneId);
+  if (paneId && !pane) return none;
   const cwd = pane?.cwd ?? workspace;
   const reading =
     pane?.conversation ??
@@ -408,7 +414,13 @@ export async function resolveWorkPath(
 ): Promise<{ path: string; git: boolean } | null> {
   if (!dir.startsWith('/')) return null;
   const out = await target
-    .run(['sh', '-c', `d="$1"; [ -d "$d" ] || exit 0\n${PROJECT_OF}`, 'sh', dir])
+    .run([
+      'sh',
+      '-c',
+      `d="$1"; [ -d "$d" ] || exit 0\n${PROJECT_OF}`,
+      'sh',
+      dir
+    ])
     .catch(() => '');
   return parseProject(out);
 }

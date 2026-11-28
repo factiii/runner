@@ -17,7 +17,7 @@ import {
   findAgentPane,
   SESSION_ID_RE
 } from './chatPane';
-import { CLAUDE_PERMISSION_MODE } from './initScript';
+import { CLAUDE_PERMISSION_MODE, claudeHolderFlags } from './initScript';
 import { tmuxName } from './terminal';
 
 /** A chat message is a prompt, not a document. */
@@ -107,7 +107,8 @@ export async function startTerminalAgent(
   target: ExecTarget,
   postId: string,
   conversation: string | undefined,
-  pane?: string
+  pane?: string,
+  holderRole: 'owner' | 'member' = 'owner'
 ): Promise<boolean> {
   const shell = await idleShellPane(target, postId, pane);
   if (!shell) return false;
@@ -118,7 +119,7 @@ export async function startTerminalAgent(
     conversation && SESSION_ID_RE.test(conversation)
       ? ` --resume ${conversation}`
       : '';
-  await typeInPane(target, shell, `claude ${CLAUDE_PERMISSION_MODE}${resume}`);
+  await typeInPane(target, shell, `claude ${claudeHolderFlags(holderRole)} ${CLAUDE_PERMISSION_MODE}${resume}`);
   return true;
 }
 

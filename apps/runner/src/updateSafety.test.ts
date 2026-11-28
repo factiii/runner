@@ -26,7 +26,7 @@ import {
   writeUpdateSettings
 } from './updateSafety';
 
-// .specs/runner-setup.md "Updates": on by default, a copy to go back to, and
+// .specs/runner-setup.md "Install and update": on by default, a copy to go back to, and
 // a rollback when the new version fails to start. npm is faked; nothing here
 // needs macOS.
 

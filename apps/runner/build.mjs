@@ -11,7 +11,10 @@ await build({
   // node-datachannel: prebuilt native; pulls in optional
   // cpu-features native bindings that esbuild can't follow. Both stay as runtime
   // requires.
-  external: ['node-datachannel'],
+  // supports-color: an optional require inside `debug` (socket.io-client),
+  // which only some installs have (the monorepo does, the public mirror does
+  // not). Never bundled, so the file is the same from either.
+  external: ['node-datachannel', 'supports-color'],
   sourcemap: true
 });
 
@@ -41,6 +44,18 @@ await build({
   format: 'cjs',
   external: ['@prisma/client', '@prisma/client/*']
 });
+
+// esbuild names each bundled module by its path, and where a package sits
+// under node_modules depends on the install: the monorepo nests a few (pngjs
+// under qrcode, commander under apps/runner) that the public mirror hoists.
+// Name them from the package down, so both installs write the same bytes
+// (release-runner.yml compares them). Only names change: a comment line and
+// the label of a CommonJS wrapper. The .map files are left alone: they are not
+// shipped, and still name the paths of the install that built them.
+for (const file of ['dist/cli.js', 'dist/vault-db.js']) {
+  const js = readFileSync(file, 'utf-8');
+  writeFileSync(file, js.replace(/^(\/\/ |  ")(?:[^\s"]*\/)?node_modules\//gm, '$1node_modules/'));
+}
 
 // Prepend shebang (esbuild banner + CJS source shebang caused duplicates, so we add it after)
 const content = readFileSync('dist/cli.js', 'utf-8');

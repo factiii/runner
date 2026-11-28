@@ -5,6 +5,7 @@ import path from 'node:path';
 import { ASK_CHAT_MIGRATIONS } from './askChats';
 import type { DbLoad, DbReply, DbRequest, DriverOp, Statement } from './dbProtocol';
 import { ENGAGEMENT_MIGRATIONS } from './engagement';
+import { ONEDRIVE_MIGRATIONS } from './oneDriveMigrations';
 import { VAULT_MIGRATIONS } from './migrations.generated';
 
 // The daemon's side of the Vault's database (dbChild.ts). `openVaultDb` starts
@@ -175,7 +176,7 @@ export async function openVaultDb(options: VaultDbOptions): Promise<VaultDb> {
 
 /** Run every migration this database has not run, each in one transaction
  *  with its record: the generated ones, then the runner's own tables
- *  (askChats.ts, engagement.ts). */
+ *  (askChats.ts, engagement.ts, oneDriveMigrations.ts). */
 export async function migrate(db: VaultDb): Promise<string[]> {
   await db.batch([
     {
@@ -188,7 +189,12 @@ export async function migrate(db: VaultDb): Promise<string[]> {
     )
   );
   const ran: string[] = [];
-  for (const migration of [...VAULT_MIGRATIONS, ...ASK_CHAT_MIGRATIONS, ...ENGAGEMENT_MIGRATIONS]) {
+  for (const migration of [
+    ...VAULT_MIGRATIONS,
+    ...ASK_CHAT_MIGRATIONS,
+    ...ENGAGEMENT_MIGRATIONS,
+    ...ONEDRIVE_MIGRATIONS
+  ]) {
     if (done.has(migration.id)) continue;
     await db.batch([
       { sql: migration.sql, exec: true },

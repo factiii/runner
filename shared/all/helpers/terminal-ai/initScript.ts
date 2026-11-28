@@ -40,6 +40,17 @@ function cardBriefPrompt(postId: string): string {
 // is here to answer escalations.
 export const CLAUDE_PERMISSION_MODE = `--permission-mode auto`;
 
+/** What a session's Claude launches with, by the role of the person holding
+ *  it. The runner's owner takes other sessions' SendMessage; a member's session
+ *  refuses it and cannot send it, so what crosses between people goes through
+ *  message_session, which checks holders. Variadic --disallowedTools comes
+ *  before the next flag so it never swallows a prompt. This prevents mix-ups;
+ *  every session runs as one OS user, so it is not a security boundary. */
+export const claudeHolderFlags = (role: 'owner' | 'member'): string =>
+  role === 'member'
+    ? `--settings '{"crossSessionInbound":"refuse"}' --disallowedTools SendMessage`
+    : `--settings '{"crossSessionInbound":"accept"}'`;
+
 // First turn when resuming into the terminal: the board UI ran the agent under
 // openui-lang, and this is a plain shell.
 const RESUME_SEED =
@@ -49,11 +60,12 @@ const RESUME_SEED =
  *  whose default is that CLI starts in a new terminal. */
 export function newAgentCommand(
   provider: AgentProvider,
-  codexFlags: string[] = []
+  codexFlags: string[] = [],
+  claudeFlags = claudeHolderFlags('owner')
 ): string {
   return provider === 'codex'
     ? ['codex', ...codexFlags.map(shellQuote)].join(' ')
-    : `claude ${CLAUDE_PERMISSION_MODE}`;
+    : `claude ${claudeFlags} ${CLAUDE_PERMISSION_MODE}`;
 }
 
 /** What tmux runs when it CREATES the session. A resume id boots into the
@@ -66,7 +78,8 @@ export function terminalInitScript(
   provider?: AgentProvider,
   cardPostId?: string,
   codexFlags: string[] = [],
-  bootCommand?: string
+  bootCommand?: string,
+  claudeFlags = claudeHolderFlags('owner')
 ): string {
   const prelude = terminalPrelude(cwd, binDir);
   // The board's Codex access (codex-permissions.ts), as shell words. Read from
@@ -87,12 +100,12 @@ export function terminalInitScript(
     const start =
       provider === 'codex'
         ? `${codex} '${prompt}'`
-        : `claude ${CLAUDE_PERMISSION_MODE} '${prompt}'`;
+        : `claude ${claudeFlags} ${CLAUDE_PERMISSION_MODE} '${prompt}'`;
     return `${prelude}; ${start}; ${shell}`;
   }
   const resume =
     provider === 'codex'
       ? `${codex} resume ${resumeAgentSessionId} '${RESUME_SEED}'`
-      : `claude ${CLAUDE_PERMISSION_MODE} --resume ${resumeAgentSessionId} '${RESUME_SEED}'`;
+      : `claude ${claudeFlags} ${CLAUDE_PERMISSION_MODE} --resume ${resumeAgentSessionId} '${RESUME_SEED}'`;
   return `${prelude}; ${resume}; ${shell}`;
 }

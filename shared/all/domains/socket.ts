@@ -286,7 +286,8 @@ export interface ServerToClientEvents {
   // Secure chat (.specs/secure-chat.md): one of this user's devices has
   // mail. Contentless; each device fetches its own (secure.fetch, and its
   // Vault's mailbox when the person has Vault delivery on).
-  e2eeToDevice: () => void;
+  /** `unread`: a Vault took a message that counts as unread. Nothing else. */
+  e2eeToDevice: (payload?: { unread?: boolean }) => void;
   // A secure chat's members or name changed (created, added, removed, left,
   // renamed): re-read secure.chats / secure.chat.
   secureChats: (data: { chatId?: string }) => void;
@@ -402,7 +403,9 @@ export interface ServerToClientEvents {
     count: number
   ) => void;
   typing: (conversationId: string, senderId: number) => void;
-  activity: (status: ActivityStatus, conversationId: string) => void;
+  // One event per person, whichever conversations they share with you.
+  // `conversationId` is only sent by servers before 2026-11-26.
+  activity: (status: ActivityStatus, conversationId?: string) => void;
 
   // Posts
   repliesCount: (count: number, postId: string) => void;
@@ -646,7 +649,7 @@ export interface ServerToClientEvents {
     data: { spaceSlug: string; spaceId?: number; actor: RunnerActor },
     ack: (res: RunnerAck<{ recipient: string }>) => void
   ) => void;
-  /** A Routine is due (.todos/routines.md): open a Chat session on the board
+  /** A Routine is due (.specs/routines.md): open a Chat session on the board
    *  with its prompt, acting for the runner's owner. The server sends it only
    *  to the owner's own runner. The ack names the session, or why not. */
   'runner:routine-due': (
@@ -997,7 +1000,7 @@ export interface ClientToServerEvents {
     ack: (res: RunnerAck<{ boards: RunnerBoardName[] }>) => void
   ) => void;
 
-  // Runner → server: "which is my owner's profile board?" (.specs/runner-setup.md
+  // Runner → server: "which is my owner's profile board?" (.specs/runner-desktop-setup.md
   // "The onboarding session"). Made now if the account has none. Always the
   // runner owner's own board: the server reads the owner from the connection,
   // never from the message. A server older than this never acks.
@@ -1113,7 +1116,7 @@ export interface ClientToServerEvents {
   // (.specs/secure-chat.md → Vault mailbox). The Signal way: no content, no
   // sender, no chat. The server pings the owner's devices to check their
   // Vault and, with `push`, sends them the contentless push.
-  'runner:mail-wake': (data: { push: boolean }) => void;
+  'runner:mail-wake': (data: { push: boolean; unread?: boolean }) => void;
   // Runner -> server: its live sessions per board, what it offers and
   // whether its owner lets other runners start sessions there: the server's
   // session directory (.specs/card-sessions.md "Across runners"). On connect
@@ -1131,7 +1134,7 @@ export interface ClientToServerEvents {
   // time the app reads them. Kept per connection.
   'desktop:sessions': (data: DesktopSessionsReport) => void;
   // Runner -> server: a session a Routine started has finished
-  // (.todos/routines.md). Validated server-side (routineResultFrameSchema)
+  // (.specs/routines.md). Validated server-side (routineResultFrameSchema)
   // and taken only for the owner's own RUNNING run with that session.
   'runner:routine-result': (data: RoutineResultFrame) => void;
 }

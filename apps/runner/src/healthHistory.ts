@@ -10,7 +10,7 @@ import type {
 import { CONFIG_DIR } from './paths';
 
 // Status's 24 h chart of memory pressure and disk free (card b78a269a,
-// .specs/runner-setup.md "Low disk and memory alerts"): the alert watch's
+// .specs/runner-health.md "Low disk and memory alerts"): the alert watch's
 // 30 s readings (healthWatch.ts) folded into one slot per 10 minutes, each
 // the worst of its readings, the last 24 hours only. Kept in memory and in
 // one small file in the runner folder (at most 145 slots, about 10 KB),

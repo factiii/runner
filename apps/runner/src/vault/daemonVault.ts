@@ -34,6 +34,10 @@ import {
   RUNNER_VAULT_READ_CHUNK_BYTES,
   RUNNER_VAULT_WRITE_CHUNK_BYTES,
   vaultSearchSchema,
+  vaultSnapshotRestoreSchema,
+  vaultSnapshotSettingsSchema,
+  vaultSnapshotsSchema,
+  vaultSnapshotStoreSchema,
   vaultUploadStartSchema,
   vaultWriteSchema
 } from '@shared/all/validators';
@@ -45,7 +49,7 @@ import { NO_RUNNER_STORAGE, VAULT_NEVER_SHARED, VAULT_REFUSAL, vaultRole } from 
 import { type AskEngines, VaultAsk } from './ask';
 import type { StartJob } from '../activity/registry';
 import { type CategorizeEngines, VaultCategorize } from './categorize';
-import { lazyVaultDb, openVaultDb } from './db';
+import { lazyVaultDb, openVaultDb, type VaultDb } from './db';
 import type { Embedder } from './embedder';
 import type { FindingsJobOutcome } from './findingsJob';
 import type { FetchTagChanges } from './tagFeed';
@@ -58,14 +62,18 @@ import {
   vaultPaths
 } from './engine';
 import { VaultIngest } from './ingest';
+import { RunnerOneDrive } from './oneDrive';
 import { FsObjectStore, RUNNER_STORAGE_TICKET_SCHEME, ticketStore } from '@shared/vault-core/objectStore';
 import { RUNNER_CLOUD_SEALING, RunnerCloudSeal, type RunnerKeyStore } from '@shared/vault-core/runnerCloudSeal';
 import { defaultRunnerKeyStores, legacyRunnerKeyStores, moveKeychainKeyToFile } from './runnerCloudKey';
+import { readKeyring } from '@shared/vault-core/keyring';
 import { openSealedVaultDb } from '@shared/vault-core/sealedDb';
 import { sealPaths } from '@shared/vault-core/sealMigration';
 import { diskFreeBytes, NOT_HERE, RunnerVault, VAULT_ROUTER_UPDATING } from './service';
 import { VAULT_SEALING, VaultKeys } from '@shared/vault-core/vaultKeys';
 import { loadVaultClient, RunnerVaultRouter } from './vaultRouter';
+import { RecordingJobs } from './recordingJobs';
+import { recoverVaultRestore, removeSetAside, type SnapshotKeys, VaultSnapshots } from './vaultSnapshots';
 
 // The Vault as the daemon holds it: one per runner, its database started on
 // the first call and stopped after IDLE_MS. `isMember` answers at once from
@@ -116,6 +124,8 @@ import { loadVaultClient, RunnerVaultRouter } from './vaultRouter';
 // it fails the plaintext is served as before and tried again next start.
 
 const IDLE_MS = 10 * 60_000;
+/** How often the synced OneDrive folders are checked unattended. */
+const ONEDRIVE_CHECK_MS = 60 * 60_000;
 
 /** The Vault key's actions, answered locked or not, owner only. */
 const KEY_ACTIONS: ReadonlySet<BoardAgentAction> = new Set<BoardAgentAction>([
@@ -127,7 +137,11 @@ const KEY_ACTIONS: ReadonlySet<BoardAgentAction> = new Set<BoardAgentAction>([
   'vaultKeySettings',
   'vaultKeyChangeStart',
   'vaultKeyChange',
-  'vaultErase'
+  'vaultErase',
+  'vaultSnapshots',
+  'vaultSnapshotSettings',
+  'vaultSnapshotRun',
+  'vaultSnapshotRestore'
 ]);
 const KEYS_OWNER_ONLY = 'Only the owner of this runner manages its Vault key.';
 
@@ -136,6 +150,7 @@ const ASK_ACTIONS: ReadonlySet<BoardAgentAction> = new Set<BoardAgentAction>([
   'vaultAsk',
   'vaultAskPoll',
   'vaultAskCancel',
+  'vaultAskChange',
   'vaultChats',
   'vaultChat',
   'vaultChatDelete'
@@ -259,10 +274,12 @@ type Slot = {
   paths: StorePaths;
   vault: RunnerVault | null;
   asker: VaultAsk | null;
-  /** Its database process, for `close`. */
-  db: { close(): Promise<void> } | null;
+  /** Its database process, for `close` (and a backup's merge). */
+  db: VaultDb | null;
   /** Its files, for dropping sealed uploads on lock. */
   store?: FsObjectStore;
+  /** OneDrive synced into it (oneDrive.ts): Runner Cloud's only. */
+  oneDrive?: RunnerOneDrive;
 };
 
 export function createDaemonVault(
@@ -291,6 +308,22 @@ export function createDaemonVault(
     runner: { name: 'runner', paths: storePaths(runnerDir, 'runner'), vault: null, asker: null, db: null }
   };
 
+  /** The runner's OneDrive sign-in, sealed, beside Runner Cloud's key file. */
+  const oneDriveTokenFile = path.join(path.dirname(slots.runner.paths.db), 'onedrive.sealed');
+  /** The hourly check of the synced OneDrive folders
+   *  (.specs/oakbox-stores.md → OneDrive auto sync). Only a runner that has
+   *  signed in starts Runner Cloud for it. */
+  let oneDriveTimer: ReturnType<typeof setInterval> | null = null;
+  const checkOneDrive = () => {
+    if (!fs.existsSync(oneDriveTokenFile) || !exists('runner')) return;
+    try {
+      get('runner');
+      void slots.runner.oneDrive?.autoSync();
+    } catch (err) {
+      console.error(`[runner-cloud] OneDrive check: ${message(err)}`);
+    }
+  };
+
   /** The stores whose database is closing now: `get` opens neither again
    *  until it is closed. */
   const releasing = new Set<RunnerStoreName>();
@@ -308,6 +341,7 @@ export function createDaemonVault(
     slot.vault = null;
     slot.asker = null;
     slot.store = undefined;
+    slot.oneDrive = undefined;
     releasing.add(name);
     try {
       await db?.close();
@@ -364,6 +398,8 @@ export function createDaemonVault(
   const keyMove = moveKeychainKeyToFile(runnerSeal, runnerKeyStores, legacyKeyStores);
   if (typeof keyMove === 'object') console.log(`[runner-cloud] Could not move Runner Cloud's key out of the Keychain yet: ${keyMove.failed}`);
 
+  // A restore a crash cut short puts the Vault back before anything reads it.
+  recoverVaultRestore(paths.root);
   const keys = new VaultKeys({
     root: paths.root,
     idleMs: options.lockIdleMs,
@@ -378,6 +414,54 @@ export function createDaemonVault(
     },
     seal: { before: releaseVault, ...plainSeal(paths.db) }
   });
+
+  // Each store's nightly backup (vaultSnapshots.ts): the Vault's, and
+  // Runner Cloud's (Jon, 2026-11-24), its key kept by the owner's device,
+  // never in the backup. A restore merges into the store, opened as any
+  // call opens it.
+  const storeIdIn = (file: string): string | null => {
+    try {
+      const record = JSON.parse(fs.readFileSync(file, 'utf-8')) as { vaultId?: unknown };
+      return typeof record.vaultId === 'string' ? record.vaultId : null;
+    } catch {
+      return null;
+    }
+  };
+  const snapshotsOf = (name: RunnerStoreName, root: string, snapshotKeys: SnapshotKeys) =>
+    new VaultSnapshots({
+      runnerDir,
+      root,
+      store: name,
+      keys: snapshotKeys,
+      live: () => {
+        const vault = get(name);
+        const { db, store } = slots[name];
+        if (!db || !store) throw new Error(name === 'vault' ? VAULT_LOCKED : RUNNER_CLOUD_SEALING);
+        return { db, objects: store, done: () => vault.kickIngest() };
+      },
+      openDump: (load) => openVaultDb({ dataDir: 'memory://', engineDir: paths.engine, load })
+    });
+  const snapshots: Record<RunnerStoreName, VaultSnapshots> = {
+    vault: snapshotsOf('vault', paths.root, {
+      sealed: () => keys.sealed(),
+      busy: () => keys.busy(),
+      unlocked: () => keys.state() === 'unlocked',
+      key: () => keys.key(),
+      storeId: () => {
+        const keyring = readKeyring(sealPaths(paths.root).keys);
+        return keyring && keyring !== 'slots' ? keyring.vaultId : null;
+      }
+    }),
+    runner: snapshotsOf('runner', runnerSeal.paths.root, {
+      sealed: () => runnerSeal.sealed() && !runnerSeal.plain(),
+      busy: () => runnerSealing !== null,
+      unlocked: () => true,
+      key: () => runnerSeal.key(),
+      storeId: () => storeIdIn(runnerSeal.paths.keys)
+    })
+  };
+  snapshots.vault.start();
+  snapshots.runner.start();
 
   /** The key actions (vaultKeys.ts), the owner's alone. */
   const keyAction = async (action: BoardAgentAction, payload: unknown, scope: VouchedScope) => {
@@ -404,9 +488,33 @@ export function createDaemonVault(
         return keys.change(vaultKeyConfirmSchema.parse(payload));
       // The key is lost: the Vault's data and key go, never Runner Cloud
       // (another folder, its own key), with the word typed.
-      case 'vaultErase':
+      case 'vaultErase': {
         vaultEraseSchema.parse(payload);
-        return keys.erase();
+        const erased = await keys.erase();
+        removeSetAside(paths.root);
+        return erased;
+      }
+      case 'vaultSnapshots': {
+        const { store, withKey } = vaultSnapshotsSchema.parse(payload ?? {});
+        const status = snapshots[store].status();
+        // Runner Cloud's key, for the owner's device to keep: never the
+        // Vault's, which is not on this runner.
+        return withKey && store === 'runner' ? { ...status, key: runnerSeal.key().toString('base64') } : status;
+      }
+      case 'vaultSnapshotSettings': {
+        const { store, ...settings } = vaultSnapshotSettingsSchema.parse(payload);
+        return snapshots[store].saveSettings(settings);
+      }
+      case 'vaultSnapshotRun': {
+        const { store } = vaultSnapshotStoreSchema.parse(payload ?? {});
+        await snapshots[store].run();
+        return snapshots[store].status();
+      }
+      case 'vaultSnapshotRestore': {
+        const { store, name, key } = vaultSnapshotRestoreSchema.parse(payload);
+        const restored = await snapshots[store].restore(name, key);
+        return { ...snapshots[store].status(), restored };
+      }
       default:
         throw new Error(`Unknown key action ${action}.`);
     }
@@ -513,6 +621,20 @@ export function createDaemonVault(
         seal ? sealKey : undefined
       );
       slot.store = store;
+      // OneDrive syncs into Runner Cloud, and only an encrypted one: the
+      // sign-in is sealed under its key.
+      const oneDrive =
+        name === 'runner' && seal
+          ? new RunnerOneDrive({
+              db,
+              ownerId: Number(ownerUserId),
+              tokenFile: oneDriveTokenFile,
+              key: sealKey,
+              kick: () => ingest.kick()
+            })
+          : undefined;
+      slot.oneDrive = oneDrive;
+      const ingest = new VaultIngest(db, store, embedder, oneDrive ?? null);
       let router: RunnerVaultRouter | null = null;
       slot.vault = new RunnerVault(
         db,
@@ -524,7 +646,7 @@ export function createDaemonVault(
           known = new Set(members);
           onMembers(members);
         },
-        new VaultIngest(db, store, embedder),
+        ingest,
         embedder,
         new VaultCategorize(db, categorizeEngines, Date.now, options.startJob),
         () => {
@@ -543,7 +665,8 @@ export function createDaemonVault(
         {
           storeName: name,
           freeBytes: () => diskFreeBytes(slot.paths.objects),
-          startJob: options.startJob
+          startJob: options.startJob,
+          oneDrive
         }
       );
     }
@@ -617,9 +740,9 @@ export function createDaemonVault(
       for (const name of stores) cursor ??= await get(name).cursorOf(input.before);
       if (!cursor) return { files: [], more: false };
     }
-    const { query, limit, factiiiId } = input;
+    const { query, limit, factiiiId, folder } = input;
     const pages = await Promise.all(
-      stores.map((name) => get(name).listFor(scope, { query, limit, factiiiId }, cursor))
+      stores.map((name) => get(name).listFor(scope, { query, limit, factiiiId, folder }, cursor))
     );
     return mergePages(pages, input.limit ?? 50);
   };
@@ -811,6 +934,10 @@ export function createDaemonVault(
     return result;
   };
 
+  /** A long recording cut or moved where it is (recordingJobs.ts). The
+   *  owner's alone, as Move to… is; Runner Cloud is made by its first file. */
+  const recordings = new RecordingJobs({ store: (name) => get(name), startJob: options.startJob });
+
   /** The notes of both stores, newest first; one by id from whichever has
    *  it. */
   const notes = async (payload: unknown, scope: VouchedScope) => {
@@ -912,6 +1039,20 @@ export function createDaemonVault(
         }
         case 'vaultMove':
           return move(payload, scope);
+        case 'recordingCopy':
+          return recordings.start(payload, scope);
+        case 'recordingCopyStatus':
+          return recordings.status(payload);
+        // OneDrive syncs into Runner Cloud, whatever the payload names. The
+        // owner's first sign-in makes Runner Cloud; a member is refused by it.
+        case 'vaultOneDrive':
+          if (scope.role !== 'owner') return named('runner', scope).handle(action, payload, scope);
+          // Looking at the card makes nothing: with no Runner Cloud there is
+          // no sign-in, and only starting one makes it.
+          if (engineInstalled(paths.engine) && !exists('runner') && oneDriveStatusOnly(payload)) {
+            return NO_ONEDRIVE;
+          }
+          return get('runner').handle(action, payload, scope);
         // Viewing data lives in the Vault only, whatever the payload names:
         // Claude and Codex read Runner Cloud, and never this.
         case 'engagementPush': {
@@ -943,6 +1084,8 @@ export function createDaemonVault(
       // locked Vault's wait for its unlock.
       if (exists('runner')) get('runner').kickIngest();
       if (keys.state() !== 'locked') get('vault').kickIngest();
+      oneDriveTimer ??= setInterval(checkOneDrive, ONEDRIVE_CHECK_MS);
+      oneDriveTimer.unref();
     },
     ingest: async () => {
       if (!ownerUserId || !engineInstalled(paths.engine)) return null;
@@ -950,6 +1093,10 @@ export function createDaemonVault(
       return get('vault').ingestCounts();
     },
     close: async () => {
+      snapshots.vault.stop();
+      snapshots.runner.stop();
+      if (oneDriveTimer) clearInterval(oneDriveTimer);
+      oneDriveTimer = null;
       await keys.lock().catch((err: unknown) => console.error(`[vault] lock at close: ${message(err)}`));
       // Each slot emptied, so the next call starts its store afresh.
       await Promise.all(STORES.map(releaseSlot));
@@ -979,6 +1126,20 @@ export function createDaemonVault(
     }
   };
 }
+
+/** OneDrive on a runner that has never signed in. */
+const NO_ONEDRIVE: BoardAgentActionMap['vaultOneDrive']['result'] = {
+  connected: false,
+  needsReconnect: false,
+  signIn: null,
+  signInError: null,
+  folders: [],
+  sync: null
+};
+
+/** A read of the OneDrive card, which changes nothing. */
+const oneDriveStatusOnly = (payload: unknown): boolean =>
+  (payload as { op?: unknown } | null)?.op === 'status';
 
 /** Who was let in, as a Vault from before rule 2 cached it: ids only. */
 function readMembersCache(file: string): string[] {

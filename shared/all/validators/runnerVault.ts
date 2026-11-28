@@ -88,6 +88,33 @@ export function payloadStore(
 }
 const ticket = z.string().min(1).max(4096);
 
+/** A file's name in a store: its path, folders and all. No control
+ *  characters and no `..` segment: the name is a path in the vault's folder
+ *  view, never on the runner's disk, but it is shown. */
+export const vaultNameSchema = z
+  .string()
+  .trim()
+  .min(1)
+  .max(MAX_NAME_CHARS)
+  .refine((name) => !/[\u0000-\u001f\u007f]/.test(name), 'Bad file name.')
+  .refine((name) => !name.split('/').includes('..'), 'Bad file name.');
+
+/** A folder in a store (.specs/runner-chat-files.md "Folder scope"): a path
+ *  prefix under the name rule, without its outer slashes. Folders are only
+ *  the paths in files' names. */
+export const vaultFolderSchema = vaultNameSchema
+  .transform((folder) => folder.replace(/^\/+|\/+$/g, ''))
+  .refine((folder) => folder.length > 0, 'Bad folder.');
+
+/** Rename or move files inside one store (vaultRename, owner only): each
+ *  file's new path. A folder's rename or move is every file under it. */
+export const vaultRenameSchema = z.object({
+  renames: z
+    .array(z.object({ uploadId, name: vaultNameSchema }))
+    .min(1)
+    .max(1000)
+});
+
 /** A factiii's id: a category Categorize tags a file with. */
 const factiiiId = z.number().int().positive();
 
@@ -96,6 +123,9 @@ const factiiiId = z.number().int().positive();
  *  (.specs/vault-router.md → Compatibility). */
 export const vaultFilesSchema = z.object({
   query: z.string().max(200).optional(),
+  // Only the files under this folder, subfolders too (Files on the Runners
+  // page, .specs/runner-chat-files.md).
+  folder: vaultFolderSchema.optional(),
   limit: z.number().int().min(1).max(MAX_PAGE).optional(),
   before: uploadId.optional(),
   // Only the files Categorize tagged with this category.
@@ -108,19 +138,29 @@ export const vaultFilesSchema = z.object({
  *  `vaultRpc`. */
 export const vaultSearchSchema = z.object({
   query: z.string().trim().min(VAULT_SEARCH_MIN_CHARS).max(200),
+  folder: vaultFolderSchema.optional(),
   limit: z.number().int().min(1).max(MAX_PAGE).optional()
 });
 
+/** A recording's words, kept on the runner as its file's rows. */
+const recordingTranscriptSchema = z
+  .string()
+  .trim()
+  .min(1)
+  .max(MAX_TRANSCRIPT_CHARS)
+  .refine((text) => !/[\u0000-\u0008\u000b-\u001f\u007f]/.test(text), {
+    message: 'A transcript is plain text.'
+  });
+
+const recordingTrimSchema = z
+  .object({
+    startSec: z.number().finite().min(0),
+    endSec: z.number().finite().positive()
+  })
+  .refine((trim) => trim.endSec > trim.startSec, 'Bad trim.');
+
 export const vaultUploadStartSchema = z.object({
-  name: z
-    .string()
-    .trim()
-    .min(1)
-    .max(MAX_NAME_CHARS)
-    // No control characters and no `..` segment: the name is a path in the
-    // vault's folder view, never on the runner's disk, but it is shown.
-    .refine((name) => !/[\u0000-\u001f\u007f]/.test(name), 'Bad file name.')
-    .refine((name) => !name.split('/').includes('..'), 'Bad file name.'),
+  name: vaultNameSchema,
   size: z.number().int().min(0).max(MAX_VAULT_FILE_BYTES),
   contentType: z.string().min(1).max(255),
   // A screen recording posted to this store (.specs/screen-recording.md →
@@ -129,22 +169,8 @@ export const vaultUploadStartSchema = z.object({
   // runner cuts (with its ffmpeg) before the file is stored.
   recording: z
     .object({
-      transcript: z
-        .string()
-        .trim()
-        .min(1)
-        .max(MAX_TRANSCRIPT_CHARS)
-        .refine((text) => !/[\u0000-\u0008\u000b-\u001f\u007f]/.test(text), {
-          message: 'A transcript is plain text.'
-        })
-        .optional(),
-      trim: z
-        .object({
-          startSec: z.number().finite().min(0),
-          endSec: z.number().finite().positive()
-        })
-        .refine((trim) => trim.endSec > trim.startSec, 'Bad trim.')
-        .optional()
+      transcript: recordingTranscriptSchema.optional(),
+      trim: recordingTrimSchema.optional()
     })
     .optional()
 });
@@ -191,11 +217,91 @@ export const vaultRpcSchema = z.object({
   input: z.unknown().optional()
 });
 
+/** A Cloud address the runner fetches or sends to: signed, so https only. */
+const signedUrl = z.string().url().max(4096).startsWith('https://');
+
+/** A long recording's edit where it is (recordingCopy,
+ *  .specs/screen-recording.md → Long recordings). A trim is cut only into a
+ *  store (a Cloud upload is cut on the server), and the old file is deleted
+ *  only once the new one is stored there. */
+export const recordingCopySchema = z
+  .object({
+    from: z.union([
+      z.object({ store: runnerStoreSchema, uploadId }),
+      z.object({
+        url: signedUrl,
+        size: z.number().int().positive().max(MAX_VAULT_FILE_BYTES),
+        name: vaultNameSchema,
+        contentType: z.string().min(1).max(255)
+      })
+    ]),
+    to: z.union([
+      z.object({ store: runnerStoreSchema }),
+      z.object({
+        parts: z
+          .array(z.object({ partNumber: z.number().int().min(1).max(10_000), url: signedUrl }))
+          .min(1)
+          .max(10_000),
+        partBytes: z.number().int().min(5 * 1024 * 1024).max(512 * 1024 * 1024)
+      })
+    ]),
+    trim: recordingTrimSchema.optional(),
+    transcript: recordingTranscriptSchema.optional(),
+    deleteSource: z.boolean().optional()
+  })
+  .refine((copy) => 'store' in copy.to || (!copy.trim && !copy.transcript && !copy.deleteSource), {
+    message: 'A recording sent to Cloud is cut there, and its old file kept until Cloud has it.'
+  })
+  .refine((copy) => !copy.deleteSource || 'store' in copy.from, { message: 'Only a stored file is deleted.' });
+
+export const recordingCopyStatusSchema = z.object({ jobId: z.string().uuid() });
+
 /** Move to… between a runner's two stores (vaultMove). */
 export const vaultMoveSchema = z.object({
   uploadIds: z.array(uploadId).min(1).max(100),
   to: runnerStoreSchema
 });
+
+/** A OneDrive item id, as Graph gives it. */
+const oneDriveItemId = z
+  .string()
+  .min(1)
+  .max(200)
+  .regex(/^[A-Za-z0-9!_.-]+$/);
+
+/**
+ * OneDrive on the runner (vaultOneDrive, .specs/runner-vault.md "OneDrive on
+ * the runner"): the runner signs in to Microsoft itself and syncs the folders
+ * its owner picks into Runner Cloud. Owner only, never on the relay.
+ */
+export const vaultOneDriveSchema = z.discriminatedUnion('op', [
+  z.object({ op: z.literal('status') }),
+  // The public client id comes from Factiii (`oakboxBackend.oneDriveClientId`);
+  // it is not a secret.
+  z.object({
+    op: z.literal('connectStart'),
+    clientId: z.string().regex(/^[0-9a-fA-F-]{36}$/)
+  }),
+  z.object({ op: z.literal('connectPoll') }),
+  z.object({ op: z.literal('disconnect') }),
+  z.object({ op: z.literal('browse'), parentId: oneDriveItemId.optional() }),
+  z.object({ op: z.literal('sync'), folderId: oneDriveItemId }),
+  z.object({ op: z.literal('unsync'), folderId: oneDriveItemId }),
+  z.object({ op: z.literal('stop') })
+]);
+
+/** What the runner answers before a sign-in, and after Microsoft refused one. */
+export const RUNNER_ONEDRIVE_NOT_CONNECTED =
+  'OneDrive is not connected on this runner.';
+export const RUNNER_ONEDRIVE_RECONNECT =
+  'Microsoft no longer accepts this runner\u2019s OneDrive sign-in. Sign in again.';
+/** Asked of the Vault, whose files never leave the runner. */
+export const RUNNER_ONEDRIVE_NO_VAULT =
+  'OneDrive syncs into Runner Cloud, never the Vault.';
+export const RUNNER_ONEDRIVE_BUSY = 'A OneDrive sync is already running.';
+/** A synced file is deleted in OneDrive, or by removing its folder. */
+export const RUNNER_ONEDRIVE_NO_MOVE =
+  'This file is synced from OneDrive, so it stays where its folder is.';
 
 export const vaultShareSetSchema = z.object({
   memberId: z.string().regex(/^\d{1,12}$/),
@@ -273,7 +379,11 @@ export const vaultAskSchema = z
     // Factiii's category tree, for the tag and category tools
     // (list_my_tags, search_my_tags, list_my_ontology): the runner keeps only
     // ids. Without it those tools are not offered.
-    categories: runnerCategoryTreeSchema.optional()
+    categories: runnerCategoryTreeSchema.optional(),
+    // A folder chat (.specs/runner-chat-files.md): the new chat reads only
+    // the files under this folder. A follow-up keeps its chat's own folder,
+    // whatever is sent.
+    folder: vaultFolderSchema.optional()
   })
   .refine((ask) => ask.engine !== 'ollama' || ask.model, 'Pick a model.')
   .refine(
@@ -289,6 +399,22 @@ export const vaultAskSchema = z
 export const vaultAskPollSchema = z.object({ askId: z.string().uuid() });
 /** Stop a running turn (vaultAskCancel). */
 export const vaultAskCancelSchema = vaultAskPollSchema;
+
+/** The owner's answer to a folder chat's question about file changes, or the
+ *  undo of an applied set (vaultAskChange). */
+export const vaultAskChangeSchema = z.object({
+  chatId: z.string().uuid(),
+  changeId: z.string().uuid(),
+  decision: z.enum(['yes', 'no', 'undo'])
+});
+
+/** A store's audit log: a page of it, or clear it (vaultAudit). */
+export const vaultAuditSchema = z.object({
+  op: z.enum(['list', 'clear']),
+  folder: vaultFolderSchema.optional(),
+  before: z.number().int().positive().optional(),
+  limit: z.number().int().min(1).max(MAX_PAGE).optional()
+});
 
 /** One runner Ask chat (vaultChat, vaultChatDelete). */
 export const vaultChatSchema = z.object({ chatId: z.string().uuid() });

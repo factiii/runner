@@ -14,9 +14,12 @@ import type {
 import { MAX_VAULT_FILE_BYTES, VAULT_SEARCH_MIN_CHARS } from '@shared/all/domains/oakbox';
 import type { VouchedScope } from '@shared/all/helpers/board-agent-core/runner-access';
 import { chunkPages } from '@shared/all/helpers/postContent';
+import { FOLDER_KEEP_FILE } from '@shared/all/helpers/vaultFileTree';
 import {
   RUNNER_DISK_FULL,
   RUNNER_FILE_NOT_HERE,
+  RUNNER_ONEDRIVE_NO_MOVE,
+  RUNNER_ONEDRIVE_NO_VAULT,
   RUNNER_NO_FFMPEG,
   vaultCategorizeStartSchema,
   vaultDeleteSchema,
@@ -26,6 +29,7 @@ import {
   vaultNoteDeleteSchema,
   vaultNotesSchema,
   vaultReadSchema,
+  vaultRenameSchema,
   vaultRpcSchema,
   vaultSearchSchema,
   vaultShareSetSchema,
@@ -46,6 +50,8 @@ import {
   vaultRole
 } from '@shared/vault-core/access';
 import { VaultChats } from './askChats';
+import { type AuditEntry, VaultAudit } from './audit';
+import { FolderChanges } from './folderChanges';
 import { VaultAskTools } from './askTools';
 import type { VaultCategorize } from './categorize';
 import type { VaultDb } from './db';
@@ -58,6 +64,7 @@ import type { FsObjectStore } from '@shared/vault-core/objectStore';
 import { VaultPosts } from './posts';
 import { type FfmpegTools, findFfmpeg, type RunTool, trimRecordingFile, trimWorkspace } from './recordingTrim';
 import type { JobHandle, StartJob } from '../activity/registry';
+import type { RunnerOneDrive } from './oneDrive';
 import type { RunnerVaultRouter } from './vaultRouter';
 
 // The Vault's actions (.specs/runner-vault.md "Actions"): the cloud vault's
@@ -130,6 +137,9 @@ export type RunnerVaultOptions = {
   runTool?: RunTool;
   /** Registers a recording's save in the runner's Activity. */
   startJob?: StartJob;
+  /** OneDrive folders synced into this store (oneDrive.ts). Runner Cloud's
+   *  only: the Vault's files never leave the runner. */
+  oneDrive?: RunnerOneDrive;
 };
 
 /** Room left on the disk after a file, so a save never fills it. */
@@ -146,6 +156,9 @@ type PendingRecording = {
   job: JobHandle | null;
   expire: ReturnType<typeof setTimeout>;
 };
+
+/** A recording's words as its file's rows (chunkPages' pieces). */
+export type RecordingWords = { text: string; page: number | null }[];
 
 /** The bytes free under `dir` (or its nearest folder that exists). */
 export function diskFreeBytes(dir: string): number | null {
@@ -175,6 +188,10 @@ export type VaultCaller = {
   members: Set<string>;
   readers: number[];
   caller: string;
+  /** A folder chat's scope (.specs/runner-chat-files.md "Folder scope"):
+   *  every read for it is of the files under this folder only, and of no
+   *  note. Absent: the whole store. */
+  folder?: string | null;
 };
 
 type UploadRow = {
@@ -184,13 +201,25 @@ type UploadRow = {
   userId: number;
   createdAt: Date;
   ingestStatus: RunnerVaultFile['ingestStatus'] | null;
+  uploadSource: string;
 };
 
-const UPLOAD_COLUMNS = 'u."id", u."name", u."key", u."userId", u."createdAt", u."ingestStatus"';
+const UPLOAD_COLUMNS =
+  'u."id", u."name", u."key", u."userId", u."createdAt", u."ingestStatus", u."uploadSource"';
 
 /** A substring pattern, with ILIKE's own wildcards taken literally (what
  *  Prisma's `contains` does for the cloud's `files`). */
 const containsPattern = (text: string) => `%${text.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
+
+/** The LIKE pattern of the names under `folder` (its subfolders too), or
+ *  null for the whole store. */
+export const underFolder = (folder: string | null | undefined): string | null =>
+  folder ? `${folder.replace(/[\\%_]/g, (c) => `\\${c}`)}/%` : null;
+
+/** SQL for "`column` is not a folder's placeholder" (its empty `.keep`,
+ *  vaultFileTree.ts). The Files list shows a folder by it; Ask and a folder
+ *  chat never find, read, list or change it. */
+export const notKeep = (column: string): string => `${column} NOT LIKE '%/${FOLDER_KEEP_FILE}'`;
 
 const typeOf = (contentType: string): 'IMAGE' | 'VIDEO' | 'DOCUMENT' => {
   if (contentType.startsWith('image/')) return 'IMAGE';
@@ -204,6 +233,8 @@ export class RunnerVault {
   private postStore: VaultPosts | null = null;
   private engagementStore: VaultEngagement | null = null;
   private toolStore: VaultAskTools | null = null;
+  private auditStore: VaultAudit | null = null;
+  private changeStore: FolderChanges | null = null;
   private readonly recordings = new Map<string, PendingRecording>();
 
   constructor(
@@ -253,6 +284,24 @@ export class RunnerVault {
     return (this.toolStore ??= new VaultAskTools(this.db, async (text) => {
       if (this.embedder?.state() !== 'ready') return null;
       return this.embedder.embed({ text }).catch(() => null);
+    }));
+  }
+
+  /** This store's audit log, in its own database (audit.ts). */
+  get audit(): VaultAudit {
+    return (this.auditStore ??= new VaultAudit(this.db));
+  }
+
+  /** A line in the audit log. It never fails or holds up what it records. */
+  log(entries: AuditEntry[]): void {
+    this.audit.add(entries).catch(() => undefined);
+  }
+
+  /** What a folder chat may change (folderChanges.ts). */
+  get changes(): FolderChanges {
+    return (this.changeStore ??= new FolderChanges(this.db, {
+      addText: (name, text, caller) => this.addText(name, text, caller),
+      audit: (entries) => this.audit.add(entries).catch(() => undefined)
     }));
   }
 
@@ -414,7 +463,11 @@ export class RunnerVault {
         return this.download(vaultDownloadSchema.parse(payload).uploadId, readers);
       case 'vaultRead': {
         const { ticket, offset, length } = vaultReadSchema.parse(payload);
-        const { bytes } = await this.store.readSigned(ticket, offset, length);
+        // A synced OneDrive file is read from Microsoft a range at a time.
+        const oneDrive = this.options.oneDrive;
+        const bytes = oneDrive?.owns(ticket)
+          ? await oneDrive.readRange(ticket, offset, length)
+          : (await this.store.readSigned(ticket, offset, length)).bytes;
         return {
           content: Buffer.from(bytes).toString('base64'),
           encoding: 'base64'
@@ -423,10 +476,20 @@ export class RunnerVault {
       // `vaultRpc` `deleteFiles`.
       case 'vaultDelete':
         return this.remove(vaultDeleteSchema.parse(payload).uploadIds, readers, caller);
+      // The owner's alone (vault-core/access.ts).
+      case 'vaultRename':
+        return this.rename(vaultRenameSchema.parse(payload).renames, readers);
+      // The owner's alone (vault-core/access.ts).
+      case 'vaultAudit':
+        return this.audit.handle(payload, { userId: Number(caller), who: scope.name });
       case 'vaultShareSet': {
         const { memberId, shared } = vaultShareSetSchema.parse(payload);
         return this.share(memberId, shared);
       }
+      // The owner's alone (vault-core/access.ts).
+      case 'vaultOneDrive':
+        if (!this.options.oneDrive) throw new Error(RUNNER_ONEDRIVE_NO_VAULT);
+        return this.options.oneDrive.handle(payload);
       // The owner's alone (vault-core/access.ts), so the caller is the owner.
       // The Vault's own run is Local AI only: Claude and Codex are not
       // offered on it, and refused if asked for (vault-core/access.ts).
@@ -481,7 +544,7 @@ export class RunnerVault {
    *  (daemonVault.ts). Throws the refusal. */
   async listFor(
     scope: VouchedScope,
-    input: { query?: string; limit?: number; factiiiId?: number },
+    input: { query?: string; limit?: number; factiiiId?: number; folder?: string },
     cursor: FilesCursor | null
   ): Promise<BoardAgentActionMap['vaultFiles']['result']> {
     const { role, readers, caller } = await this.enter(scope);
@@ -549,7 +612,8 @@ export class RunnerVault {
   }
 
   private async toFile(row: UploadRow, caller: string): Promise<RunnerVaultFile> {
-    const head = await this.store.head(row.key);
+    const synced = row.uploadSource === 'ONEDRIVE';
+    const head = synced ? await this.options.oneDrive?.head(row.id) : await this.store.head(row.key);
     return {
       id: row.id,
       name: row.name ?? row.key,
@@ -559,12 +623,13 @@ export class RunnerVault {
       ingestStatus: row.ingestStatus ?? 'PENDING',
       mine: String(row.userId) === caller,
       addedBy: String(row.userId) === caller ? null : String(row.userId),
-      store: this.storeName
+      store: this.storeName,
+      ...(synced ? { oneDrive: true as const } : {})
     };
   }
 
   private async files(
-    input: { query?: string; limit?: number; before?: string; factiiiId?: number },
+    input: { query?: string; limit?: number; before?: string; factiiiId?: number; folder?: string | null },
     readers: number[],
     caller: string,
     /** With each file's categories: the list Organize shows. Search and Ask
@@ -597,6 +662,7 @@ export class RunnerVault {
                    JOIN "PostFactiiiCount" c ON c."postId" = pu."A"
                   WHERE pu."B" = u."id" AND c."factiiiId" = $5))
           AND ($6::text IS NULL OR (u."createdAt", u."id") < ($6::timestamp(3), $7::text))
+          AND ($8::text IS NULL OR u."name" LIKE $8)
         ORDER BY u."createdAt" DESC, u."id" DESC
         LIMIT $4`,
       [
@@ -606,7 +672,8 @@ export class RunnerVault {
         limit + 1,
         input.factiiiId ?? null,
         cursor?.at ?? null,
-        cursor?.id ?? null
+        cursor?.id ?? null,
+        underFolder(input.folder)
       ]
     );
     const page = rows.slice(0, limit);
@@ -646,12 +713,13 @@ export class RunnerVault {
    * found in both passes, as the cloud's search finds a saved note.
    */
   private async search(
-    input: { query: string; limit?: number },
+    input: { query: string; limit?: number; folder?: string | null },
     readers: number[],
     caller: string
   ): Promise<BoardAgentActionMap['vaultSearch']['result']> {
     const limit = input.limit ?? PAGE;
-    const words = await this.words(input.query, limit, readers, caller);
+    const folder = input.folder ?? null;
+    const words = await this.words(input.query, limit, readers, caller, folder);
     if (words.length > 0) {
       return { hits: words.map((file) => ({ ...file, distance: null })), mode: 'words' };
     }
@@ -672,10 +740,12 @@ export class RunnerVault {
          JOIN "SearchVector" sv ON sv."postContentId" = pc."id"
         WHERE u."userId" = ANY($1::int[])
           AND p."parentPostId" IS NULL AND p."status" = 'PRIVATE'
+          AND ($4::text IS NULL OR u."name" LIKE $4)
+          AND ${notKeep('u."name"')}
         GROUP BY u."id"
         ORDER BY "distance" ASC, u."id" ASC
         LIMIT $3`,
-      [readers, literal, limit]
+      [readers, literal, limit, underFolder(folder)]
     );
     const files = await Promise.all(
       rows.map(async ({ distance, ...row }) => ({
@@ -683,10 +753,11 @@ export class RunnerVault {
         distance: Number(distance)
       }))
     );
-    // The caller's notes rank beside the files, nearest first.
-    const notes = (await this.posts.noteMeaning(Number(caller), literal, limit)).map((note) =>
-      this.tag(note)
-    );
+    // The caller's notes rank beside the files, nearest first; a folder
+    // holds no note.
+    const notes = folder
+      ? []
+      : (await this.posts.noteMeaning(Number(caller), literal, limit)).map((note) => this.tag(note));
     const hits = [...files, ...notes].sort((a, b) => a.distance - b.distance).slice(0, limit);
     return { hits, mode: 'meaning' };
   }
@@ -697,11 +768,13 @@ export class RunnerVault {
     query: string,
     limit: number,
     readers: number[],
-    caller: string
+    caller: string,
+    folder: string | null = null
   ): Promise<RunnerVaultFile[]> {
-    const { files } = await this.files({ query, limit }, readers, caller);
+    const listed = await this.files({ query, limit, folder }, readers, caller);
+    const files = listed.files.filter((file) => !file.name.endsWith(`/${FOLDER_KEEP_FILE}`));
     const trimmed = query.trim();
-    if (trimmed.length < VAULT_SEARCH_MIN_CHARS || files.length >= limit) return files;
+    if (folder || trimmed.length < VAULT_SEARCH_MIN_CHARS || files.length >= limit) return files;
     const notes = await this.posts.noteWords(
       Number(caller),
       containsPattern(trimmed),
@@ -718,7 +791,7 @@ export class RunnerVault {
    */
   async askFind(
     question: string,
-    { readers, caller }: VaultCaller,
+    { readers, caller, folder = null }: VaultCaller,
     limit = ASK_FILES
   ): Promise<RunnerVaultFile[]> {
     const found = new Map<string, RunnerVaultFile>();
@@ -729,11 +802,11 @@ export class RunnerVault {
     };
     const query = question.trim().slice(0, ASK_QUERY_CHARS);
     if (query.length >= VAULT_SEARCH_MIN_CHARS) {
-      take((await this.search({ query, limit }, readers, caller)).hits);
+      take((await this.search({ query, limit, folder }, readers, caller)).hits);
     }
     for (const term of askTerms(question)) {
       if (found.size >= limit) break;
-      take(await this.words(term, limit, readers, caller));
+      take(await this.words(term, limit, readers, caller, folder));
     }
     return [...found.values()];
   }
@@ -743,13 +816,16 @@ export class RunnerVault {
    *  reads the caller's note. */
   async askText(
     uploadId: string,
-    { readers, caller }: VaultCaller,
+    { readers, caller, folder = null }: VaultCaller,
     chars: number
   ): Promise<{ file: RunnerVaultFile; text: string } | null> {
     const [row] = await this.db.query<UploadRow>(
-      `SELECT ${UPLOAD_COLUMNS} FROM "Upload" u WHERE u."id" = $1 AND u."userId" = ANY($2::int[])`,
-      [uploadId, readers]
+      `SELECT ${UPLOAD_COLUMNS} FROM "Upload" u WHERE u."id" = $1 AND u."userId" = ANY($2::int[])
+          AND ($3::text IS NULL OR u."name" LIKE $3) AND ${notKeep('u."name"')}`,
+      [uploadId, readers, underFolder(folder)]
     );
+    // Outside a folder chat's folder is not there for it, and nor is a note.
+    if (!row && folder) return null;
     if (!row) {
       const note = await this.posts.noteText(Number(caller), uploadId, chars);
       return note && { ...note, file: this.tag(note.file) };
@@ -768,6 +844,60 @@ export class RunnerVault {
       .join('\n')
       .slice(0, chars);
     return { file: await this.toFile(row, caller), text };
+  }
+
+  /**
+   * Every row of text the store holds for a folder chat's files, in order,
+   * for a whole-file pass (ask.ts): the files named (`fileIds`), else every
+   * file under the chat's folder. Null outside a folder chat, and when the
+   * folder holds more than `maxFiles`. Rows the store already has
+   * (`PostContent`): nothing is read from disk.
+   */
+  async wholeText(
+    { readers, caller, folder }: VaultCaller,
+    fileIds: string[] | undefined,
+    maxFiles: number
+  ): Promise<{ file: RunnerVaultFile; parts: { text: string; page: number | null }[] }[] | null> {
+    if (!folder) return null;
+    const rows = await this.db.query<UploadRow>(
+      `SELECT ${UPLOAD_COLUMNS} FROM "Upload" u
+        WHERE u."userId" = ANY($1::int[]) AND u."name" LIKE $2
+          AND ($3::text[] IS NULL OR u."id" = ANY($3::text[]))
+          AND ${notKeep('u."name"')}
+        ORDER BY u."name" ASC LIMIT $4`,
+      [readers, underFolder(folder), fileIds?.length ? fileIds : null, maxFiles + 1]
+    );
+    if (rows.length === 0 || rows.length > maxFiles) return null;
+    const parts = await this.db.query<{ uploadId: string; text: string; page: number | null }>(
+      `SELECT pu."B" AS "uploadId", pc."text", pc."page"
+         FROM "_postUploads" pu
+         JOIN "Post" p ON p."id" = pu."A"
+         JOIN "PostContent" pc ON pc."postId" = p."id"
+        WHERE pu."B" = ANY($1::text[]) AND p."parentPostId" IS NULL
+        ORDER BY pu."B", pc."seq" ASC`,
+      [rows.map((row) => row.id)]
+    );
+    return Promise.all(
+      rows.map(async (row) => ({
+        file: await this.toFile(row, caller),
+        parts: parts.filter((part) => part.uploadId === row.id).map(({ text, page }) => ({ text, page }))
+      }))
+    );
+  }
+
+  /** The pages the ingest kept of each of these files' text, by file id: a
+   *  file whose text has no pages is not in it (citations.ts). */
+  async pagesOf(uploadIds: string[]): Promise<Map<string, number[]>> {
+    if (uploadIds.length === 0) return new Map();
+    const rows = await this.db.query<{ uploadId: string; pages: number[] }>(
+      `SELECT pu."B" AS "uploadId", array_agg(DISTINCT pc."page") AS "pages"
+         FROM "_postUploads" pu
+         JOIN "PostContent" pc ON pc."postId" = pu."A"
+        WHERE pu."B" = ANY($1::text[]) AND pc."page" IS NOT NULL
+        GROUP BY pu."B"`,
+      [uploadIds]
+    );
+    return new Map(rows.map((row) => [row.uploadId, row.pages.map(Number)]));
   }
 
   /** What a model with no tools (Ollama) answers from: the files `askFind`
@@ -813,38 +943,8 @@ export class RunnerVault {
       const words = recording?.transcript ? chunkPages([{ text: recording.transcript }]) : [];
       // Upload, Post, its content rows and the link, together.
       await this.db.batch([
-        {
-          sql: `INSERT INTO "Upload" ("id", "key", "name", "userId", "type", "uploadSource", "ingestStatus", "sha256")
-                VALUES ($1, $2, $3, $4, $5::"UploadType", 'S3', 'PENDING', $6)`,
-          params: [id, key, name, Number(caller), typeOf(head.contentType), sha256]
-        },
-        {
-          sql: `WITH post AS (
-                  INSERT INTO "Post" ("userId", "title", "content", "status", "updatedAt")
-                  VALUES ($1, $2, $2, 'PRIVATE', CURRENT_TIMESTAMP) RETURNING "id"
-                ), content AS (
-                  INSERT INTO "PostContent" ("postId", "seq", "text")
-                  SELECT "id", 1, $2 FROM post
-                )
-                INSERT INTO "_postUploads" ("A", "B") SELECT "id", $3 FROM post`,
-          params: [Number(caller), name, id]
-        },
-        ...(words.length > 0
-          ? [
-              {
-                sql: `INSERT INTO "PostContent" ("postId", "seq", "text", "page")
-                      SELECT pu."A", t.seq, t.text, t.page
-                        FROM "_postUploads" pu,
-                             unnest($2::int[], $3::text[], $4::int[]) AS t(seq, text, page)
-                       WHERE pu."B" = $1`,
-                params: [id, words.map((_, i) => i + 2), words.map((w) => w.text), words.map((w) => w.page)]
-              },
-              {
-                sql: `UPDATE "Upload" SET "transcriptSource" = 'SPEECH' WHERE "id" = $1`,
-                params: [id]
-              }
-            ]
-          : [])
+        ...this.fileRows(id, key, name, caller, head.contentType, sha256),
+        ...this.wordRows(id, words)
       ]);
     } catch (err) {
       await this.store.delete(key);
@@ -858,6 +958,89 @@ export class RunnerVault {
       [id]
     );
     return { received, file: await this.toFile(row, caller) };
+  }
+
+  /** A recording's words as its file's rows after its path, and the file
+   *  marked as heard. Nothing with no words. */
+  private wordRows(id: string, words: RecordingWords) {
+    if (words.length === 0) return [];
+    return [
+      {
+        sql: `INSERT INTO "PostContent" ("postId", "seq", "text", "page")
+              SELECT pu."A", t.seq, t.text, t.page
+                FROM "_postUploads" pu,
+                     unnest($2::int[], $3::text[], $4::int[]) AS t(seq, text, page)
+               WHERE pu."B" = $1`,
+        params: [id, words.map((_, i) => i + 2), words.map((w) => w.text), words.map((w) => w.page)]
+      },
+      {
+        sql: `UPDATE "Upload" SET "transcriptSource" = 'SPEECH' WHERE "id" = $1`,
+        params: [id]
+      }
+    ];
+  }
+
+  /** A recording's words (its rows after its path), for its copy
+   *  (recordingJobs.ts). */
+  async recordingWords(uploadId: string): Promise<RecordingWords> {
+    return this.db.query<{ text: string; page: number | null }>(
+      `SELECT pc."text", pc."page" FROM "PostContent" pc
+         JOIN "_postUploads" pu ON pu."A" = pc."postId"
+        WHERE pu."B" = $1 AND pc."seq" > 1
+        ORDER BY pc."seq"`,
+      [uploadId]
+    );
+  }
+
+  /** Words for a file stored with none (a recording's copy). */
+  async addRecordingWords(uploadId: string, words: RecordingWords): Promise<void> {
+    if (words.length === 0) return;
+    // Read again: the ingest may have embedded the file before its words.
+    await this.db.batch([
+      ...this.wordRows(uploadId, words),
+      { sql: `UPDATE "Upload" SET "ingestStatus" = 'PENDING' WHERE "id" = $1`, params: [uploadId] }
+    ]);
+    this.ingest?.kick();
+  }
+
+  /** A new file's rows: its Upload, its Post with the path as its text, and
+   *  the link, PENDING for the ingest. */
+  private fileRows(id: string, key: string, name: string, caller: string, contentType: string, sha256: string) {
+    return [
+      {
+        sql: `INSERT INTO "Upload" ("id", "key", "name", "userId", "type", "uploadSource", "ingestStatus", "sha256")
+              VALUES ($1, $2, $3, $4, $5::"UploadType", 'S3', 'PENDING', $6)`,
+        params: [id, key, name, Number(caller), typeOf(contentType), sha256]
+      },
+      {
+        sql: `WITH post AS (
+                INSERT INTO "Post" ("userId", "title", "content", "status", "updatedAt")
+                VALUES ($1, $2, $2, 'PRIVATE', CURRENT_TIMESTAMP) RETURNING "id"
+              ), content AS (
+                INSERT INTO "PostContent" ("postId", "seq", "text")
+                SELECT "id", 1, $2 FROM post
+              )
+              INSERT INTO "_postUploads" ("A", "B") SELECT "id", $3 FROM post`,
+        params: [Number(caller), name, id]
+      }
+    ];
+  }
+
+  /** A text file written on the runner itself (a folder chat's draft,
+   *  folderChanges.ts), stored and read as any added file. Resolves its id. */
+  private async addText(name: string, text: string, caller: string): Promise<string> {
+    const id = randomUUID();
+    // The key never holds the name: a draft's path is only its row's.
+    const key = `vault/${caller}/${id}/draft.txt`;
+    const head = await this.store.put(key, Buffer.from(text), 'text/plain');
+    try {
+      await this.db.batch(this.fileRows(id, key, name, caller, 'text/plain', head.sha256));
+    } catch (err) {
+      await this.store.delete(key);
+      throw err;
+    }
+    this.ingest?.kick();
+    return id;
   }
 
   /** A recording's save begins: its words and trim wait for the last range,
@@ -917,6 +1100,11 @@ export class RunnerVault {
       `SELECT ${UPLOAD_COLUMNS} FROM "Upload" u WHERE u."id" = $1 AND u."userId" = ANY($2::int[])`,
       [uploadId, readers]
     );
+    if (row?.uploadSource === 'ONEDRIVE') {
+      const remote = await this.options.oneDrive?.openDownload(row.id);
+      if (!remote) throw new Error(NOT_HERE);
+      return { ...remote, name: row.name ?? row.key };
+    }
     const head = row ? await this.store.head(row.key) : null;
     if (!row || !head) throw new Error(NOT_HERE);
     const name = row.name ?? row.key;
@@ -937,7 +1125,12 @@ export class RunnerVault {
       `SELECT ${UPLOAD_COLUMNS} FROM "Upload" u WHERE u."id" = ANY($1::text[]) AND u."userId" = ANY($2::int[])`,
       [uploadIds, readers]
     );
-    const { mine, kept } = deletableRows(rows, caller);
+    // A synced file leaves with its folder, or when it is deleted in
+    // OneDrive: deleted here alone, the next sync would bring it back.
+    const { mine, kept } = deletableRows(
+      rows.filter((row) => row.uploadSource !== 'ONEDRIVE'),
+      caller
+    );
     if (mine.length > 0) {
       const ids = mine.map((row) => row.id);
       // Posts first (a post links to its upload many-to-many, so no cascade
@@ -953,7 +1146,34 @@ export class RunnerVault {
       ]);
       await this.store.deleteMany(mine.map((row) => row.key));
     }
-    return { deleted: mine.length, kept };
+    return { deleted: mine.length, kept: rows.length - mine.length };
+  }
+
+  /**
+   * Rename or move files inside this store (.specs/runner-chat-files.md): a
+   * folder is only the path in a file's name, so this rewrites names and
+   * nothing on disk (the object keeps its key). The file's page keeps its
+   * title. A synced OneDrive file stays where its folder is.
+   */
+  private async rename(
+    renames: { uploadId: string; name: string }[],
+    readers: number[]
+  ): Promise<BoardAgentActionMap['vaultRename']['result']> {
+    const rows = await this.db.query<{ id: string; uploadSource: string }>(
+      'SELECT "id", "uploadSource" FROM "Upload" WHERE "id" = ANY($1::text[]) AND "userId" = ANY($2::int[])',
+      [renames.map((r) => r.uploadId), readers]
+    );
+    if (rows.some((row) => row.uploadSource === 'ONEDRIVE')) throw new Error(RUNNER_ONEDRIVE_NO_MOVE);
+    const here = new Set(rows.map((row) => row.id));
+    const kept = renames.filter((r) => here.has(r.uploadId));
+    if (kept.length === 0) throw new Error(NOT_HERE);
+    await this.db.batch(
+      kept.map((r) => ({
+        sql: 'UPDATE "Upload" SET "name" = $2 WHERE "id" = $1',
+        params: [r.uploadId, r.name]
+      }))
+    );
+    return { renamed: kept.length };
   }
 
   private async share(memberId: string, shared: boolean): Promise<RunnerVaultStatus> {

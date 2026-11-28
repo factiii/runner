@@ -12,6 +12,7 @@ import {
   claimBoardPorts,
   PORTS_PER_BLOCK
 } from './port-blocks';
+import { isSecondRunner, RUNNER_DIR_ENV, runnerDir } from './runner-dir';
 import { hostSpacePaths, type SpacePaths } from './spacePaths';
 
 const execFileAsync = promisify(execFile);
@@ -45,6 +46,9 @@ export type ExecTarget = {
    *  to origin (gitRemote). Absent = none. Never put in an env a session
    *  gets: sessions ask the runner through the credential helper. */
   githubToken?: () => string;
+  /** Files subagent branches kept for unpushed commits as a To Do card, in
+   *  the background: an End never waits on the board (kept-branch-card.ts). */
+  fileKeptBranches?: (branches: string[]) => void;
   /** Run argv (no shell), resolve stdout, throw on nonzero. */
   run(argv: string[], opts?: ExecOpts): Promise<string>;
   /** Run a shell command line, resolve stdout, throw on nonzero. */
@@ -235,7 +239,9 @@ export function tabOfSecretsToken(
     if (rest[HMAC_HEX_CHARS] !== '.') return null;
     const name = rest.slice(HMAC_HEX_CHARS + 1);
     if (!TMUX_NAME.test(name)) return null;
-    return sameToken(token, legacyTabSecretsToken(spaceDir, name)) ? name : null;
+    return sameToken(token, legacyTabSecretsToken(spaceDir, name))
+      ? name
+      : null;
   }
   if (!token.startsWith(TAB_TOKEN_PREFIX)) return null;
   const rest = token.slice(TAB_TOKEN_PREFIX.length);
@@ -372,6 +378,10 @@ export function hostTarget(
       // session set on it would then read the person's default homes. Also
       // moves the terminal digest, so a terminal from before is reported stale.
       Object.assign(env, agentHomeEnv());
+      // A second runner's sessions must call `factiii-runner` on THEIR runner:
+      // without this it falls back to ~/.factiii-runner, the main one. Never
+      // set for the default dir, so its terminal digest does not move.
+      if (isSecondRunner()) env[RUNNER_DIR_ENV] = runnerDir();
       return { ...env, ...extraEnv?.() };
     },
 

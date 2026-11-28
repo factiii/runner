@@ -5,7 +5,12 @@ import path from 'node:path';
 import type { RunnerAck } from '@shared/all/domains/socket';
 import { hostTarget } from '@shared/all/helpers/board-agent-core/exec';
 import { worktreeWorkState } from '@shared/all/helpers/board-agent-core/git';
-import { keychainAccount } from '@shared/all/helpers/board-agent-core/runner-dir';
+import {
+  isSecondRunner,
+  keychainAccount,
+  tmuxSocketName
+} from '@shared/all/helpers/board-agent-core/runner-dir';
+import { opsIdentity, PROD_OPS } from '@shared/all/helpers/board-agent-core/ops-identity';
 import { LID_GRANT_FILE, lidPmsetArgs, SUDO_BIN } from '@shared/all/helpers/lidGrant';
 import { io as connectSocket } from 'socket.io-client';
 
@@ -83,14 +88,15 @@ export function unpairOverSocket(
 const inside = (dir: string, target: string) =>
   target === dir || target.startsWith(`${dir}${path.sep}`);
 
-/** Every session on the runner's tmux server (tmux.ts, `-L factiii`) whose
- *  folder is in `dir`, its panes' process trees first. The socket is shared
- *  by every runner of this user, so a session of another runner folder is
- *  left alone. */
+/** Every session on this runner's tmux server (tmuxSocketName) whose folder
+ *  is in `dir`, its panes' process trees first. A session of another runner
+ *  folder on that socket (from before second runners had their own) is left
+ *  alone. */
 export async function stopTmuxSessionsIn(dir: string, exec: NukeExec): Promise<string[]> {
+  const socket = tmuxSocketName();
   const list = await exec('tmux', [
     '-L',
-    'factiii',
+    socket,
     'list-sessions',
     '-F',
     '#{session_name}\t#{session_path}'
@@ -102,12 +108,12 @@ export async function stopTmuxSessionsIn(dir: string, exec: NukeExec): Promise<s
     .filter(([name, at]) => name && at && inside(dir, path.resolve(at.trim())))
     .map(([name]) => name);
   for (const name of names) {
-    const panes = await exec('tmux', ['-L', 'factiii', 'list-panes', '-s', '-t', name, '-F', '#{pane_pid}']);
+    const panes = await exec('tmux', ['-L', socket, 'list-panes', '-s', '-t', name, '-F', '#{pane_pid}']);
     for (const pid of panes.output.split('\n').map((p) => p.trim()).filter((p) => /^\d+$/.test(p))) {
       // -P walks children; the pane pid itself dies with the session.
       await exec('pkill', ['-TERM', '-P', pid]);
     }
-    await exec('tmux', ['-L', 'factiii', 'kill-session', '-t', name]);
+    await exec('tmux', ['-L', socket, 'kill-session', '-t', name]);
   }
   return [names.length ? `Stopped ${names.length} tmux sessions.` : 'No runner tmux sessions were running.'];
 }
@@ -235,9 +241,11 @@ export function machineNukeHost(opts: {
         account: keychainAccount(),
         exec: opts.exec
       }),
-    releaseLid: () => releaseLidGrant({ platform: process.platform, exec: opts.exec }),
+    // The lid hold and its grant are the machine's: the main runner's to let go.
+    releaseLid: async () =>
+      isSecondRunner() ? [] : releaseLidGrant({ platform: process.platform, exec: opts.exec }),
     leftBehind: async () => [
-      ...lidGrantLeftBehind({ platform: process.platform }),
+      ...(isSecondRunner() ? [] : lidGrantLeftBehind({ platform: process.platform })),
       ...opsLeftBehind(opts.dir)
     ]
   };
@@ -253,6 +261,7 @@ function opsLeftBehind(dir: string): string[] {
     platform: process.platform,
     user: os.userInfo().username,
     opsHome: defaultOpsHome(),
+    identity: opsIdentity() ?? PROD_OPS,
     runDir: settings.runDir,
     app: process.platform === 'darwin' ? (appBundleOf(process.execPath) ?? undefined) : undefined,
     desktop

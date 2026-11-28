@@ -96,7 +96,7 @@ describe('the directory report', () => {
     const report = sessionsReport(host({ a: ['s1'], b: [] }), OFFERS, false);
     assert.deepEqual(report, {
       boards: [
-        { spaceSlug: 'a', sessions: [{ id: 's1', title: 't-s1', state: 'idle', mode: 'Chat', card: null }] },
+        { spaceSlug: 'a', sessions: [{ id: 's1', title: 't-s1', state: 'idle', mode: 'Chat', card: null, holder: { userId: '1', name: 'Jon' } }] },
         { spaceSlug: 'b', sessions: [] }
       ],
       offers: OFFERS,

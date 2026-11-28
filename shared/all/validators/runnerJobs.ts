@@ -71,6 +71,11 @@ export const runnerJobsSpaceSchema = z.object({
   spaceSlug: runnerSpaceSlugSchema
 });
 
+/** A member's allowed address to clear (runnerJobs.removeAllowedAddress). */
+export const runnerJobsRemoveAddressSchema = runnerJobsSpaceSchema.extend({
+  userId: z.number().int().positive()
+});
+
 export const runnerJobsListSchema = z.object({
   spaceSlug: runnerSpaceSlugSchema,
   runnerId: runnerIdSchema

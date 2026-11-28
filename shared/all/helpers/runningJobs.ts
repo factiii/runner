@@ -3,8 +3,10 @@ import type {
   CardAIMode,
   CardAISessionPhase,
   ExposedPort,
+  HeldSessionMessage,
   RunnerActivity,
   RunnerActivityState,
+  RunnerPerson,
   SessionGitSummary
 } from '../domains/electron';
 
@@ -34,6 +36,10 @@ export type ActiveSession = {
   agentActivity?: string;
   /** See SessionSummary.git. */
   git?: SessionGitSummary;
+  /** See CardAISessionSummary.startedBy. */
+  startedBy?: RunnerPerson;
+  /** See CardAISessionSummary.heldMessages. */
+  heldMessages?: HeldSessionMessage[];
 };
 
 /** Everything else the runner is doing: Ask Board, deploys, setup, indexing,

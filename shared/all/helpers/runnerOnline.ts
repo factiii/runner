@@ -5,7 +5,7 @@ import path from 'path';
 // Whether this machine's runner is connected to its server, as the daemon
 // itself last said (`<runner dir>/online.json`, written on every connect and
 // disconnect). Factiii Desktop's "Runner online" step reads it, so it never
-// reads the runner's log text (.specs/runner-setup.md, "Set up this
+// reads the runner's log text (.specs/runner-desktop-setup.md, "Set up this
 // computer"). The file names the daemon's pid: a file left by a runner that
 // died reads as offline once that pid is gone, and one written before the
 // machine last started reads as offline whatever that pid is now.

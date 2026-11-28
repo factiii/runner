@@ -61,7 +61,7 @@ export const runnerNukeSchema = z
   .strict();
 export type RunnerNukePayload = z.infer<typeof runnerNukeSchema>;
 
-/** Free up space (.specs/runner-setup.md "Machine health and Free up space"): without `confirm`
+/** Free up space (.specs/runner-health.md "Machine health and Free up space"): without `confirm`
  *  a dry run that lists what would go; with it, only the listed `ids` the
  *  owner saw are removed. */
 export const machineCleanupSchema = z.object({

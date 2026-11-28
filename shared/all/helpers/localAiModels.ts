@@ -54,6 +54,20 @@ export const LOCAL_AI_MODELS = [
 ] as const;
 
 type LocalAiModel = (typeof LOCAL_AI_MODELS)[number];
+
+/** The smallest model a folder chat answers on without a warning
+ *  (.specs/runner-chat-files.md "Ollama only, and the minimum model"), from
+ *  the spec's deposition test: 14B is the smallest tested that invents
+ *  nothing and cites every page; 8B invented a fact in every run. Under it
+ *  the chat warns, and never refuses (Jon, 2026-11-24). */
+export const MIN_CHAT_PARAMS_B = 14;
+
+/** A model's size in billions of parameters, from its Ollama tag
+ *  (`llama3.1:8b`, `qwen2.5:14b`), or null when the tag does not say. */
+export const modelParamsB = (tag: string): number | null => {
+  const size = /:(\d+(?:\.\d+)?)b\b/i.exec(tag);
+  return size ? Number(size[1]) : null;
+};
 export type LocalAiModelId = LocalAiModel['id'];
 
 export const LOCAL_AI_MODEL_IDS = LOCAL_AI_MODELS.map((m) => m.id) as [

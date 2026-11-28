@@ -5,6 +5,7 @@ import path from 'path';
 
 import type { ExecTarget } from './exec';
 import { killTree } from './host-env';
+import { tmuxSocketName } from './runner-dir';
 
 // tmux on a real pty from `script(1)`: stdout is the screen, stdin the keyboard.
 
@@ -30,10 +31,6 @@ export const TMUX_CONF = [
 /** Size for a client whose caller didn't ask for one. */
 const DEFAULT_SIZE = { cols: 80, rows: 24 };
 
-// Our own server: tmux reads its config once at server start, so a server
-// someone else started would ignore `-f`.
-const SOCKET = 'factiii';
-
 /** tmux session names must be filesystem-safe. */
 export function safeTmuxName(raw: string): string {
   return raw.replace(/[^a-zA-Z0-9._-]/g, '_').slice(0, 80);
@@ -43,9 +40,11 @@ function tmuxConfPath(target: ExecTarget): string {
   return `${target.paths.root}/tmux.conf`;
 }
 
-/** Prefix for any tmux command that has to reach OUR server. */
+/** Prefix for any tmux command that has to reach OUR server: our own socket,
+ *  because tmux reads its config once at server start, so a server someone
+ *  else started would ignore `-f`. */
 export function tmuxCli(target: ExecTarget): string {
-  return `tmux -L ${SOCKET} -f ${tmuxConfPath(target)}`;
+  return `tmux -L ${tmuxSocketName()} -f ${tmuxConfPath(target)}`;
 }
 
 function shellQuote(argv: string[]): string {
@@ -565,7 +564,7 @@ export async function startTmuxSession(opts: {
   let proc: ChildProcess;
 
   const attach = async (): Promise<void> => {
-    const argv = ['tmux', '-L', SOCKET, '-u', '-f', conf, 'new-session'];
+    const argv = ['tmux', '-L', tmuxSocketName(), '-u', '-f', conf, 'new-session'];
     if (opts.attachExisting) argv.push('-A');
     argv.push('-s', session, '-x', String(size.cols), '-y', String(size.rows));
     for (const [k, v] of Object.entries(opts.env ?? {})) {

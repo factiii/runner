@@ -47,4 +47,8 @@ export const VAULT_MIGRATIONS: { id: string; sql: string }[] = [
     id: "0011_2026-11-18",
     sql: "-- AlterTable\nALTER TABLE \"VaultFolder\" ADD COLUMN     \"deltaLink\" TEXT;"
   },
+  {
+    id: "0012_2026-11-26",
+    sql: "-- AlterTable\nALTER TABLE \"Post\" ADD COLUMN     \"linkShared\" BOOLEAN NOT NULL DEFAULT false;"
+  },
 ];

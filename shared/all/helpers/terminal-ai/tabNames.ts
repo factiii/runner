@@ -10,15 +10,29 @@
  *
  *  `@factiii-fp` and `pane_dead` ride along too: this sweep already runs on
  *  every tab-strip read, so staleness and dead panes cost no extra round trip
- *  to learn. */
+ *  to learn. `pane_pid` (the pane's shell) is matched against `PARENTS_MARK`'s
+ *  list to tell a busy tab from an idle one. */
 export const TAB_LIST_FORMAT =
-  '#{session_name}|#{pane_current_command}|#{host}|#{@factiii-fp}|#{pane_dead}|#{pane_title}';
+  '#{session_name}|#{pane_current_command}|#{host}|#{@factiii-fp}|#{pane_dead}|#{pane_pid}|#{pane_title}';
+
+/** Ends the `list-panes` dump when the read also asks `ps -A -o ppid=` for
+ *  every process's parent: a pane whose shell is one has something running.
+ *  One extra process per read, not one per tab. tmux names a pane by its
+ *  terminal's foreground group, which is the shell's own when the shell ran
+ *  its program with no job control (the agent tab's claude): only the child
+ *  tells that tab is busy. */
+export const PARENTS_MARK = '--factiii-parents--';
 
 /** Foreground names that mean "nothing is running here". A shell never sets a
  *  title, so a title found on one is a leftover from the program that just
  *  exited - label the tab with the shell instead of a stale summary. Panes
  *  start on `bash`; the rest are what a user switches to by hand. */
-const SHELL_COMMANDS = new Set(['bash', 'sh', 'zsh', 'fish']);
+export const SHELL_COMMANDS = new Set(['bash', 'sh', 'zsh', 'fish']);
+
+/** What the strip shows: the tab's number, which tmux gave it in the order the
+ *  tabs were made and which no other tab's closing shifts, then its name. */
+export const tabLabel = (tab: { id: string; name: string }): string =>
+  `${tab.id} ${tab.name}`;
 
 /**
  * VSCode-style tab label. Programs publish what they are doing as the terminal
@@ -27,10 +41,16 @@ const SHELL_COMMANDS = new Set(['bash', 'sh', 'zsh', 'fish']);
  * own. The `.exe` strip is for claude, whose npm package ships its real binary
  * as `bin/claude.exe`, so tmux reports that name.
  */
-const tabName = (cmd: string, host: string, title: string): string => {
+const tabName = (
+  cmd: string,
+  host: string,
+  title: string,
+  busy: boolean | undefined
+): string => {
   const command = cmd.replace(/\.exe$/, '') || 'bash';
-  if (!title || title === host || SHELL_COMMANDS.has(command)) return command;
-  return title;
+  if (!title || title === host) return command;
+  // A busy shell's title is its program's, not a leftover.
+  return SHELL_COMMANDS.has(command) && !busy ? command : title;
 };
 
 type TerminalTabRow = {
@@ -43,6 +63,9 @@ type TerminalTabRow = {
   /** tmux keeps a pane whose process exited (`remain-on-exit`), so the tab
    *  survives a stray `exit`. Restarting it is what brings it back. */
   dead: boolean;
+  /** Something runs in it: a program, or a child of its shell. Absent when
+   *  the read did not ask `ps` (`PARENTS_MARK`). */
+  busy?: boolean;
 };
 
 /**
@@ -55,23 +78,32 @@ export const parseTerminalTabs = (
   prefix: string
 ): TerminalTabRow[] => {
   const byId = new Map<string, TerminalTabRow>();
-  for (const raw of stdout.split('\n')) {
+  const [panes = '', ps] = stdout.split(PARENTS_MARK);
+  // No `ps` there (a bare container) leaves busy unknown, not every tab idle.
+  const parents = ps?.trim() ? new Set(ps.split(/\s+/)) : null;
+  for (const raw of panes.split('\n')) {
     const line = raw.trim();
     if (!line.startsWith(prefix)) continue;
     const parts = line.slice(prefix.length).split('|');
-    // The format emits five separators; fewer means a truncated line.
-    if (parts.length < 6) continue;
+    // The format emits six separators; fewer means a truncated line.
+    if (parts.length < 7) continue;
     const id = parts[0]!.trim();
     if (!id || byId.has(id)) continue;
+    const cmd = parts[1]!.trim();
+    const busy = parents
+      ? !SHELL_COMMANDS.has(cmd) || parents.has(parts[5]!.trim())
+      : undefined;
     byId.set(id, {
       id,
       name: tabName(
-        parts[1]!.trim(),
+        cmd,
         parts[2]!.trim(),
-        parts.slice(5).join('|').trim()
+        parts.slice(6).join('|').trim(),
+        busy
       ),
       fp: parts[3]!.trim(),
-      dead: parts[4]!.trim() === '1'
+      dead: parts[4]!.trim() === '1',
+      ...(busy === undefined ? {} : { busy })
     });
   }
   return Array.from(byId.values()).sort(

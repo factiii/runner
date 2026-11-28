@@ -1,4 +1,4 @@
-// The CLIs a session's chat can run (.specs/card-sessions.md "Chat"): what
+// The CLIs a session's chat can run (.specs/card-sessions.md "Session chat"): what
 // the chat needs of each, so chatRun.ts and chatTranscript.ts never ask which
 // one it is. A session's chat runs the session's own CLI: headless, one run
 // per turn, resuming its conversation, and reads the turn back from that
@@ -38,7 +38,7 @@ export type ChatPane = {
  *  session's env. */
 export type HeadlessOptions = Pick<
   SpawnAgentOptions,
-  'allowedTools' | 'permissionMode' | 'model'
+  'allowedTools' | 'disallowedTools' | 'permissionMode' | 'model'
 >;
 
 export type ChatCli = {
@@ -54,7 +54,13 @@ export type ChatCli = {
   ) => Promise<string | null>;
   /** The chat's events in one line of that file. */
   parseLine: (line: string) => ChatEvent[];
-  findPane: (target: ExecTarget, postId: string) => Promise<ChatPane | null>;
+  /** The tab it is open in, the lowest when several are; with `only` (a
+   *  pane id), in that pane or null. */
+  findPane: (
+    target: ExecTarget,
+    postId: string,
+    only?: string
+  ) => Promise<ChatPane | null>;
   /** Open it in the session's first tab idle at its prompt (only `pane`,
    *  when given), on `conversation` when there is one. False when no tab is
    *  free. */
@@ -62,12 +68,18 @@ export type ChatCli = {
     target: ExecTarget,
     postId: string,
     conversation: string | undefined,
-    opts: { pane?: string; codexAccess: CodexAccess }
+    opts: {
+      pane?: string;
+      codexAccess: CodexAccess;
+      /** Who holds the session (initScript.ts claudeHolderFlags). */
+      holderRole: 'owner' | 'member';
+    }
   ) => Promise<boolean>;
   headless: (opts: {
     codexAccess: CodexAccess;
     /** The chat's /model, '' for the CLI's default. */
     model: string;
+    holderRole: 'owner' | 'member';
   }) => HeadlessOptions;
   /** Whether a new conversation's id is picked here, before the run
    *  (Claude's --session-id). Else the CLI names it as the run starts
@@ -93,8 +105,8 @@ const claude: ChatCli = {
         : null
     ),
   parseLine: parseTranscriptLine,
-  findPane: async (target, postId) => {
-    const pane = await findAgentPane(target, postId);
+  findPane: async (target, postId, only) => {
+    const pane = await findAgentPane(target, postId, only);
     return pane
       ? {
           paneId: pane.paneId,
@@ -104,11 +116,12 @@ const claude: ChatCli = {
         }
       : null;
   },
-  openInTab: (target, postId, conversation, { pane }) =>
-    startTerminalAgent(target, postId, conversation, pane),
-  headless: ({ model }) => ({
+  openInTab: (target, postId, conversation, { pane, holderRole }) =>
+    startTerminalAgent(target, postId, conversation, pane, holderRole),
+  headless: ({ model, holderRole }) => ({
     // As in the terminal: auto mode's classifier decides each action.
     allowedTools: '',
+    ...(holderRole === 'member' ? { disallowedTools: 'SendMessage' } : {}),
     permissionMode: 'auto',
     model: model || undefined
   }),
@@ -151,9 +164,9 @@ const codex: ChatCli = {
     return found;
   },
   parseLine: parseCodexLine,
-  findPane: async (target, postId) => {
+  findPane: async (target, postId, only) => {
     const pane = await findCodexPane(target, postId);
-    return pane
+    return pane && (!only || pane.paneId === only)
       ? { paneId: pane.paneId, stop: () => stopCodexAgent(target, pane) }
       : null;
   },

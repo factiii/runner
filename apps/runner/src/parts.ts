@@ -9,6 +9,8 @@ import type {
   RunnerPartsModule
 } from '@shared/all/domains/electron';
 
+import { isSecondRunner } from '@shared/all/helpers/board-agent-core/runner-dir';
+
 import type { DoctorResult } from './doctor';
 
 // The runner's parts: the connector, which `setup` installs and pairs, and
@@ -221,6 +223,10 @@ export const MODULES: ModuleDef[] = [
  *  and macOS and Linux lean on git and script. */
 export const KEEP_TOOLS: ReadonlySet<string> = new Set(['node', 'git', 'script']);
 
+/** What a second runner may remove: these live in its own folder. Every other
+ *  tool (and Ollama's models) is the machine's, in use by the main runner. */
+const OWN_FOLDER_TOOLS: ReadonlySet<string> = new Set(['vault-engine', 'vault-embedder']);
+
 /** The parts this platform can have. On Windows the tools only exist inside
  *  WSL, where the runner is installed again, so only the connector is here. */
 export function partsFor(platform: NodeJS.Platform): PartDef[] {
@@ -306,7 +312,8 @@ export function resolveRequirements(
 
 /** The tools `parts remove` would uninstall: the ones the runner installed
  *  for this part (`ledger`), less KEEP_TOOLS and anything another installed
- *  part still needs. Nothing the runner did not install is ever removed. */
+ *  part still needs, and on a second runner anything outside its own folder.
+ *  Nothing the runner did not install is ever removed. */
 export function removableTools(
   part: PartDef,
   ledger: readonly string[],
@@ -322,7 +329,11 @@ export function removableTools(
       .flatMap((p) => p.requires)
   );
   return part.requires.filter(
-    (id) => ledger.includes(id) && !KEEP_TOOLS.has(id) && !needed.has(id)
+    (id) =>
+      ledger.includes(id) &&
+      !KEEP_TOOLS.has(id) &&
+      !needed.has(id) &&
+      (!isSecondRunner() || OWN_FOLDER_TOOLS.has(id))
   );
 }
 

@@ -1,8 +1,9 @@
 import fs from 'node:fs';
 
+import { opsIdentity, PROD_OPS } from '@shared/all/helpers/board-agent-core/ops-identity';
+
 import { opsClient } from './client';
 import { readBoardToken } from './serve';
-import { OPS_SERVICE_LABEL } from './servers';
 import { opsRunPaths, readOpsSettings } from './settings';
 import { servicePidFile } from './updaterMac';
 
@@ -54,7 +55,9 @@ export function pidAlive(file: string, kill: (pid: number) => void = (pid) => pr
   }
 }
 
-export const OPS_DAEMON_PLIST = `/Library/LaunchDaemons/${OPS_SERVICE_LABEL}.plist`;
+/** This identity's LaunchDaemon. */
+export const opsDaemonPlist = (): string =>
+  `/Library/LaunchDaemons/${(opsIdentity() ?? PROD_OPS).label}.plist`;
 
 type ClientFor = (slug: string, token: string) => Pick<ReturnType<typeof opsClient>, 'call'>;
 
@@ -101,7 +104,7 @@ export async function opsStatusReport(opts: {
   return {
     enabled: settings.enabled,
     runDir: settings.runDir,
-    daemonInstalled: exists(OPS_DAEMON_PLIST),
+    daemonInstalled: exists(opsDaemonPlist()),
     socket,
     serviceAlive,
     boards,
@@ -117,7 +120,7 @@ function isGoodJobEnd(entry: unknown): boolean {
 
 export function printOpsStatus(report: OpsStatusReport, out: (line: string) => void = console.log): void {
   out(`Setting: ${report.enabled ? 'ON' : 'off'} (run dir ${report.runDir})`);
-  out(`Service: ${report.daemonInstalled ? OPS_DAEMON_PLIST : 'not installed'}`);
+  out(`Service: ${report.daemonInstalled ? opsDaemonPlist() : 'not installed'}`);
   out(`Socket: ${report.socket ? opsRunPaths(report.runDir).socket : 'none'}${report.serviceAlive ? '' : ' (the service is not running)'}`);
   for (const b of report.boards) {
     if (!b.served) out(`  ${b.slug}: no token (not served by the ops user)`);

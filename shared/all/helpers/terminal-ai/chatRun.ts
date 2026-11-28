@@ -103,6 +103,8 @@ type Deps = {
   codexAccess?: () => CodexAccess;
   /** The session's CLI, which the chat runs (chatCli.ts). Absent: Claude. */
   provider?: (postId: string) => AgentProvider | undefined;
+  /** Who holds the session, for its Claude's flags. Absent: the owner. */
+  holderRole?: (postId: string) => 'owner' | 'member';
 };
 
 export class ChatRuns {
@@ -128,6 +130,10 @@ export class ChatRuns {
   private holds = new Map<string, ChatHold>();
 
   constructor(private deps: Deps) {}
+
+  private holderRole(postId: string): 'owner' | 'member' {
+    return this.deps.holderRole?.(postId) ?? 'owner';
+  }
 
   /** The session's CLI, which its chat runs. */
   cli(postId: string): ChatCli {
@@ -261,7 +267,11 @@ export class ChatRuns {
         target,
         postId,
         this.conversation(postId),
-        { pane, codexAccess: this.codexAccess() }
+        {
+          pane,
+          codexAccess: this.codexAccess(),
+          holderRole: this.holderRole(postId)
+        }
       );
       return opened ? 'open' : 'no-tab';
     })().finally(() => {
@@ -307,7 +317,10 @@ export class ChatRuns {
         target,
         postId,
         conversation,
-        { codexAccess: this.codexAccess() }
+        {
+          codexAccess: this.codexAccess(),
+          holderRole: this.holderRole(postId)
+        }
       ))
         ? 'open'
         : 'no-tab';
@@ -426,7 +439,8 @@ export class ChatRuns {
             // The chat's /model (Claude's); the CLI's default without one.
             ...cli.headless({
               codexAccess: this.codexAccess(),
-              model: this.models.get(postId) ?? ''
+              model: this.models.get(postId) ?? '',
+              holderRole: this.holderRole(postId)
             }),
             resumeSessionId: resume,
             sessionId: cli.namesNewConversation ? fresh : undefined,

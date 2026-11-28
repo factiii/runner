@@ -37,6 +37,7 @@ const ROUTE_SEGMENTS = [
   'explore',
   'f',
   'fact',
+  'features',
   'fids',
   'games',
   'gant',
@@ -78,6 +79,7 @@ const ROUTE_SEGMENTS = [
   'trending',
   // The old profile prefix; /user/<name> now redirects to /<name>.
   'user',
+  'verify',
   'verify-email',
   'vol2',
   'waitlist',
@@ -147,7 +149,27 @@ export const RESERVED_USERNAMES: ReadonlySet<string> = new Set<string>([
   ...FORWARD_LOOKING
 ]);
 
+// Real accounts, or names that would let an account pass as one. Kept apart from
+// RESERVED_USERNAMES because that set also means "this URL is a route, not a
+// profile" (proxy, noindex, render access, mobile links), and /jon must stay a
+// profile. Their holders keep them: only a change of name is checked.
+const PROTECTED_ACCOUNT_NAMES: ReadonlySet<string> = new Set<string>([
+  'jon',
+  'factiii-bot',
+  'system-bot',
+  'outrank',
+  'reddit',
+  'wikipedia',
+  'bluesky',
+  'apple'
+]);
+
 export const RESERVED_USERNAME_MESSAGE = 'That name is reserved.';
 
 export const isReservedUsername = (username: string): boolean =>
   RESERVED_USERNAMES.has(username.trim().toLowerCase());
+
+/** Whether a new or changed username is refused: a route or a protected name. */
+export const isUnclaimableUsername = (username: string): boolean =>
+  isReservedUsername(username) ||
+  PROTECTED_ACCOUNT_NAMES.has(username.trim().toLowerCase());

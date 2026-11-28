@@ -47,8 +47,23 @@ export const bareGitOpSchema = z.discriminatedUnion('kind', [
     patch: z.string().min(1).max(GIT_PATCH_MAX),
     reverse: z.boolean()
   }),
-  // Back to HEAD, staged and unstaged alike. [] is every changed file.
+  // Back to HEAD, staged and unstaged alike. [] is every changed file. What
+  // goes is kept in the trash first.
   z.object({ kind: z.literal('discard'), paths: pathsSchema }),
+  // Not a write: how many bytes that discard would keep in the trash, for
+  // the question asked before it (`trashBytes` in the answer).
+  z.object({ kind: z.literal('discardSize'), paths: pathsSchema }),
+  // Throw away some lines of a file on disk: an unstaged diff's picked lines
+  // (partialPatch.ts discardLinesOp), applied in reverse to the working tree.
+  z.object({
+    kind: z.literal('discardLines'),
+    patch: z.string().min(1).max(GIT_PATCH_MAX)
+  }),
+  // Put a discard back from the trash.
+  z.object({
+    kind: z.literal('trashRestore'),
+    id: z.string().regex(/^\d{13}-[0-9a-f]{8}$/, 'Not a trash entry')
+  }),
   z.object({ kind: z.literal('ignore'), path: pathSchema }),
   commitMessageSchema.extend({
     kind: z.literal('commit'),

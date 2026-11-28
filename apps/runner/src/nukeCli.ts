@@ -10,6 +10,7 @@ import {
   nukePlanLines,
   nukeProgressLine
 } from '@shared/all/helpers/runnerNuke';
+import { isSecondRunner } from '@shared/all/helpers/board-agent-core/runner-dir';
 
 import { run } from './machine';
 import { nukeDirRefusal, nukeSessionRefusal, readNukePlan, runNuke } from './nuke';
@@ -83,6 +84,11 @@ export function registerNukeCommand(program: Command): void {
         process.exit(1);
       }
 
+      // The global package is the main runner's too.
+      if (isSecondRunner()) {
+        console.log('\nThe npm package stays: the main runner on this machine uses it.\n');
+        process.exit(0);
+      }
       // Last, and only in the CLI: the package itself.
       const uninstall = 'npm uninstall -g @factiii/runner';
       if (process.stdin.isTTY && opts.confirm === undefined) {

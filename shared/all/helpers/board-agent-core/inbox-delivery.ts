@@ -10,6 +10,10 @@
 //   has taken no prompt yet (below); else `unreported`;
 // - neither: a chat turn, as the chat's own Send.
 //
+// A message for one tab's agent (several can share a session) goes by that
+// agent's own state, into its pane or nowhere: never the chat, never another
+// tab. Its tab closed, or its CLI exited: `gone`.
+//
 // The chat's own send would close a CLI open in the terminal to take the
 // conversation (chatRun.ts drive), which is what closed the target's Claude
 // mid-turn before the inbox.
@@ -55,8 +59,11 @@ export type InboxDeliveryDeps<P extends { paneId: string }> = {
   /** The CLI in `pane` has taken no prompt in its conversation. False when
    *  that cannot be told for sure. */
   neverPrompted: (postId: string, pane: P) => Promise<boolean>;
+  /** What the agent in that pane last reported, for a message to one tab's
+   *  agent. Null: no agent there any more. */
+  agent: (postId: string, paneId: string) => { state?: AgentState } | null;
   /** Into the CLI in that pane, as its next prompt. */
-  paste: (postId: string, pane: P, text: string) => Promise<void>;
+  paste: (postId: string, paneId: string, text: string) => Promise<void>;
   /** A chat turn, or queued behind the one running. */
   chatSend: (postId: string, text: string) => void;
   now?: () => number;
@@ -72,13 +79,25 @@ export class InboxDeliverer<P extends { paneId: string }> {
     this.now = deps.now ?? Date.now;
   }
 
-  async deliver(postId: string, text: string): Promise<InboxDelivery> {
+  async deliver(
+    postId: string,
+    text: string,
+    paneId?: string
+  ): Promise<InboxDelivery> {
     const session = this.deps.session(postId);
     if (!session || session.phase === 'error') {
       this.unreported.delete(postId);
       return 'gone';
     }
     if (session.phase !== 'bare-active') return 'closed';
+    if (paneId) {
+      const agent = session.reachable ? this.deps.agent(postId, paneId) : null;
+      if (!agent) return 'gone';
+      if (agent.state === 'working' || agent.state === 'blocked') return 'busy';
+      if (agent.state !== 'idle') return 'unreported';
+      await this.deps.paste(postId, paneId, text);
+      return 'delivered';
+    }
     if (session.chatRunning) {
       this.deps.chatSend(postId, text);
       return 'delivered';
@@ -98,7 +117,7 @@ export class InboxDeliverer<P extends { paneId: string }> {
         return 'unreported';
       }
       this.unreported.delete(postId);
-      await this.deps.paste(postId, pane, text);
+      await this.deps.paste(postId, pane.paneId, text);
       return 'delivered';
     }
     this.unreported.delete(postId);

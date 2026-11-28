@@ -8,27 +8,73 @@
 
 /** What the Vault is, in the user's words. Keep it in step with vault.md. */
 export const VAULT_DEFINITION =
-  'Your Vault is for truly private things. It lives on your own computer (your runner), encrypted. Nobody else can see it, and it is never shared. It never leaves your computer, except to answer you when you open it. Only private AI on that computer (Ollama) can read it; no AI service or AI app can.';
+  "Your Vault is for truly private things. It lives on your own computer (your runner), encrypted. Nobody else can see it, and it is never shared. It never leaves your computer, except to answer you when you open it. Only private AI on that computer (Ollama) can read it; no AI service or AI app can.";
+
+/** The one line under the Vault in the Runners page's Files tab, web and
+ *  phone (.specs/runner-chat-files.md "Files on the Runners page"). */
+export const VAULT_FILES_LINE =
+  "Your Vault stays on this computer. Only private AI on this computer can read it.";
 
 /** Backups of the runner's disk and the Vault (Jon, 2026-11-11; .specs/vault.md
  *  "Encryption and the Vault key" → Backups): the quiet line every Vault
  *  settings panel shows, web and phone, Oakbox and Factiii. Ciphertext only;
  *  the key is never in a backup. */
 export const VAULT_BACKUP_NOTE =
-  'Backups (Time Machine, a synced folder) may keep your Vault: they hold only its encrypted files, never your Vault key.';
+  "Backups (Time Machine, a synced folder) may keep your Vault: they hold only its encrypted files, never your Vault key.";
+
+/** The nightly backups of the Vault and of Runner Cloud (.specs/oakbox-stores.md
+ *  → Backups for the runner stores), the same words on every panel. A
+ *  backup holds no key: the Vault's opens only on the computer whose Vault
+ *  it copied; Runner Cloud's anywhere with the key this device keeps. */
+export const VAULT_SNAPSHOTS_NOTE =
+  "An encrypted copy of your Vault every night, on this computer. It holds no key, so it can be restored only here: if this computer’s disk is lost, the copy cannot be opened.";
+export const RUNNER_CLOUD_SNAPSHOTS_NOTE =
+  "An encrypted copy of Runner Cloud every night, in the folder you choose. It holds no key: keep Runner Cloud’s key on this device (and on paper) to restore it on a new computer.";
+export const VAULT_SNAPSHOTS_SAME_DISK =
+  "This folder is on the same disk as the store: it survives a mistake, not a dead disk.";
+export const VAULT_SNAPSHOTS_UNLOCK_TO_RESTORE =
+  "Unlock your Vault to restore a backup.";
+export const VAULT_RESTORE_TITLE = "Restore this backup?";
+/** A restore merges (Jon, 2026-11-24): it only adds. */
+export const vaultRestoreBody = (when: string): string =>
+  `Files and notes from ${when} that are not here now are added back. Nothing here now is changed or removed.`;
+
+/** What a runner older than the merge restore does (it swaps the Vault, not
+ *  merges): web and phone say the same. */
+export const setAsideRestoreBody = (when: string) =>
+  `Your Vault goes back to ${when}. What is in it now is set aside on this computer, not deleted. The Vault then locks and opens with your Vault key.`;
+
+/** The key on paper (printRecoveryKey.ts): the Vault key at setup, and
+ *  Runner Cloud's key beside its backups (Jon, 2026-11-24). */
+export const vaultKeySheet = (runnerName: string, key: string) => ({
+  title: `Vault key · ${runnerName}`,
+  key,
+  lines: [
+    "This key opens your Vault on any of your devices. Keep this paper somewhere safe and private.",
+    "Factiii cannot recover it. Without it the Vault, and its backups, cannot be opened.",
+  ],
+});
+export const runnerCloudKeySheet = (runnerName: string, key: string) => ({
+  title: `Runner Cloud key · ${runnerName}`,
+  key,
+  lines: [
+    "This key opens the backups of Runner Cloud on this runner. They hold no key of their own.",
+    "To restore them on a new computer, choose their folder there and enter this key. Keep it private.",
+  ],
+});
 
 /** "I forgot my Vault key" (.specs/vault.md "Erase a Vault whose key is
  *  lost"), the same words on every panel: what goes, what stays, and what
  *  an old backup is worth now. */
-export const VAULT_ERASE_TITLE = 'Erase your Vault and start over?';
+export const VAULT_ERASE_TITLE = "Erase your Vault and start over?";
 export const vaultEraseBody = (runnerName: string): string =>
   `Without its Vault key nobody can open your Vault, Factiii included. Erasing deletes every file, note and chat in the Vault on ${runnerName}, and its key, for good. Runner Cloud and the Cloud are not touched. Backups made with the old key stay unreadable. You can then encrypt a new, empty Vault.`;
-export const VAULT_ERASE_LINK = 'Forgot your Vault key?';
-export const VAULT_ERASE_CONFIRM = 'Erase my Vault';
+export const VAULT_ERASE_LINK = "Forgot your Vault key?";
+export const VAULT_ERASE_CONFIRM = "Erase my Vault";
 
 /** The same line while the Vault is not encrypted yet. */
 export const VAULT_BACKUP_PLAIN_NOTE =
-  'Not encrypted yet: keep it out of backups that leave this computer until you encrypt it.';
+  "Not encrypted yet: keep it out of backups that leave this computer until you encrypt it.";
 
 /** The idle minutes a Vault settings panel offers, before the runner locks
  *  it (VAULT_LOCK_IDLE_MINUTES is the default): web and phone, Oakbox and
@@ -45,5 +91,5 @@ export const vaultIdleChoices = (current: number): number[] =>
 export const vaultIdleLabel = (minutes: number): string => {
   if (minutes < MINUTES_PER_HOUR) return `${minutes} minutes`;
   const hours = minutes / MINUTES_PER_HOUR;
-  return `${hours} hour${hours === 1 ? '' : 's'}`;
+  return `${hours} hour${hours === 1 ? "" : "s"}`;
 };

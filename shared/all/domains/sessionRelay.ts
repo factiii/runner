@@ -10,6 +10,10 @@
 /** The longest message_session text, before its header. Under the chat's own
  *  limit (CHAT_SEND_MAX), so the header always fits. */
 export const SESSION_MESSAGE_MAX = 16_000;
+/** `from.session` on an op the server sends itself, for an outside
+ *  assistant (mcp/sessionTools.ts): no session to answer, so a start carries
+ *  no "To answer, call message_session" header. */
+export const SERVER_OP_SESSION = 'mcp';
 
 /** A message to an offline target is held this long, then "expired". */
 export const SESSION_MESSAGE_HOLD_DAYS = 7;
@@ -86,8 +90,14 @@ export type RelayMessageState = (typeof RELAY_MESSAGE_STATES)[number];
  *  turn is running, or a permission prompt is waiting on the person.
  *  `closed`: the session's terminal is not open (it is still starting, or in
  *  review). `unreported`: a CLI is open in a tab and has not said what it is
- *  doing, so nothing is typed into it. */
-export const RELAY_MESSAGE_HOLDS = ['busy', 'closed', 'unreported'] as const;
+ *  doing, so nothing is typed into it. `approval`: it comes from a session
+ *  another person holds, and waits for the person holding this one. */
+export const RELAY_MESSAGE_HOLDS = [
+  'busy',
+  'closed',
+  'unreported',
+  'approval'
+] as const;
 export type RelayMessageHold = (typeof RELAY_MESSAGE_HOLDS)[number];
 
 /** A message's `hold` off the wire: an unknown word (a newer runner's) is no
@@ -101,6 +111,8 @@ export const parseMessageHold = (
  *  on a turn, and reads it when that ends". */
 export function messageHoldText(hold: RelayMessageHold | undefined): string {
   switch (hold) {
+    case 'approval':
+      return 'it comes from a session another person holds, and goes in once the person holding this session approves it';
     case 'closed':
       return 'its terminal is not open yet, and it reads it once that opens';
     case 'unreported':
@@ -125,6 +137,9 @@ export type RelaySession = {
   state: RelaySessionState;
   mode: 'Chat' | 'Code';
   card: string | null;
+  /** The person holding it, as its runner recorded it. Absent from an older
+   *  runner or the desktop app. */
+  holder?: { userId: string; name: string };
 };
 
 /** What a runner says it can do, for list_runners. Probed once at start

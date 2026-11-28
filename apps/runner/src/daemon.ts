@@ -30,7 +30,8 @@ import {
 import {
   answerSessionOp,
   type HypervisorHost,
-  MCP_SESSION_CAP
+  MCP_SESSION_CAP,
+  sameHolder
 } from '@shared/all/helpers/board-agent-core/session-hypervisor';
 import {
   actionAllowed,
@@ -108,7 +109,7 @@ import {
 } from '@shared/all/helpers/board-agent-core/codex-permissions';
 import { type ExecTarget, hostTarget } from '@shared/all/helpers/board-agent-core/exec';
 import { revokeGithubTokenViaServer } from '@shared/all/helpers/board-agent-core/github-auth';
-import { runnerDir } from '@shared/all/helpers/board-agent-core/runner-dir';
+import { isSecondRunner, runnerDir } from '@shared/all/helpers/board-agent-core/runner-dir';
 import { TerminalManager } from '@shared/all/helpers/terminal-ai/terminal';
 
 import {
@@ -661,10 +662,12 @@ export async function startDaemon(config: RunnerConfig): Promise<void> {
   // socket drops; a hold taken again says it is awake after all. Not
   // connected then (Wi-Fi gone): no frame, and it shows Offline. On a
   // laptop those two modes also hold the lid closed (lidHold.ts), through
-  // the grant Factiii Desktop sets up; with none, caffeinate only.
+  // the grant Factiii Desktop sets up; with none, caffeinate only. Never on a
+  // second runner: disablesleep is machine-wide, and its start would turn off
+  // the main runner's hold as "left on with nothing holding it".
   const keepAwake = new KeepAwake(path.join(CONFIG_DIR, 'keepawake.json'), {
     lid:
-      process.platform === 'darwin'
+      process.platform === 'darwin' && !isSecondRunner()
         ? new LidHold({ marker: path.join(CONFIG_DIR, 'lid-hold') })
         : undefined,
     thermal: () => readThermal(),
@@ -823,8 +826,8 @@ export async function startDaemon(config: RunnerConfig): Promise<void> {
   // When it takes mail the server is asked to wake the owner's devices: no
   // content, no sender.
   const mail = createDaemonMail(CONFIG_DIR, ownerUserId, {
-    wake: (push) => {
-      if (socket.connected) socket.emit('runner:mail-wake', { push });
+    wake: (push, unread) => {
+      if (socket.connected) socket.emit('runner:mail-wake', { push, unread });
     }
   });
   /** A link for a board or Runner Cloud, not only for mail. */
@@ -1021,6 +1024,17 @@ export async function startDaemon(config: RunnerConfig): Promise<void> {
     return null;
   };
 
+  // Who holds the session, for its Claude's launch flags. A tab with no
+  // session record (the board's terminal) is held by whoever opened it.
+  const holderRoleInScope = (scope: ChannelScope, postId: string) => {
+    for (const engine of engines.values()) {
+      if (engine.getCardTarget(postId)) {
+        return engine.sessionStarter(postId)?.role ?? scope.role;
+      }
+    }
+    return scope.role;
+  };
+
   // Whether the session's chat holds its Claude conversation, so a tab
   // created now boots to its shell (chatRun.ts claimTab).
   const chatClaimsTabInScope = (
@@ -1197,14 +1211,19 @@ export async function startDaemon(config: RunnerConfig): Promise<void> {
   };
 
   // Board event — only channels with a level on this board receive it.
-  // `ownerMsg`: what the runner's owner gets instead, when it differs (a
-  // session summary with who started it, withStartedBy).
-  const broadcastToBoard = (spaceSlug: string, msg: string, ownerMsg?: string) => {
-    const frames = chunkWire(msg);
-    const ownerFrames = ownerMsg === undefined ? frames : chunkWire(ownerMsg);
+  // A function: what each channel gets, when it differs (a session summary
+  // with messages held for that person, withHolder).
+  const broadcastToBoard = (
+    spaceSlug: string,
+    msg: string | ((scope: ChannelScope) => string)
+  ) => {
+    const framesOf = new Map<string, string[]>();
     for (const [dc, scope] of channelScopes) {
       if (levelOn(scope, spaceSlug) === 'none') continue;
-      for (const frame of scope.role === 'owner' ? ownerFrames : frames) {
+      const text = typeof msg === 'string' ? msg : msg(scope);
+      const frames = framesOf.get(text) ?? chunkWire(text);
+      framesOf.set(text, frames);
+      for (const frame of frames) {
         try {
           dc.sendMessage(frame);
         } catch {
@@ -1280,11 +1299,11 @@ export async function startDaemon(config: RunnerConfig): Promise<void> {
           payload: data
         };
         if (event.endsWith(':session-update')) {
-          const forOwner = withStartedBy(data, engines.get(spaceSlug), ownerActor);
-          broadcastToBoard(
-            spaceSlug,
-            JSON.stringify(msg),
-            JSON.stringify({ ...msg, payload: forOwner })
+          broadcastToBoard(spaceSlug, (scope) =>
+            JSON.stringify({
+              ...msg,
+              payload: withHolder(data, engines.get(spaceSlug), scope)
+            })
           );
           reportSettledSession(spaceSlug, data);
           activity.syncSessions();
@@ -1817,22 +1836,24 @@ export async function startDaemon(config: RunnerConfig): Promise<void> {
   // through the server (.specs/card-sessions.md "Across runners"). The
   // server checked that the person may use both runners on those boards;
   // answerSessionOp checks this runner's own levels again, and the owner's
-  // "Allow sessions to be started from other runners" for a start. The
-  // board is found the way every relayed call finds it (knownEngine).
+  // "Allow sessions to be started from other runners" for a start. An end
+  // comes only from the server itself, for an outside assistant its owner
+  // approved (.specs/mcp-approvals.md). The board is found the way every
+  // relayed call finds it (knownEngine).
   socket.on('runner:session-op', (raw, ack) => {
     void (async () => {
       try {
         const op = sessionOpSchema.parse(raw);
         knownEngine(op.spaceSlug, op.spaceId);
         ack(await answerSessionOp(hypervisor, op));
-        if (op.op === 'start') sessionsReporter.now();
+        if (op.op === 'start' || op.op === 'end') sessionsReporter.now();
       } catch (err) {
         ack(ackError(err));
       }
     })();
   });
 
-  // A Routine is due (.todos/routines.md): open a Chat session on its board
+  // A Routine is due (.specs/routines.md): open a Chat session on its board
   // with the prompt, acting for the owner, the way start_session does
   // (session-hypervisor.ts). The server sends it only to the routine owner's
   // own runner; a frame for anyone else is refused here too. The session
@@ -2078,7 +2099,8 @@ export async function startDaemon(config: RunnerConfig): Promise<void> {
         (postId) => chatClaimsTabInScope(scope, postId),
         // What the board starts in a new terminal, for a session's first
         // tab opened on the Terminal.
-        (postId) => findTerminalDefaultInScope(scope, postId)
+        (postId) => findTerminalDefaultInScope(scope, postId),
+        (postId) => holderRoleInScope(scope, postId)
       )
     );
 
@@ -2121,8 +2143,7 @@ export async function startDaemon(config: RunnerConfig): Promise<void> {
             type: 'event',
             spaceSlug,
             event: `board-agent:${spaceSlug}:session-update`,
-            payload:
-              scope.role === 'owner' ? withStartedBy(summary, engine, scope) : summary
+            payload: withHolder(summary, engine, scope)
           });
           sendToChannel(msg);
         }
@@ -2832,36 +2853,44 @@ export async function startDaemon(config: RunnerConfig): Promise<void> {
   await new Promise<never>(() => {});
 }
 
-/** A session summary as the runner's owner sees it: with who started it
- *  (CardAISessionSummary.startedBy). Only ever sent on an owner's link; a
- *  member gets the summary as the engine made it. A session with no starter
- *  recorded counts as the owner's (session.ts startedBy). */
-function withStartedBy(
+/** A session summary as one link sees it: with who holds it
+ *  (CardAISessionSummary.startedBy), and, for that person only, the messages
+ *  waiting for their approval. A session with no starter recorded counts as
+ *  the owner's (session.ts startedBy). */
+function withHolder(
   payload: unknown,
   engine: BoardAgentEngine | undefined,
-  owner: { userId: string; name: string }
+  scope: ChannelScope
 ): unknown {
   if (!engine || !payload || typeof payload !== 'object') return payload;
   const summary = payload as Partial<CardAISessionSummary>;
   if (typeof summary.postId !== 'string') return payload;
-  const starter = engine.sessionStarter(summary.postId) ?? { ...owner, role: 'owner' as const };
-  return { ...summary, startedBy: personOf(starter) };
+  const starter = engine.sessionStarter(summary.postId) ?? {
+    ...ownerActor,
+    role: 'owner' as const
+  };
+  const held = sameHolder(scope, starter) ? engine.heldMessages(summary.postId) : [];
+  return {
+    ...summary,
+    startedBy: personOf(starter),
+    ...(held.length > 0 ? { heldMessages: held } : {})
+  };
 }
 
-/** cardSessions and cardSession, as the owner gets them: each summary with
- *  who started it. Anything else as it is. */
-function ownerSessionView(
+/** cardSessions and cardSession, as this link gets them: each summary with
+ *  who holds it. Anything else as it is. */
+function holderSessionView(
   action: string,
   result: unknown,
   engine: BoardAgentEngine,
-  owner: { userId: string; name: string }
+  scope: ChannelScope
 ): unknown {
-  if (action === 'cardSession') return withStartedBy(result, engine, owner);
+  if (action === 'cardSession') return withHolder(result, engine, scope);
   if (action !== 'cardSessions' || !result || typeof result !== 'object') return result;
   return Object.fromEntries(
     Object.entries(result).map(([postId, summary]) => [
       postId,
-      withStartedBy(summary, engine, owner)
+      withHolder(summary, engine, scope)
     ])
   );
 }
@@ -3455,7 +3484,7 @@ async function handleDataChannelMessage(
     const response: ResultMessage = {
       type: 'result',
       requestId,
-      result: scope.role === 'owner' ? ownerSessionView(action, result, engine, scope) : result
+      result: holderSessionView(action, result, engine, scope)
     };
     sendToChannel(JSON.stringify(response));
   } catch (err) {

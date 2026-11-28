@@ -8,7 +8,7 @@ import type {
   RunnerService
 } from '@shared/all/domains/electron';
 
-// Machine health (.specs/runner-setup.md "Machine health and Free up space"): free disk on each
+// Machine health (.specs/runner-health.md "Machine health and Free up space"): free disk on each
 // disk the runner writes to, and memory pressure. Read on every parts list
 // and doctor pass; nothing to install. It warns at DISK_WARN_GB, well before
 // DISK_CRITICAL_GB, where adds, model pulls and vault uploads are refused.

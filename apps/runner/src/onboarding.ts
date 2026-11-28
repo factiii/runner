@@ -12,7 +12,7 @@ import {
 } from '@shared/all/helpers/runnerOnboarding';
 
 // The first AI session after Factiii Desktop's "Set up this computer"
-// (shared/all/helpers/runnerOnboarding.ts; .specs/runner-setup.md, "The
+// (shared/all/helpers/runnerOnboarding.ts; .specs/runner-desktop-setup.md, "The
 // onboarding session"). Asked for by the Desktop; started here, as a Chat
 // session acting for the owner the way a routine's is, on the owner's
 // profile board (every account has one; the server makes it if missing), as

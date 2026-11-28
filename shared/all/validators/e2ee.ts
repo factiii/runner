@@ -38,7 +38,14 @@ export const e2eeDeviceKeysSchema = z.object({
 export const e2eeUploadKeysSchema = z.object({
   deviceId: e2eeDeviceIdSchema,
   oneTimeKeys: z.array(signedKeySchema).max(SECURE_LIMITS.maxOneTimeKeys),
-  fallbackKey: signedKeySchema.optional()
+  fallbackKey: signedKeySchema.optional(),
+  /** The device's X25519 seal key (sealed sender), signed by the device
+   *  (e2eeSealKeySigningText). */
+  sealKey: z
+    .object({ publicKey: e2eePublicKeySchema, signature: e2eeSignatureSchema })
+    .optional(),
+  /** Primary only: SHA-256 of the person's delivery key, base64. */
+  deliveryVerifier: b64Schema(64).optional()
 });
 
 export const e2eeDeviceSchema = z.object({ deviceId: e2eeDeviceIdSchema });

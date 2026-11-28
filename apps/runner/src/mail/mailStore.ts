@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 import {
+  SECURE_EXPIRED_ROW_TYPE,
   SECURE_VAULT_LIMITS,
   type SecureEnvelopeInput,
   type SecureMailboxRow,
@@ -15,7 +16,7 @@ import {
 // device each is for, and what the owner's device needs to open one (the
 // sender's user id, device id and identity key, and the chat's id). No
 // plaintext, no keys. A row is deleted when the device it is for
-// acknowledges it, and after 30 days if it never does.
+// acknowledges it, and after a year if it never does (leaving a marker).
 //
 // Apart from the Vault's own database on purpose: that one is sealed under
 // the Vault key and closed while the Vault is locked, and mail must be taken
@@ -91,6 +92,20 @@ export const MAIL_MIGRATIONS: readonly { id: string; sql: string }[] = [
         PRIMARY KEY ("senderUserId", "deliveryId")
       );
     `
+  },
+  {
+    // Rows now wait a year for an offline device (SECURE_LIMITS.mailboxTtlMs).
+    id: '20261122200000_mail_one_year',
+    sql: `
+      UPDATE "Mail" SET "expiresAt" = "createdAt" + 31536000000
+      WHERE "expiresAt" < "createdAt" + 31536000000;
+    `
+  },
+  {
+    // The message id a sender puts beside its ciphertext, so a device that
+    // cannot decrypt it can ask for it again (.specs/secure-chat.md → Resend).
+    id: '20261124090000_mail_ref',
+    sql: 'ALTER TABLE "Mail" ADD COLUMN "ref" TEXT;'
   }
 ];
 
@@ -185,7 +200,7 @@ export function openMailStore(
   migrate(db);
 
   const insert = db.prepare(
-    'INSERT INTO "Mail" ("recipientDeviceId", "senderUserId", "senderDeviceId", "senderCurve25519", "chatId", "messageType", "ciphertext", "bytes", "createdAt", "expiresAt") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+    'INSERT INTO "Mail" ("recipientDeviceId", "senderUserId", "senderDeviceId", "senderCurve25519", "chatId", "messageType", "ciphertext", "bytes", "createdAt", "expiresAt", "ref") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
   );
   const total = db.prepare('SELECT count(*) AS n, coalesce(sum("bytes"), 0) AS b FROM "Mail"');
   const ofSender = db.prepare('SELECT count(*) AS n FROM "Mail" WHERE "senderUserId" = ?');
@@ -194,6 +209,13 @@ export function openMailStore(
   );
   const remove = db.prepare('DELETE FROM "Mail" WHERE "recipientDeviceId" = ? AND "id" = ?');
   const expire = db.prepare('DELETE FROM "Mail" WHERE "expiresAt" <= ?');
+  const expiring = db.prepare(
+    'SELECT "recipientDeviceId" AS device, "chatId" AS chat, count(*) AS n FROM "Mail" WHERE "expiresAt" <= ? AND "chatId" IS NOT NULL GROUP BY 1, 2'
+  );
+  const marker = db.prepare(
+    'SELECT "id", "ciphertext" FROM "Mail" WHERE "recipientDeviceId" = ? AND "chatId" = ? AND "messageType" = ?'
+  );
+  const addToMarker = db.prepare('UPDATE "Mail" SET "ciphertext" = ? WHERE "id" = ?');
   const taken = db.prepare(
     'SELECT 1 FROM "MailDelivery" WHERE "senderUserId" = ? AND "deliveryId" = ?'
   );
@@ -264,7 +286,8 @@ export function openMailStore(
             envelope.body,
             envelope.body.length,
             at,
-            at + limits.mailboxTtlMs
+            at + limits.mailboxTtlMs,
+            envelope.ref ?? null
           );
         }
         if (deliveryId) take.run(delivery.senderUserId, deliveryId, at + limits.mailboxTtlMs);
@@ -285,7 +308,10 @@ export function openMailStore(
         senderCurve25519: String(r.senderCurve25519),
         chatId: r.chatId === null ? null : String(r.chatId),
         type: Number(r.messageType) === 0 ? 0 : 1,
-        body: String(r.ciphertext),
+        ...(Number(r.messageType) === SECURE_EXPIRED_ROW_TYPE
+          ? { body: '', expired: Number(r.ciphertext) }
+          : { body: String(r.ciphertext) }),
+        ...(r.ref ? { ref: String(r.ref) } : {}),
         createdAt: new Date(Number(r.createdAt)).toISOString()
       }));
       const last = rows[rows.length - 1];
@@ -301,7 +327,37 @@ export function openMailStore(
     },
     sweep: () => {
       expireTaken.run(now());
-      return Number(expire.run(now()).changes);
+      const at = now();
+      // What expires leaves one marker per device and chat, so the owner's
+      // device says so instead of the messages just not being there.
+      db.exec('BEGIN');
+      try {
+        for (const g of expiring.all(at)) {
+          const held = marker.get(g.device, g.chat, SECURE_EXPIRED_ROW_TYPE);
+          if (held) {
+            addToMarker.run(String(Number(held.ciphertext) + Number(g.n)), Number(held.id));
+          } else {
+            insert.run(
+              Number(g.device),
+              0,
+              0,
+              '',
+              String(g.chat),
+              SECURE_EXPIRED_ROW_TYPE,
+              String(Number(g.n)),
+              0,
+              at,
+              Number.MAX_SAFE_INTEGER
+            );
+          }
+        }
+        const dropped = Number(expire.run(at).changes);
+        db.exec('COMMIT');
+        return dropped;
+      } catch (err) {
+        db.exec('ROLLBACK');
+        throw err;
+      }
     },
     stats,
     getSetting: (key) => {

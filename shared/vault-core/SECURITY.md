@@ -37,7 +37,8 @@ data passes through Factiii's servers.
 | One schema with Factiii's server. The stores' tables are cut from the server's schema by a script, and a test fails when they drift apart. | `shared/vault-core/schemaGen.ts`, `shared/vault-core/vault.prisma`, `apps/runner/src/vault/schemaGenCli.ts` (`vault:schema`, `vault:schema:check`) |
 | The same procedures serve the server's store and the runner's. | `shared/vault-core/router.ts` (`createVaultRouter`), `prismaDb.ts` (the queries both run), `inputs.ts`, `ports.ts` |
 | This code opens no network connection: a test fails if any of it, or the shared code it reaches, imports a networking module or calls a network API. | `shared/vault-core/noNetwork.test.ts` |
-| The build can be checked: `pnpm build:check` builds twice, fails unless both builds are byte-identical, and writes their checksums (vault-core's own included) to `SHA256SUMS`. | `apps/runner/scripts/reproducible-build.mjs` |
+| The Vault's database process opens none either: a test runs it (PGlite and all) with every network call trapped, through open, write, read, search and close. | `apps/runner/src/vault/dbChildNoNetwork.test.ts` |
+| The build can be checked: `pnpm build:check` builds twice, fails unless both builds are byte-identical, and writes their checksums (vault-core's own included) to `SHA256SUMS`. A release is refused unless the `dist/` files in its tarball are byte for byte the ones this source builds. | `apps/runner/scripts/reproducible-build.mjs` |
 
 The tests that prove these rules are in `shared/vault-core/*.test.ts`
 (`access.test.ts`, `crypto.test.ts`, `objectStore.test.ts`,

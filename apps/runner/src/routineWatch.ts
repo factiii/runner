@@ -8,7 +8,7 @@ import {
   type RoutineResultFrame
 } from '@shared/all/validators';
 
-// A Routine's session on this runner (.todos/routines.md): once the daemon has
+// A Routine's session on this runner (.specs/routines.md): once the daemon has
 // started it (`runner:routine-due`), this waits for the session to finish and
 // says how it ended, so the run on the server gets the session's answer
 // instead of staying RUNNING. Pure: the daemon lends the session's state, its

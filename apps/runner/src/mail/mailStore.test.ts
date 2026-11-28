@@ -50,6 +50,19 @@ describe('mail store', () => {
     assert.equal(mine.nextCursor, null);
   });
 
+  it('keeps the message id beside a ciphertext, for a resend', () => {
+    const { store } = memoryStore();
+    const sent = delivery(7, [100]);
+    store.deliver({
+      ...sent,
+      envelopes: sent.envelopes.map((e) => ({ ...e, ref: 'm-1' }))
+    });
+    store.deliver(delivery(7, [100]));
+    const [withRef, without] = store.fetch(100).rows;
+    assert.equal(withRef?.ref, 'm-1');
+    assert.equal(without?.ref, undefined);
+  });
+
   it('deletes a row when its device acks it, and only then', () => {
     const { store } = memoryStore();
     store.deliver(delivery(7, [100, 101]));
@@ -73,6 +86,27 @@ describe('mail store', () => {
     // Past its time it is not handed out even before the sweep.
     assert.equal(store.fetch(100).rows.length, 0);
     assert.equal(store.sweep(), 1);
+    // All that is left is the marker that tells the device, with no bytes.
+    assert.deepEqual(store.stats(), { waiting: 1, bytes: 0 });
+    const [note] = store.fetch(100).rows;
+    assert.equal(note?.expired, 1);
+    assert.equal(note?.chatId, 'chat1');
+    assert.equal(note?.body, '');
+  });
+
+  it('adds later expiries to the one marker of that device and chat', () => {
+    const { store, clock } = memoryStore({ mailboxTtlMs: 10 * HOUR });
+    store.deliver(delivery(7, [100]));
+    clock.now += 11 * HOUR;
+    store.sweep();
+    store.deliver(delivery(7, [100]));
+    store.deliver(delivery(7, [100]));
+    clock.now += 11 * HOUR;
+    assert.equal(store.sweep(), 2);
+    const rows = store.fetch(100).rows;
+    assert.equal(rows.length, 1);
+    assert.equal(rows[0]?.expired, 3);
+    assert.equal(store.ack(100, [rows[0]!.id]), 1);
     assert.deepEqual(store.stats(), { waiting: 0, bytes: 0 });
   });
 

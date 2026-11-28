@@ -33,6 +33,7 @@ import { registerPartsCommands } from './partsCli';
 import { CONFIG_DIR, safeSlug, spaceDirPath } from './paths';
 import { promptPassword } from './promptPassword';
 import { registerRemoteCommands } from './remote';
+import { resolveServer } from './remote/api';
 import { convertVaultFilesAndReport } from './secureActions';
 import { passwordEnabled, SecureStoreError, unlock } from './secureStore';
 import { setup, setupTools } from './setup';
@@ -106,12 +107,12 @@ program
 program
   .command('setup')
   .description('Pair this runner; --tools installs the host toolchain instead')
-  .option('-s, --server <url>', 'API server URL', 'https://api.factiii.com')
+  .option('-s, --server <url>', 'API server URL (default: FACTIII_API_URL, else production)')
   .option('--tools', 'Install the host toolchain from this terminal')
-  .action(async (opts: { server: string; tools?: boolean }) => {
+  .action(async (opts: { server?: string; tools?: boolean }) => {
     try {
       if (opts.tools) await setupTools();
-      else await setup(opts.server);
+      else await setup(resolveServer(opts.server));
     } catch (err) {
       console.error(
         'Setup failed:',
@@ -124,19 +125,20 @@ program
 program
   .command('connect')
   .description('Pair this runner with a Factiii account via browser approval')
-  .option('-s, --server <url>', 'API server URL', 'https://api.factiii.com')
+  .option('-s, --server <url>', 'API server URL (default: FACTIII_API_URL, else production)')
   .option('--name <name>', "the runner's name (asked for when left out)")
   .option('--json', 'Factiii Desktop: JSON lines (approve link, paired, error)')
-  .action(async (opts: { server: string; name?: string; json?: boolean }) => {
+  .action(async (opts: { server?: string; name?: string; json?: boolean }) => {
+    const serverUrl = resolveServer(opts.server);
     const say = (line: Record<string, unknown>) =>
       process.stdout.write(`${JSON.stringify(line)}\n`);
     try {
       const { token, refreshToken, runnerName } = await pairWithBrowser(
-        opts.server,
+        serverUrl,
         { name: opts.name, json: opts.json }
       );
       writeRunnerConfig({
-        serverUrl: opts.server,
+        serverUrl,
         authToken: token,
         runnerName,
         ...(refreshToken ? { refreshToken } : {})

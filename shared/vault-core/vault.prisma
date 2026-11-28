@@ -152,6 +152,8 @@ model Post {
   parentPostId         Int?
   replies              Post[]             @relation("reply")
   status               PostStatus         @default(PUBLISHED)
+  // A PRIVATE post anyone with its link can open (posts.singlePost); feeds, search and profiles still skip it.
+  linkShared           Boolean            @default(false)
   // When a DELETED post is due to be scrubbed (.specs/status-enums.md →
   // PostStatus). Every path that deletes a post sets it; null on a DELETED row
   // means it was already scrubbed. Also the end of the author's restore window.

@@ -2,7 +2,7 @@ import { z } from 'zod';
 
 import { isValidTimeZone, TIME_OF_DAY_REGEX } from '../helpers/routineSchedule';
 
-// Inputs for the `routines` router (.todos/routines.md), shared by the server,
+// Inputs for the `routines` router (.specs/routines.md), shared by the server,
 // web and mobile, and the runner's routine frames.
 
 /** The prompt, at most: the same ceiling start_session's opening message has

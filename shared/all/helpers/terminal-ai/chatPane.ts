@@ -59,10 +59,13 @@ type SessionRecord = {
 };
 
 /** The card's live Claude session, from the lowest-numbered tab running one.
- *  Null when no tab is running Claude (or the CLI predates the records). */
+ *  With `only` (a pane id), the one in that pane or none: a session's tabs
+ *  can each run a Claude. Null when no tab is running Claude (or the CLI
+ *  predates the records). */
 export async function findAgentPane(
   target: ExecTarget,
-  postId: string
+  postId: string,
+  only?: string
 ): Promise<AgentPane | null> {
   const prefix = `${tmuxName(postId)}-`;
   const [records, panes] = await Promise.all([
@@ -84,13 +87,20 @@ export async function findAgentPane(
     } catch {
       continue;
     }
-    const tmux = typeof rec.tmux === 'string' ? TMUX_FIELD_RE.exec(rec.tmux) : null;
+    const tmux =
+      typeof rec.tmux === 'string' ? TMUX_FIELD_RE.exec(rec.tmux) : null;
     if (!tmux) continue;
     const [, session, paneId] = tmux;
     // Digits after the prefix: `abc-1`, not another card `abc-def`'s tab.
-    const tab = session!.startsWith(prefix) ? session!.slice(prefix.length) : '';
+    const tab = session!.startsWith(prefix)
+      ? session!.slice(prefix.length)
+      : '';
     if (!/^\d+$/.test(tab) || !live.has(`${session} ${paneId}`)) continue;
-    if (typeof rec.sessionId !== 'string' || !SESSION_ID_RE.test(rec.sessionId)) {
+    if (only && paneId !== only) continue;
+    if (
+      typeof rec.sessionId !== 'string' ||
+      !SESSION_ID_RE.test(rec.sessionId)
+    ) {
       continue;
     }
     if (typeof rec.cwd !== 'string' || !rec.cwd.startsWith('/')) continue;

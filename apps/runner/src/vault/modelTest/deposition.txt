@@ -1,0 +1,173 @@
+SUPERIOR COURT OF THE STATE OF CASCADIA, COUNTY OF ALDER
+HARLOW FREIGHT CO., Plaintiff, v. MERIDIAN COLD STORAGE LLC, Defendant. Case No. 23-CV-04417.
+
+DEPOSITION OF DANA WHITFIELD, taken on October 12, 2023, at the offices of Oyelaran & Pike, 400 Quarry Street, Alder City, Cascadia, beginning at 9:30 a.m.
+
+APPEARANCES: For the Plaintiff, Harlow Freight Co.: RENATA OYELARAN, of Oyelaran & Pike. For the Defendant, Meridian Cold Storage LLC: MARCUS DELACROIX-BYRNE, of Fenn Aldous LLP. Also present: Priya Venkataraman, certified court reporter.
+
+(This transcript is a synthetic text written for software testing. Every person, company, place and event in it is invented.)
+
+The witness, DANA WHITFIELD, having been first duly sworn, was examined and testified as follows.
+
+EXAMINATION BY MS. OYELARAN:
+Q. Good morning. Please state your full name for the record.
+A. Dana Louise Whitfield.
+Q. Have you ever been deposed before, Ms. Whitfield?
+A. No. This is the first time.
+Q. Then let me go over a few rules. Please answer out loud, because the reporter cannot take down a nod. If you do not understand a question, say so and I will ask it again. Is there any reason you cannot give truthful and complete testimony today?
+A. No, there is not.Q. By whom are you employed?
+A. Meridian Cold Storage. I am the facility manager at the Dock Road warehouse.
+Q. How long have you held that position?
+A. Since June 5, 2019. Before that I was a shift lead in the same building for about four years.
+Q. What does the facility manager do?
+A. I am responsible for the building and the equipment in it. That means the refrigeration plant, the loading docks, the racking, and the people who work the floor. I approve the maintenance schedule and I sign off on the temperature logs each week.
+Q. Who do you report to?
+A. To the regional director, Ellis Marchetti.
+Q. How many rooms does the Dock Road warehouse have?
+A. Six cold rooms. Rooms 1 through 4 are freezer rooms, held at minus ten degrees Fahrenheit. Rooms 5 and 6 are chill rooms, held between 34 and 38 degrees.
+Q. Which room held Harlow Freight's product in March of this year?
+A. Room 5. All of it was in Room 5.
+Q. What was the product?
+A. Fresh dairy. Mostly yogurt and soft cheese, on pallets. It has to stay under 41 degrees or it cannot be sold.Q. Let us talk about the contract. Are you familiar with the storage agreement between Harlow Freight and Meridian?
+A. I have read it. I did not negotiate it.
+Q. When was it signed?
+A. January 9, 2023. It is a one-year agreement.
+Q. What does it say about temperature?
+A. It says Meridian will hold the product between 34 and 38 degrees at all times and will notify Harlow within one hour if the room goes outside that range.
+Q. Within one hour of what?
+A. Of the room going out of range. That is how I read it.
+Q. Does the agreement say who is to be notified?
+A. Harlow's dispatcher. There is a phone number in the agreement, and an email address.
+Q. Before March, had Room 5 ever gone out of range while Harlow's product was in it?
+A. Not to my knowledge. I checked the weekly logs back to January and they were all in range.
+Q. Who keeps those logs?
+A. The system records the temperature every five minutes. The shift supervisor reviews the printout at the end of each shift and initials it. I review the week on Monday mornings.Q. I want to turn to the refrigeration equipment. What cools Room 5?
+A. Two compressors, which we call Compressor A and Compressor B. Either one can hold the room alone in cool weather. In warm weather you want both.
+Q. When was Compressor B last serviced before March?
+A. The last full service was November 14, 2022. That was done by our outside contractor, Northgate Mechanical.
+Q. Did Northgate report any problem at that service?
+A. They wrote that the oil pressure switch on Compressor B was near the end of its life and recommended replacing it at the next visit.
+Q. Was it replaced?
+A. No. The next visit was scheduled for February, and it was pushed back.
+Q. Who pushed it back?
+A. I did. We had an inspection from the county that week and I did not want the room opened up for maintenance at the same time.
+Q. To what date was it pushed back?
+A. To March 20, 2023.
+Q. So on the night we are here about, the switch had not been replaced.
+A. That is correct. It had not.Q. Let us go to that night. What happened on March 3, 2023?
+A. I was not in the building. I know what happened from the system records and from what the night supervisor told me.
+Q. Understood. From the records, when did Compressor B stop?
+A. At 11:52 p.m. on March 3. The record shows it tripped on low oil pressure.
+Q. What happened to the temperature in Room 5 after that?
+A. It rose slowly at first. Compressor A was running, but it was a warm night for March and one compressor was not enough with the dock doors cycling.
+Q. When did Room 5 first go above 38 degrees?
+A. At 12:40 a.m. on March 4.
+Q. And how high did it go?
+A. The highest reading was 51 degrees, at 2:14 a.m.
+Q. Fifty-one degrees.
+A. Yes. That is what the record shows.
+Q. How long was the room above 41 degrees, the point at which the product cannot be sold?
+A. From about 1:05 a.m. until 4:30 a.m. So a little under three and a half hours.
+Q. When did the room come back into range?
+A. At 5:10 a.m., after Compressor B was restarted.Q. Does the system raise an alarm when a room goes out of range?
+A. Yes. There is an alarm log. Let me describe how it works. When a room is out of range for ten minutes, the system sounds a horn on the floor, lights a red beacon over the room door, and sends a text message to the on-call phone. Every one of those is written to the alarm log with a time.
+Q. Have you reviewed the alarm log for that night?
+A. I have.
+Q. What does it show?
+A. It shows the horn and the beacon at 12:50 a.m. It shows the text message to the on-call phone at 12:50 a.m. as well. And then it shows the alarm acknowledged at the panel at 12:58 a.m.
+Q. What does acknowledged mean?
+A. Somebody pressed the button on the panel. That silences the horn. It does not fix anything.
+Q. Who pressed the button?
+A. The log does not record who. The panel does not ask for a badge.
+Q. Who was carrying the on-call phone that night?
+A. The night supervisor.
+Q. And who was that?
+A. Tobias Krane.Q. What did Mr. Krane tell you he did after the alarm?
+MR. DELACROIX-BYRNE: Objection, hearsay. You can answer.
+A. He told me he silenced the horn, saw that Compressor A was running, and assumed the room would recover. He said he had two trucks at the dock and was short one person.
+Q. Did he call anyone?
+A. Not then. He called me at 4:15 a.m.
+Q. That is more than three hours after the alarm.
+A. Yes.
+Q. What did you do when he called?
+A. I told him how to reset the oil pressure trip and restart Compressor B, and I drove in. I arrived at about 4:50 a.m.
+Q. Did anyone at Meridian notify Harlow's dispatcher within one hour of the room going out of range?
+A. No.
+Q. When was Harlow first notified?
+A. I called their dispatcher myself at 7:20 a.m. on March 4.
+Q. So roughly six and a half hours after the room first went out of range.
+A. That is about right.
+Q. Was that consistent with the storage agreement?
+MR. DELACROIX-BYRNE: Objection, calls for a legal conclusion.
+A. It was later than one hour. I will say that.Q. How much of Harlow's product was in Room 5 that night?
+A. 212 pallets.
+Q. How many of those were lost?
+A. All 212. Harlow's quality inspector came on March 6, 2023, and rejected every pallet.
+Q. Do you dispute that the product could not be sold?
+A. I am not a food scientist. I do not dispute that it was above 41 degrees for more than three hours.
+Q. What is the value of 212 pallets of that product?
+A. I do not know.
+Q. Can you estimate?
+A. I am not going to guess at a number. That is not something I keep track of. Harlow has the invoices.
+Q. Fair enough. Has Meridian paid Harlow anything for the loss?
+A. Not that I am aware of.
+Q. Did Meridian dispose of the product?
+A. Yes. It was hauled away on March 9, 2023, at Harlow's request, and we have the disposal receipt.
+Q. Who paid for the disposal?
+A. Meridian paid the hauler. I do not know whether that was billed on to anyone.Q. After that night, was the oil pressure switch on Compressor B replaced?
+A. Yes. Northgate Mechanical replaced it on March 7, 2023.
+Q. Not on March 20, as scheduled.
+A. No. We moved it up.
+Q. Did Northgate say what caused the trip?
+A. Their report says the switch failed. It read low pressure when the pressure was normal.
+Q. So the part that Northgate recommended replacing in November is the part that failed in March.
+A. Yes.
+Q. Had it been replaced in February as first planned, would Compressor B have tripped that night?
+MR. DELACROIX-BYRNE: Objection, calls for speculation.
+A. I cannot say for certain. Probably not for that reason.
+Q. Has Meridian changed anything about its alarm procedure since March?
+A. Yes. As of April 17, 2023, an alarm that is not cleared within thirty minutes sends a second text to the facility manager and to the regional director. And the panel now asks for a badge before it will acknowledge an alarm.
+Q. Who decided on those changes?
+A. I proposed them. Mr. Marchetti approved them.Q. Was Mr. Krane disciplined?
+A. He received a written warning.
+Q. Is he still employed by Meridian?
+A. No. He resigned in May. I do not remember the exact day.
+Q. Did he give a reason?
+A. Not to me.
+Q. Had Mr. Krane been trained on what to do when a room alarm sounds?
+A. He had the standard training when he was promoted to supervisor. The written procedure says to call the facility manager if a room is out of range for more than twenty minutes.
+Q. And he did not do that.
+A. He did not.
+Q. Was the written procedure posted anywhere?
+A. It is in the supervisor binder in the dock office. It was not posted on the wall at that time. It is now.
+Q. How many supervisors were on duty that night?
+A. One. Mr. Krane.
+Q. How many people in total?
+A. Five, including him. A normal night shift is six.EXAMINATION BY MR. DELACROIX-BYRNE:
+Q. Ms. Whitfield, a few questions. The dock doors you mentioned. Whose trucks were at the dock between midnight and 2:00 a.m. that night?
+A. Two trucks. Both were Harlow Freight trucks.
+Q. Were they scheduled?
+A. One was. The other arrived without an appointment at about 12:15 a.m.
+Q. What does an unscheduled truck do to a chill room?
+A. The doors are open longer. Warm air comes in. With one compressor down, that matters.
+Q. Did Harlow's driver ask for the second truck to be unloaded right away?
+A. That is what Mr. Krane told me. I was not there.
+Q. Does the storage agreement require Harlow to make appointments for deliveries?
+A. It says deliveries are by appointment, with at least four hours' notice.
+Q. Was four hours' notice given for the second truck?
+A. No notice was given at all, as far as I can find.
+MR. DELACROIX-BYRNE: Nothing further.FURTHER EXAMINATION BY MS. OYELARAN:
+Q. One follow-up. Did the unscheduled truck cause Compressor B to trip?
+A. No. The switch caused the trip.
+Q. And the alarm sounded whether or not a second truck was at the dock.
+A. Yes.
+Q. Thank you. Nothing further.
+
+MR. DELACROIX-BYRNE: We will read and sign.
+
+(The deposition was concluded at 11:48 a.m.)
+
+REPORTER'S CERTIFICATE
+I, Priya Venkataraman, a certified court reporter in and for the State of Cascadia, certify that the witness was duly sworn by me, and that the foregoing is a true record of the testimony given. Dated October 19, 2023.
+
+(Synthetic text for software testing. Not a record of any real proceeding.)

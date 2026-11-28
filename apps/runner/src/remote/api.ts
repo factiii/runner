@@ -5,10 +5,11 @@
 
 import path from 'path';
 
-import { runnerDir } from '@shared/all/helpers/board-agent-core/runner-dir';
+import { isSecondRunner, runnerDir } from '@shared/all/helpers/board-agent-core/runner-dir';
 import { RUNNER_IP_CHALLENGE_REQUIRED } from '@shared/all/validators';
 
 import { boardLabel, findBoard, type KnownBoard } from '../boardRegistry';
+import { readRunnerConfig } from '../config';
 
 const DEFAULT_SERVER = 'https://api.factiii.com';
 
@@ -134,12 +135,29 @@ export function createApi(opts: {
   };
 }
 
-/** `--server`, else FACTIII_API_URL, else production. */
-export function resolveServer(flag?: string): string {
-  return (flag || process.env.FACTIII_API_URL || DEFAULT_SERVER).replace(
-    /\/$/,
-    ''
-  );
+/** `--server`, else FACTIII_API_URL, else production. A second runner
+ *  (Factiii Dev) never falls back to production: its own paired server, or a
+ *  clear failure. */
+export function resolveServer(
+  flag?: string,
+  paired: () => string | undefined = pairedServer
+): string {
+  const chosen = flag || process.env.FACTIII_API_URL;
+  const server = chosen || (isSecondRunner() ? paired() : DEFAULT_SERVER);
+  if (!server) {
+    throw new Error(
+      'This is a second runner with no server set, and it will not use production. Pass --server <url> or set FACTIII_API_URL.'
+    );
+  }
+  return server.replace(/\/$/, '');
+}
+
+function pairedServer(): string | undefined {
+  try {
+    return readRunnerConfig()?.serverUrl;
+  } catch {
+    return undefined;
+  }
 }
 
 /**

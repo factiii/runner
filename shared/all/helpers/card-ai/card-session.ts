@@ -1,12 +1,19 @@
+import { cliHomes } from '../board-agent-core/agent-homes';
 import type { ExecTarget } from '../board-agent-core/exec';
 import {
+  claudeProjectName,
+  gitInDir,
+  hasUnpublishedCommits,
   isDisposableWorktree,
   isWorktreePath,
   listTerminalWorktrees,
   removeWorktree,
   removeWorktreeAndBranch,
+  type SubagentWorktree,
+  listSubagentWorktrees,
   touchedWithin,
-  worktreeLeftovers
+  worktreeLeftovers,
+  worktreeWorkState
 } from '../board-agent-core/git';
 import { releaseSessionPorts } from '../board-agent-core/port-blocks';
 import type { BaseSession } from '../board-agent-core/session';
@@ -114,6 +121,15 @@ export async function teardownSession(
       // folder is checked.
       dropsBranch ? 'terminal' : 'card'
     ).catch(() => []);
+    // Its subagents' worktrees too: theirs are the ones claude recorded under
+    // this session's cwd (listSubagentWorktrees). Its shells are dead, so none
+    // is still running.
+    const subagents = await listSubagentWorktrees(
+      target,
+      cliHomes().claude,
+      claudeProjectName(s.workspacePath)
+    );
+    left.push(...(await removeSubagentWorktrees(target, subagents)).kept);
   }
   await deleteCard(target, s.postId).catch(() => {});
   // Last: its shells are dead, so a later session can take the ports.
@@ -123,6 +139,71 @@ export async function teardownSession(
     // Unwritable registry: the block stays held until the startup prune.
   }
   return left;
+}
+
+/** Remove subagent worktrees and their branches, keeping any that holds work:
+ *  an uncommitted or untracked file, or a commit no remote has. Never by age.
+ *  `skip` leaves a tree alone without saying so (the sweep's age guard).
+ *  Returns what went, and what was kept as sentences for the user. */
+async function removeSubagentWorktrees(
+  target: ExecTarget,
+  trees: SubagentWorktree[],
+  skip: (path: string) => Promise<boolean> = async () => false
+): Promise<{ removed: string[]; kept: string[] }> {
+  const removed: string[] = [];
+  const kept: string[] = [];
+  const unpublished: string[] = [];
+  const exists = (path: string) =>
+    target.run(['test', '-e', path]).then(
+      () => true,
+      () => false
+    );
+  for (const { path, branch } of trees) {
+    if (await exists(path)) {
+      if (await skip(path)) continue;
+      const state = await worktreeWorkState(target, path);
+      const { dirty, unpushed } = state;
+      if (unpushed) {
+        unpublished.push(
+          state.branch && state.branch !== 'HEAD' ? state.branch : branch
+        );
+      }
+      if (dirty || unpushed) {
+        kept.push(`the subagent worktree ${path} holds work, so it was kept`);
+        continue;
+      }
+      await removeWorktree(target, path).catch(() => {});
+      if (await exists(path)) {
+        kept.push(`the subagent worktree ${path} could not be removed`);
+        continue;
+      }
+      removed.push(path);
+    }
+    const branchStays = await gitInDir(
+      target,
+      target.paths.repo,
+      'rev-parse',
+      '--verify',
+      '--quiet',
+      `refs/heads/${branch}`
+    ).then(
+      () => true,
+      () => false
+    );
+    if (!branchStays) continue;
+    if (await hasUnpublishedCommits(target, branch)) {
+      unpublished.push(branch);
+      kept.push(
+        `the branch ${branch} holds commits no remote has, so it was kept`
+      );
+      continue;
+    }
+    await gitInDir(target, target.paths.repo, 'branch', '-D', branch).catch(
+      () => {}
+    );
+  }
+  if (unpublished.length) target.fileKeptBranches?.(unpublished);
+  return { removed, kept };
 }
 
 /** True when `dir` is `root` or inside it. */
@@ -163,7 +244,8 @@ const SWEEP_MIN_AGE_MIN = 10;
 
 /** Remove what ended sessions left behind with nothing to say they were ever
  *  there: terminal worktrees (and their branches) no record or live session
- *  holds, and the `terminal-bare-*` tmux sessions sitting in them. A runner
+ *  holds, the `terminal-bare-*` tmux sessions sitting in them, and the
+ *  subagent worktrees (and branches) of sessions that are gone. A runner
  *  that lost a session from memory used to leave both, and the leftover
  *  worktree kept the name "already in use" for good.
  *
@@ -204,5 +286,17 @@ export async function sweepLeftoverTerminals(
     await removeWorktreeAndBranch(target, path).catch(() => {});
     removedWorktrees.push(path);
   }
+
+  // Subagent worktrees whose session is gone: recorded under a worktree of
+  // this space that no record or live session holds.
+  const ours = claudeProjectName(`${target.paths.worktrees}/`);
+  const held = new Set([...claimed().paths].map(claudeProjectName));
+  const orphans = (
+    await listSubagentWorktrees(target, cliHomes().claude, `${ours}*`)
+  ).filter(({ project }) => !held.has(project));
+  const { removed } = await removeSubagentWorktrees(target, orphans, (path) =>
+    touchedWithin(target, path, SWEEP_MIN_AGE_MIN)
+  );
+  removedWorktrees.push(...removed);
   return { removedWorktrees, killedSessions };
 }

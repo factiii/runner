@@ -1,6 +1,13 @@
 import fs from 'node:fs';
 import path from 'node:path';
 
+import {
+  opsHomeOf,
+  opsIdentity,
+  type OpsIdentity,
+  opsRunDirOf,
+  PROD_OPS
+} from '@shared/all/helpers/board-agent-core/ops-identity';
 import { z } from 'zod';
 
 // The runner's ops-user setting (.specs/ops-user.md): `ops.json` in the
@@ -10,32 +17,37 @@ import { z } from 'zod';
 // there the setting always reads off.
 
 export const OPS_FILE = 'ops.json';
-export const OPS_USER = 'factiii-ops';
+export const OPS_USER = PROD_OPS.user;
 /** The group the normal user is in, which may reach the socket. */
-export const OPS_GROUP = 'factiii';
+export const OPS_GROUP = PROD_OPS.group;
 
 /** The ops user's home: the stores, the clones, the servers. 0700. */
-export function defaultOpsHome(platform: NodeJS.Platform = process.platform): string {
-  if (platform === 'linux') return '/var/lib/factiii-ops';
-  if (platform === 'win32') return 'C:\\ProgramData\\Factiii\\ops';
-  return '/private/var/factiii-ops';
+export function defaultOpsHome(
+  platform: NodeJS.Platform = process.platform,
+  id: OpsIdentity = opsIdentity() ?? PROD_OPS
+): string {
+  return opsHomeOf(id, platform);
 }
 
-/** The socket's dir, group-readable by `factiii`. 0750. */
-export function defaultRunDir(platform: NodeJS.Platform = process.platform): string {
-  if (platform === 'linux') return '/run/factiii-ops';
-  if (platform === 'win32') return '\\\\.\\pipe\\factiii-ops';
-  return '/private/var/factiii-ops-run';
+/** The socket's dir, group-readable by the identity's group. 0750. */
+export function defaultRunDir(
+  platform: NodeJS.Platform = process.platform,
+  id: OpsIdentity = opsIdentity() ?? PROD_OPS
+): string {
+  return opsRunDirOf(id, platform);
 }
 
 const settingsSchema = z.object({
   enabled: z.boolean().catch(false),
-  runDir: z.string().min(1).catch(defaultRunDir())
+  runDir: z.string().min(1).catch(defaultRunDir(process.platform, PROD_OPS))
 });
 
 export type OpsSettings = z.infer<typeof settingsSchema>;
 
-export const OPS_OFF: OpsSettings = { enabled: false, runDir: defaultRunDir() };
+export const OPS_OFF: OpsSettings = {
+  enabled: false,
+  runDir: defaultRunDir(process.platform, PROD_OPS)
+};
 
 /** The setting as this runner should use it. Anything unreadable is OFF. */
 export function readOpsSettings(
@@ -43,14 +55,21 @@ export function readOpsSettings(
   platform: NodeJS.Platform = process.platform
 ): OpsSettings {
   if (platform !== 'darwin' && platform !== 'linux') return OPS_OFF;
+  // A second runner with no ops identity has none to be on.
+  const id = opsIdentity();
+  if (!id) return OPS_OFF;
+  // Dev's run dir is its identity's whatever the file says, so an edited
+  // ops.json cannot point it at the real ops socket.
+  const off = id === PROD_OPS ? OPS_OFF : { enabled: false, runDir: opsRunDirOf(id, platform) };
   let raw: unknown;
   try {
     raw = JSON.parse(fs.readFileSync(path.join(configDir, OPS_FILE), 'utf-8'));
   } catch {
-    return OPS_OFF;
+    return off;
   }
   const parsed = settingsSchema.safeParse(raw);
-  return parsed.success ? parsed.data : OPS_OFF;
+  if (!parsed.success) return off;
+  return id === PROD_OPS ? parsed.data : { enabled: parsed.data.enabled, runDir: off.runDir };
 }
 
 export function writeOpsSettings(configDir: string, settings: OpsSettings): void {

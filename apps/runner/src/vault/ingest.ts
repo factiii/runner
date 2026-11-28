@@ -44,7 +44,20 @@ const noteEmbedText = (row: NoteRow): string => {
   return parts.filter(Boolean).join('\n').slice(0, NOTE_EMBED_CHARS);
 };
 
-type PendingRow = { id: string; key: string; name: string | null; postId: number | null };
+type PendingRow = {
+  id: string;
+  key: string;
+  name: string | null;
+  postId: number | null;
+  uploadSource: string;
+};
+
+/** Files whose bytes are not in this store: a synced OneDrive file's are at
+ *  Microsoft, read through the runner's sign-in (oneDrive.ts). */
+export type RemoteFiles = {
+  head(uploadId: string): Promise<{ size: number } | null>;
+  get(uploadId: string): Promise<Uint8Array>;
+};
 
 const literal = (vector: number[]) => `[${vector.join(',')}]`;
 
@@ -57,7 +70,8 @@ export class VaultIngest {
   constructor(
     private readonly db: VaultDb,
     private readonly store: VaultObjectStore,
-    private readonly embedder: Embedder
+    private readonly embedder: Embedder,
+    private readonly remote: RemoteFiles | null = null
   ) {}
 
   /** Read what is PENDING, in the background. One run at a time. */
@@ -107,7 +121,7 @@ export class VaultIngest {
     const seen: string[] = [];
     for (;;) {
       const [row] = await this.db.query<PendingRow>(
-        `SELECT u."id", u."key", u."name",
+        `SELECT u."id", u."key", u."name", u."uploadSource",
                 (SELECT pu."A" FROM "_postUploads" pu JOIN "Post" p ON p."id" = pu."A"
                   WHERE pu."B" = u."id" AND p."parentPostId" IS NULL
                   ORDER BY pu."A" LIMIT 1) AS "postId"
@@ -166,7 +180,8 @@ export class VaultIngest {
   private async ingest(row: PendingRow): Promise<void> {
     if (row.postId === null) throw new UnreadableError('the file has no post');
     const name = row.name ?? row.key;
-    const head = await this.store.head(row.key);
+    const remote = row.uploadSource === 'ONEDRIVE' ? this.remote : null;
+    const head = remote ? await remote.head(row.id) : await this.store.head(row.key);
     if (!head) throw new UnreadableError('the file is missing from this machine');
 
     // Nothing to read: the path body slice 2 wrote stays, and is embedded as
@@ -186,7 +201,7 @@ export class VaultIngest {
       return;
     }
 
-    const bytes = await this.store.get(row.key);
+    const bytes = remote ? await remote.get(row.id) : await this.store.get(row.key);
     let pages: ExtractedPage[];
     try {
       pages = await extractPages(name, bytes, (b, ext) => this.embedder.read(b, ext));

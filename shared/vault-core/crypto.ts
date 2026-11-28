@@ -104,7 +104,7 @@ function gcmOpen(
 const BLOB_MAGIC = Buffer.from('FVB1');
 /** What a blob holds: its key is derived for that use only, and the kind is
  *  in the header, so a sidecar never opens as a dump. */
-export const BLOB_KIND = { dump: 1, meta: 2 } as const;
+export const BLOB_KIND = { dump: 1, meta: 2, secret: 3 } as const;
 type BlobKind = (typeof BLOB_KIND)[keyof typeof BLOB_KIND];
 const BLOB_HEADER = BLOB_MAGIC.length + 1 + SALT + GCM_NONCE;
 
@@ -211,6 +211,11 @@ function parseStreamHeader(vk: Buffer, header: Buffer): StreamHeader {
     prefix
   };
 }
+
+/** A file in the sealed format (its magic), for telling it from plaintext. */
+export const isSealedStream = (bytes: Uint8Array): boolean =>
+  bytes.length >= 4 &&
+  Buffer.from(bytes.buffer, bytes.byteOffset, 4).equals(STREAM_MAGIC);
 
 /** The plaintext size of a sealed file of `sealedSize` bytes, or null when no
  *  plaintext size gives that length (cut or padded). */

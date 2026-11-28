@@ -1,4 +1,4 @@
-import { OPS_GROUP, OPS_USER } from './settings';
+import { type OpsIdentity, opsTargetRefusal, PROD_OPS } from '@shared/all/helpers/board-agent-core/ops-identity';
 
 // The ops user's teardown, for a nuke (.specs/ops-user.md, "Teardown";
 // .specs/runner-setup.md, "Nuke a runner"): the root half of what setup
@@ -15,12 +15,12 @@ const SAFE = /^[A-Za-z0-9_.\-/ ]+$/;
 /** A path the script deletes: plain characters, absolute, and one of the
  *  ops user's own (its name in it), so a bad flag can never aim `rm -rf` at
  *  `/`, a home folder or anything else. */
-function opsPath(name: string, value: string): string {
+function opsPath(name: string, value: string, id: OpsIdentity): string {
   if (!SAFE.test(value) || !value.startsWith('/') || value.includes('..')) {
     throw new Error(`${name} is not a plain absolute path: ${value}`);
   }
-  if (!value.split('/').some((part) => part.startsWith(OPS_USER))) {
-    throw new Error(`${name} is not the ops user's (${OPS_USER} is not in it): ${value}`);
+  if (!value.split('/').some((part) => part.startsWith(id.user))) {
+    throw new Error(`${name} is not the ops user's (${id.user} is not in it): ${value}`);
   }
   return value;
 }
@@ -43,19 +43,21 @@ export type TeardownOptions = {
   runDir: string;
   /** macOS: `/Applications/Factiii.app`, chowned back to the user. */
   app?: string;
+  identity?: OpsIdentity;
 };
 
 /** What the teardown removes, as the lines the nuke plan shows before the
  *  phrase (shared by the runner's plan and Factiii Desktop). */
 export function teardownPlanLines(opts: TeardownOptions & { platform: NodeJS.Platform }): string[] {
+  const id = opts.identity ?? PROD_OPS;
   const service =
     opts.platform === 'linux'
-      ? 'The ops service (factiii-ops.service) and each server unit it runs are stopped and deleted.'
-      : 'The ops service (com.factiii.ops) and each server it runs are stopped and their LaunchDaemons deleted.';
+      ? `The ops service (${id.user}.service) and each server unit it runs are stopped and deleted.`
+      : `The ops service (${id.label}) and each server it runs are stopped and their LaunchDaemons deleted.`;
   return [
     `With your ${opts.platform === 'linux' ? 'sudo' : 'macOS admin'} password, once:`,
     service,
-    `The hidden user ${OPS_USER} and its group are deleted, and group ${OPS_GROUP} (you leave it).`,
+    `The hidden user ${id.user} and its group are deleted, and group ${id.group} (you leave it).`,
     `${opts.opsHome} is erased: every board's secrets on the ops user, its repositories, servers, keys and logs. And ${opts.runDir}.`,
     ...(opts.app ? [`${opts.app} is given back to ${opts.user}.`] : []),
     'Nothing else is uninstalled: Homebrew, node, git, Ollama and your other tools stay.'
@@ -80,20 +82,25 @@ export function opsTeardownLeftBehind(opts: TeardownOptions & { platform: NodeJS
     `${how}.`,
     ...teardownPlanLines(opts),
     ...(opts.desktop
-      ? ["And Factiii Desktop's runner command (~/.factiii-desktop/bin/factiii-runner) and its setup record."]
+      ? [
+          `And Factiii Desktop's runner command (~/${opts.identity && opts.identity !== PROD_OPS ? '.factiii-desktop-dev' : '.factiii-desktop'}/bin/factiii-runner) and its setup record.`
+        ]
       : [])
   ];
 }
 
 export function macTeardownScript(opts: TeardownOptions): string {
+  const id = opts.identity ?? PROD_OPS;
+  const refusal = opsTargetRefusal(id, { home: opts.opsHome, run: opts.runDir, user: opts.user, app: opts.app }, 'darwin');
+  if (refusal) throw new Error(refusal);
   const user = plain('user', opts.user);
-  const home = opsPath('ops home', opts.opsHome);
-  const run = opsPath('run dir', opts.runDir);
+  const home = opsPath('ops home', opts.opsHome, id);
+  const run = opsPath('run dir', opts.runDir, id);
   const app = opts.app
     ? `
-# The app back to ${user}: setup gave it to ${OPS_USER}.
+# The app back to ${user}: setup gave it to ${id.user}.
 APP=${sq(opts.app)}
-if [ -d "$APP" ]; then
+if [ -d "$APP" ]${id === PROD_OPS ? '' : ' && [ ! -L "$APP" ]'}; then
   chown -R ${user}:staff "$APP"
 fi
 `
@@ -105,7 +112,7 @@ set -eu
 [ "$(id -u)" = 0 ] || { echo "Run with sudo." >&2; exit 1; }
 
 # The ops service and each server it runs.
-for plist in /Library/LaunchDaemons/com.factiii.ops.plist /Library/LaunchDaemons/com.factiii.ops.*.plist; do
+for plist in /Library/LaunchDaemons/${id.label}.plist /Library/LaunchDaemons/${id.label}.*.plist; do
   [ -f "$plist" ] || continue
   label=$(basename "$plist" .plist)
   launchctl bootout "system/$label" 2>/dev/null || true
@@ -113,20 +120,20 @@ for plist in /Library/LaunchDaemons/com.factiii.ops.plist /Library/LaunchDaemons
   echo "Removed $label"
 done
 
-# Anything still running as ${OPS_USER}, then the user and its group.
-pkill -u ${OPS_USER} 2>/dev/null || true
-if dscl . -read /Users/${OPS_USER} >/dev/null 2>&1; then
-  dscl . -delete /Users/${OPS_USER}
-  echo "Deleted user ${OPS_USER}"
+# Anything still running as ${id.user}, then the user and its group.
+pkill -u ${id.user} 2>/dev/null || true
+if dscl . -read /Users/${id.user} >/dev/null 2>&1; then
+  dscl . -delete /Users/${id.user}
+  echo "Deleted user ${id.user}"
 fi
-if dscl . -read /Groups/${OPS_USER} >/dev/null 2>&1; then
-  dscl . -delete /Groups/${OPS_USER}
+if dscl . -read /Groups/${id.user} >/dev/null 2>&1; then
+  dscl . -delete /Groups/${id.user}
 fi
-# Group factiii, which only reached the ops socket.
-if dscl . -read /Groups/${OPS_GROUP} >/dev/null 2>&1; then
-  dseditgroup -o edit -d ${user} -t user ${OPS_GROUP} 2>/dev/null || true
-  dscl . -delete /Groups/${OPS_GROUP}
-  echo "Deleted group ${OPS_GROUP}"
+# Group ${id.group}, which only reached the ops socket.
+if dscl . -read /Groups/${id.group} >/dev/null 2>&1; then
+  dseditgroup -o edit -d ${user} -t user ${id.group} 2>/dev/null || true
+  dscl . -delete /Groups/${id.group}
+  echo "Deleted group ${id.group}"
 fi
 dscacheutil -flushcache || true
 
@@ -139,25 +146,28 @@ echo "Done."
 }
 
 export function linuxTeardownScript(opts: TeardownOptions): string {
+  const id = opts.identity ?? PROD_OPS;
+  const refusal = opsTargetRefusal(id, { home: opts.opsHome, run: opts.runDir, user: opts.user }, 'linux');
+  if (refusal) throw new Error(refusal);
   const user = plain('user', opts.user);
-  const home = opsPath('ops home', opts.opsHome);
-  const run = opsPath('run dir', opts.runDir);
+  const home = opsPath('ops home', opts.opsHome, id);
+  const run = opsPath('run dir', opts.runDir, id);
   return `#!/bin/sh
 # Factiii ops user: teardown (.specs/ops-user.md). sudo sh ops-teardown.sh
 set -eu
 [ "$(id -u)" = 0 ] || { echo "Run with sudo." >&2; exit 1; }
-for unit in /etc/systemd/system/factiii-ops.service /etc/systemd/system/factiii-ops-*.service; do
+for unit in /etc/systemd/system/${id.user}.service /etc/systemd/system/${id.user}-*.service; do
   [ -f "$unit" ] || continue
   systemctl disable --now "$(basename "$unit")" 2>/dev/null || true
   rm -f "$unit"
 done
 systemctl daemon-reload
-pkill -u ${OPS_USER} 2>/dev/null || true
-id ${OPS_USER} >/dev/null 2>&1 && userdel ${OPS_USER}
-getent group ${OPS_USER} >/dev/null && groupdel ${OPS_USER}
-if getent group ${OPS_GROUP} >/dev/null; then
-  gpasswd -d ${user} ${OPS_GROUP} 2>/dev/null || true
-  groupdel ${OPS_GROUP}
+pkill -u ${id.user} 2>/dev/null || true
+id ${id.user} >/dev/null 2>&1 && userdel ${id.user}
+getent group ${id.user} >/dev/null && groupdel ${id.user}
+if getent group ${id.group} >/dev/null; then
+  gpasswd -d ${user} ${id.group} 2>/dev/null || true
+  groupdel ${id.group}
 fi
 rm -rf ${home} ${run}
 echo "Done."

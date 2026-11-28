@@ -33,7 +33,11 @@ import {
 import type { CardAIConfig } from '../board-agent-core/session';
 import { chunkWire } from '../wireChunk';
 import { TERMINAL_FP_OPTION, terminalDigest } from './digest';
-import { newAgentCommand, terminalInitScript } from './initScript';
+import {
+  claudeHolderFlags,
+  newAgentCommand,
+  terminalInitScript
+} from './initScript';
 
 // One shell per (data channel, sessionId), streamed back only on the
 // originating channel - never broadcast to paired devices.
@@ -147,7 +151,11 @@ export class TerminalManager {
     ) => Pick<
       CardAIConfig,
       'terminalDefault' | 'terminalCommand'
-    > | null = () => null
+    > | null = () => null,
+    // Who holds the session, for its Claude's launch flags
+    // (initScript.ts claudeHolderFlags). Absent: the owner.
+    private getHolderRole: (postId: string) => 'owner' | 'member' = () =>
+      'owner'
   ) {}
 
   /** Terminals this link has attached now (the runner owner's Remote
@@ -334,6 +342,7 @@ export class TerminalManager {
   ): { argv: string[]; cwd: string } {
     const cwd = this.getCardWorkdir(postId) || target.paths.workspace;
     const bootsCodex = agent?.boot?.terminalDefault === 'codex';
+    const claudeFlags = claudeHolderFlags(this.getHolderRole(postId));
     const codexFlags =
       agent?.provider === 'codex' || bootsCodex
         ? codexPermissionArgs({
@@ -356,10 +365,11 @@ export class TerminalManager {
           codexFlags,
           agent?.boot
             ? (terminalBootCommand(agent.boot, {
-                claude: newAgentCommand('claude'),
+                claude: newAgentCommand('claude', [], claudeFlags),
                 codex: newAgentCommand('codex', codexFlags)
               }) ?? undefined)
-            : undefined
+            : undefined,
+          claudeFlags
         )
       ]
     };

@@ -1,6 +1,8 @@
 import path from 'node:path';
 
-import { OPS_GROUP, OPS_USER } from './settings';
+import { type OpsIdentity, PROD_OPS } from '@shared/all/helpers/board-agent-core/ops-identity';
+
+import { OPS_USER } from './settings';
 
 // The servers registry (.specs/ops-user.md, "Servers registry"): the machine
 // services the ops user runs on a host that hosts them, declared once. Today
@@ -252,6 +254,8 @@ export function renderLaunchDaemon(opts: {
   workingDir?: string;
   env?: Record<string, string>;
   group?: string;
+  /** Who it runs as; the real ops user unless Factiii Dev's. */
+  user?: string;
   /** Children outlive the job: the update helper (updater.ts) restarts the
    *  service it was started from and must see the restart through. */
   abandonProcessGroup?: boolean;
@@ -285,8 +289,8 @@ export function renderLaunchDaemon(opts: {
 <plist version="1.0">
 <dict>
   <key>Label</key><string>${xml(opts.label)}</string>
-  <key>UserName</key><string>${OPS_USER}</string>
-  <key>GroupName</key><string>${xml(opts.group ?? OPS_USER)}</string>
+  <key>UserName</key><string>${xml(opts.user ?? OPS_USER)}</string>
+  <key>GroupName</key><string>${xml(opts.group ?? opts.user ?? OPS_USER)}</string>
   <key>ProgramArguments</key>
   <array>
 ${opts.program.map((a) => `    <string>${xml(fill(a, opts.opsHome))}</string>`).join('\n')}
@@ -348,26 +352,29 @@ export function serverPlists(opsHome: string): { file: string; content: string }
   }));
 }
 
-/** The ops service itself: `factiii-runner ops serve`, group factiii so the
- *  socket it makes is the group's. */
+/** The ops service itself: `factiii-runner ops serve`, in the identity's
+ *  group so the socket it makes is the group's. */
 export function opsServicePlist(opts: {
   opsHome: string;
   program: string[];
   /** ELECTRON_RUN_AS_NODE=1 and FACTIII_OPS_APP when the program is
    *  Factiii.app's own Electron (Factiii Desktop's setup). */
   env?: Record<string, string>;
+  identity?: OpsIdentity;
 }): string {
+  const id = opts.identity ?? PROD_OPS;
   return renderLaunchDaemon({
-    label: OPS_SERVICE_LABEL,
+    label: id.label,
+    user: id.user,
     program: opts.program,
     run: { kind: 'keep-alive' },
     opsHome: opts.opsHome,
     log: '{home}/logs/ops.log',
     workingDir: opts.opsHome,
-    group: OPS_GROUP,
+    group: id.group,
     env: opts.env,
     abandonProcessGroup: true
   });
 }
 
-export const OPS_SERVICE_LABEL = 'com.factiii.ops';
+export const OPS_SERVICE_LABEL = PROD_OPS.label;

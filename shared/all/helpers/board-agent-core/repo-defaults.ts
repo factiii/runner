@@ -2,8 +2,9 @@ import type { RepoDefaults } from '../../domains/electron';
 
 // What a repository's own files say about how to install and run it, so the
 // board can show sensible defaults without asking (`repoDefaults`). Read from
-// the names at the root of the default branch and its package.json. Shown
-// only: nothing runs these for the person.
+// the names at the root of the default branch and its package.json. The
+// install command also runs by itself in a session's new worktree
+// (repo-install.ts); the dev command is shown only.
 
 /** A JS package manager, by the lockfile it writes. First match wins. */
 const PACKAGE_MANAGERS: { lock: string[]; name: string; run: string }[] = [

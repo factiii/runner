@@ -16,6 +16,13 @@ import {
   toRepoRelative,
   unstagePaths
 } from './git';
+import {
+  listTrash,
+  restoreTrash,
+  trashFiles,
+  trashFilesSize,
+  trashLines
+} from './git-panel-trash';
 
 // The IDE git panel's writes, GitHub Desktop's set (.specs/ide-git-panel.md).
 // Every one runs in one workdir the caller has already proven is the
@@ -36,6 +43,8 @@ type Ctx = { target: ExecTarget; workdir: string; policy: GitPanelPolicy };
 
 export type GitPanelOpResult = {
   notice?: string;
+  /** `discardSize`: the bytes that discard would put in the trash. */
+  trashBytes?: number;
   draft?: { summary: string; description: string };
 };
 
@@ -340,7 +349,8 @@ export async function readPanelInfo(
     operation: await readOperation(ctx),
     stash: await panelStash(ctx, branch),
     headMessage: (await gitOr(ctx, 'log', '-1', '--format=%B')).trim(),
-    headLocal
+    headLocal,
+    trash: await listTrash(target, workdir).catch(() => [])
   };
 }
 
@@ -487,8 +497,15 @@ async function inHead(ctx: Ctx, paths: string[]): Promise<Set<string>> {
 }
 
 /** Put paths back the way HEAD has them, staged and on disk. A path HEAD does
- *  not have is deleted. [] is every changed path. */
-async function discard(ctx: Ctx, paths: string[]): Promise<void> {
+ *  not have is deleted. [] is every changed path. What goes is written to the
+ *  trash first, and nothing is discarded when that fails. */
+/** What a discard of `paths` covers: every path it touches, and which of
+ *  them HEAD has. Untracked files are marked intent-to-add on the way (as
+ *  every panel read does), so the trash's diff holds them. */
+async function discardPlan(
+  ctx: Ctx,
+  paths: string[]
+): Promise<{ all: string[]; fromHead: string[]; created: string[] }> {
   const wanted = paths.length ? new Set(toRepoRelative(paths)) : null;
   if (wanted && wanted.size === 0) {
     throw new Error('No path in that request was usable.');
@@ -503,6 +520,17 @@ async function discard(ctx: Ctx, paths: string[]): Promise<void> {
   const tracked = await inHead(ctx, all);
   const fromHead = all.filter((p) => tracked.has(p));
   const created = all.filter((p) => !tracked.has(p));
+  // An untracked file is in no diff until the index knows of it.
+  const untracked = entries.filter((e) => e.intentToAdd).map((e) => e.path);
+  if (untracked.length) {
+    await git(ctx, '--literal-pathspecs', 'add', '-N', '--', ...untracked);
+  }
+  return { all, fromHead, created };
+}
+
+async function discard(ctx: Ctx, paths: string[]): Promise<void> {
+  const { all, fromHead, created } = await discardPlan(ctx, paths);
+  await trashFiles(ctx.target, ctx.workdir, all);
   if (fromHead.length) {
     await git(
       ctx,
@@ -534,6 +562,47 @@ async function discard(ctx: Ctx, paths: string[]): Promise<void> {
       ...created.map((p) => `${root}/${p}`)
     ]);
   }
+}
+
+/** Throw away the picked lines of a file on disk: `patch` is the unstaged
+ *  diff's picked lines (partialPatch.ts discardLinesOp), applied in reverse
+ *  to the working tree only. The index is not touched. git applies all of it
+ *  or none, and the patch is in the trash before a byte changes. */
+async function discardLines(ctx: Ctx, patch: string): Promise<void> {
+  checkPatch(patch);
+  // Reversing a whole new file deletes it and leaves its index entry behind:
+  // that is the file discard's job.
+  if (/^new file mode /m.test(patch)) {
+    throw new Error('To discard every line of a new file, discard the file.');
+  }
+  const body = patch.endsWith('\n') ? patch : `${patch}\n`;
+  const apply = (...flags: string[]) =>
+    ctx.target
+      .runWithStdin(
+        [
+          'git',
+          '-C',
+          ctx.workdir,
+          'apply',
+          '--reverse',
+          '--recount',
+          // Never the user's apply.whitespace=fix: only the picked lines go.
+          '--whitespace=nowarn',
+          ...flags,
+          '-'
+        ],
+        body,
+        'git apply'
+      )
+      .catch((err: unknown) => {
+        throw gitError(err);
+      });
+  await apply('--check');
+  const paths = [...body.matchAll(/^diff --git a\/(.+) b\/\1$/gm)].map(
+    (m) => m[1]!
+  );
+  await trashLines(ctx.target, ctx.workdir, paths, body);
+  await apply();
 }
 
 /** A .gitignore line matching exactly this path. */
@@ -936,6 +1005,18 @@ export async function runGitPanelOp(
       return {};
     case 'discard':
       await discard(ctx, op.paths);
+      return {};
+    case 'discardSize': {
+      const { all } = await discardPlan(ctx, op.paths);
+      return {
+        trashBytes: await trashFilesSize(target, workdir, all)
+      };
+    }
+    case 'discardLines':
+      await discardLines(ctx, op.patch);
+      return {};
+    case 'trashRestore':
+      await restoreTrash(target, workdir, op.id);
       return {};
     case 'ignore':
       await ignore(ctx, op.path);

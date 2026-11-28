@@ -231,6 +231,11 @@ export type CardAISessionSummary = {
    *  Claude only (there a Codex session's chat is the map and the commands),
    *  and for anything that is not a terminal. */
   chatCli?: AgentProvider;
+  /** The repo's install command failed in this session's new worktree
+   *  (board-agent-core/repo-install.ts): what failed, to show while the
+   *  session is open. Absent when it worked, when there was nothing to run,
+   *  and from a runner that does not run it. */
+  installError?: string;
   /** The public links this terminal opened (`factiii-expose`), so the sessions
    *  list can show each beside the terminal that made it. Absent from a runner
    *  too old to report them, and for anything that is not a terminal. */
@@ -274,10 +279,25 @@ export type CardAISessionSummary = {
   workPath?: string;
   /** `workPath` is a git checkout: the IDE shows Source Control for it. */
   workPathGit?: boolean;
-  /** Who started it, as the server vouched for the link it was started on.
-   *  Sent to the runner's owner only (runnerConnections); absent elsewhere and
-   *  from an older runner. */
+  /** Who holds it: the person who started it, as the server vouched for the
+   *  link it was started on. Sent to everyone on the board. Absent from an
+   *  older runner. */
   startedBy?: RunnerPerson;
+  /** Messages from other people's sessions waiting for this session's holder.
+   *  Sent to that person only. */
+  heldMessages?: HeldSessionMessage[];
+};
+
+/** A message from another person's session, held for approval. */
+export type HeldSessionMessage = {
+  id: string;
+  fromName: string;
+  fromUserId: string;
+  /** The start of its text, without the runner's header. */
+  preview: string;
+  /** Its whole length, so a cut preview can say so. */
+  length: number;
+  at: number;
 };
 
 export type CardAISessionFull = CardAISessionSummary & {
@@ -700,7 +720,7 @@ export type RunnerMemoryConsumer = {
 };
 
 /** What a runner tells the server about its machine for alerts (card
- *  b78a269a, .specs/runner-setup.md "Low disk and memory alerts"): the
+ *  b78a269a, .specs/runner-health.md "Low disk and memory alerts"): the
  *  overall level and what drives it. No path, no service list. Sent on
  *  connect and whenever it changes; the server shows its owner a banner at
  *  warn and pushes them at critical. */
@@ -885,6 +905,11 @@ export type DesktopSetupView = {
   /** "Connect your AI": the CLI the first step installs, Claude Code by
    *  default. Absent from an older shell (no AI step). */
   ai?: DesktopSetupAi;
+  /** The hidden ops user this app sets up (`factiii-dev-ops` in Factiii Dev).
+   *  Absent from an older shell: `factiii-ops`. */
+  opsUser?: string;
+  /** Factiii Dev, beside the real app. */
+  devBuild?: boolean;
   steps: DesktopSetupStepView[];
 };
 
@@ -1541,6 +1566,35 @@ export type BareGitStash = {
   relative: string;
 };
 
+/** A discard the panel can put back: the changes it threw away, kept as a
+ *  patch in the worktree's git dir (never in the working tree) for two weeks. */
+export type BareGitTrashEntry = {
+  id: string;
+  /** When it was discarded, ms since the epoch. */
+  at: number;
+  /** The files the discard touched, repo-relative. */
+  paths: string[];
+  /** Only some lines of the file were discarded, not the whole change. */
+  lines: boolean;
+  /** The size of the kept patch. */
+  bytes?: number;
+};
+
+/** An open pull request of the checkout's GitHub repository. */
+export type BareGitPullRequest = {
+  number: number;
+  title: string;
+  /** The branch it comes from. */
+  branch: string;
+  /** That branch lives in this repository, not in a fork: after a fetch it
+   *  is origin/<branch>. */
+  sameRepo: boolean;
+  author: string;
+  draft: boolean;
+  /** Its page on github.com. */
+  url: string;
+};
+
 /** What a git operation left half done, which the panel offers to abort. */
 export type BareGitOperation =
   | ''
@@ -1586,6 +1640,10 @@ export type BareGitPanelInfo = {
   /** HEAD is on no remote, so it can be amended or undone without a force
    *  push. False with no commit. */
   headLocal: boolean;
+  /** What the panel discarded here and can still put back, newest first.
+   *  Absent from a runner without the trash, which also lacks discarding
+   *  lines and the pull request list. */
+  trash?: BareGitTrashEntry[];
 };
 
 /** One commit on the workspace's branch, for the panel's history list. */
@@ -1691,6 +1749,55 @@ export type RunnerVaultFile = {
   /** Which of the runner's stores holds it. Absent from a runner from before
    *  Runner Cloud: its Vault. */
   store?: RunnerStoreName;
+  /** Synced from the owner's OneDrive: its bytes are there, not on the
+   *  runner, so it is not moved or deleted from here. */
+  oneDrive?: true;
+  /** On an Ask answer's source: the pages of this file the answer cites
+   *  (.specs/runner-chat-files.md "Citations"). Absent where the answer
+   *  names no page, or the file's text has none. */
+  pages?: number[];
+};
+
+/** Where a `recordingCopy` job is. `file` is the new file once stored;
+ *  `poster` a JPEG frame of it for `uploads.createRunnerRecording`, when it
+ *  landed in Runner Cloud and the runner has ffmpeg. A runner restarted
+ *  since answers `failed`. */
+export type RunnerRecordingCopyStatus = {
+  status: 'running' | 'done' | 'failed';
+  /** 0 to 1. */
+  progress: number;
+  file: RunnerVaultFile | null;
+  poster: { jpeg: string; width: number; height: number } | null;
+  error: string | null;
+};
+
+/** A OneDrive folder the runner syncs into Runner Cloud. */
+export type RunnerOneDriveFolder = {
+  /** Its OneDrive item id. */
+  id: string;
+  name: string;
+  status: 'PENDING' | 'SYNCING' | 'SYNCED' | 'ERROR';
+  error: string | null;
+  /** ISO time of its last complete sync. */
+  lastSyncedAt: string | null;
+  /** Its files in Runner Cloud. */
+  files: number;
+};
+
+/** OneDrive on a runner, as `vaultOneDrive` answers it. */
+export type RunnerOneDriveState = {
+  connected: boolean;
+  /** Microsoft refused the saved sign-in: the owner signs in again. */
+  needsReconnect: boolean;
+  /** A sign-in waiting for its code to be typed at Microsoft. */
+  signIn: { userCode: string; verificationUri: string; expiresAt: string } | null;
+  /** Why the last sign-in ended without connecting. */
+  signInError: string | null;
+  folders: RunnerOneDriveFolder[];
+  /** The sync running now. `found` grows while the folder is listed. */
+  sync: { folderId: string; folderName: string; found: number } | null;
+  /** Only on `browse`: the folders inside the one asked for. */
+  browse?: { id: string; name: string }[];
 };
 
 /** One file a runner's Vault found for a search (.specs/runner-vault.md
@@ -1742,6 +1849,60 @@ export type RunnerAskState = {
   /** The asker stopped it (`vaultAskCancel`): done, and no answer was
    *  saved. Absent from a runner from before the stop. */
   stopped?: boolean;
+  /** What a folder chat's turn changed, or asked to change
+   *  (.specs/runner-chat-files.md "The change list"). Absent from a runner
+   *  from before `vaultChanges`. */
+  changes?: RunnerChangeSet[];
+};
+
+/** One file a folder chat changed, or asks to change: where it was and where
+ *  it is after. Every change is a new path (a remove is a move into
+ *  `Removed/`), so undoing it is the path back. */
+export type RunnerFileChange = {
+  /** `draft`: written under `Drafts/`. `edit`: a draft put in a file's
+   *  place. `kept`: the earlier copy an edit or a replaced draft set aside
+   *  in `Removed/`. */
+  op: 'draft' | 'rename' | 'move' | 'remove' | 'edit' | 'kept';
+  uploadId: string;
+  /** Its path before; null for a draft just written. */
+  from: string | null;
+  /** Its path after. */
+  path: string;
+};
+
+/** The changes of one turn that go together: the drafts it wrote (applied at
+ *  once, no question), or one question the owner answers with one tap
+ *  (`vaultAskChange`). */
+export type RunnerChangeSet = {
+  id: string;
+  /** `pending`: waiting for the owner's yes. `expired`: nobody answered for
+   *  24 hours, so nothing was changed. */
+  status: 'pending' | 'applied' | 'refused' | 'undone' | 'expired';
+  /** The question in plain words, made by the runner from the rows; null
+   *  for drafts, which are not asked about. */
+  question: string | null;
+  rows: RunnerFileChange[];
+  /** ISO time it was made. */
+  at: string;
+};
+
+/** One line of a store's audit log (.specs/runner-chat-files.md "Audit
+ *  log"), kept in that store's own database: who, which file, what, when.
+ *  Never a question, an answer or a file's text. */
+export type RunnerAuditRow = {
+  id: number;
+  /** ISO time. */
+  at: string;
+  userId: number;
+  /** The person's name as the runner knew it. */
+  who: string;
+  chatId: string | null;
+  engine: string | null;
+  model: string | null;
+  action: string;
+  uploadId: string | null;
+  path: string | null;
+  result: string;
 };
 
 /** An Ask chat kept on a runner (.specs/runner-vault-ask.md "Runner chats"). It
@@ -1764,6 +1925,9 @@ export type RunnerAskChat = {
   /** The store the chat is kept in and asks about. Absent from a runner
    *  from before Runner Cloud: its Vault. */
   store?: RunnerStoreName;
+  /** The folder a folder chat reads (.specs/runner-chat-files.md); null or
+   *  absent for a chat over the whole store. */
+  folder?: string | null;
 };
 
 /** One message of a runner chat: a question, or an answer with what it did
@@ -1774,6 +1938,8 @@ export type RunnerAskChatMessage = {
   steps: string[];
   ms: number | null;
   sources: RunnerVaultFile[];
+  /** What the turn changed or asked to change; see RunnerAskState. */
+  changes?: RunnerChangeSet[];
 };
 
 /** The Vault's reading and embedding of its files, on the runner. */
@@ -2131,6 +2297,29 @@ export type BoardConversationSummary = {
   updatedAt: number;
 };
 
+/** A runner store's backups (the Vault's or Runner Cloud's) as the owner's
+ *  panels show them. */
+export type RunnerVaultSnapshots = {
+  /** The folder in use, and the default it returns to. */
+  dir: string;
+  defaultDir: string;
+  retentionDays: 7 | 30 | 90;
+  /** The folder is on the store's own disk: it survives a mistake, not a
+   *  dead disk. */
+  sameDisk: boolean;
+  running: boolean;
+  lastError: string | null;
+  /** This store's id; a backup with another came from another computer's
+   *  store and needs that store's key. Absent from an older runner. */
+  storeId?: string | null;
+  /** Runner Cloud's key (base64), only when asked (`withKey`), for the
+   *  owner's device to keep. */
+  key?: string;
+  /** What the last restore added (a restore merges). */
+  restored?: { files: number; notes: number; missing: string[] };
+  snapshots: { name: string; createdAt: string; bytes: number; storeId?: string }[];
+};
+
 export type BoardAgentActionMap = {
   getConfig: { payload: void; result: ConfigResponse };
   setConfig: { payload: SetConfigPayload; result: { success: boolean } };
@@ -2264,7 +2453,8 @@ export type BoardAgentActionMap = {
   bareWorkNames: { payload: void; result: string[] };
   /** The install and dev commands the board's repository names, read from
    *  its default branch (cloning it first when it is not on the runner yet).
-   *  Shown as defaults; nothing runs them. The `repoDefaults` feature. */
+   *  Shown as defaults; the install command also runs by itself in a
+   *  session's new worktree. The `repoDefaults` feature. */
   repoDefaults: { payload: void; result: RepoDefaults };
   // Deploy button entry: does the default branch carry the deploy contract
   // (.agents/skills/deploy/SKILL.md + required-variables.json)? Missing
@@ -3007,6 +3197,11 @@ export type BoardAgentActionMap = {
     result: void;
   };
   cardKill: { payload: { postId: string }; result: void };
+  /** The person holding a session answers a message held for approval. */
+  sessionMessageAnswer: {
+    payload: { postId: string; messageId: string; approve: boolean };
+    result: { approved: boolean };
+  };
   /** Stop a card's headless agent but keep its worktree + conversation so a
    *  terminal can resume the exact thread (terminal takeover). */
   cardHandoff: { payload: { postId: string }; result: void };
@@ -3173,15 +3368,28 @@ export type BoardAgentActionMap = {
       unstaged: string;
       /** Whether lines can be moved across (bareGitAct's rule). */
       writable: boolean;
+      /** The runner knows `discardLines`. Absent from an older one. */
+      canDiscardLines?: boolean;
     };
   };
 
   /**
+   * The open pull requests of the checkout's origin, when that is a GitHub
+   * repository, newest first. Read only; asked of GitHub with the board's
+   * connection (or without one, which a public repository still answers).
+   */
+  bareGitPullRequests: {
+    payload: { postId: string };
+    result: { pullRequests: BareGitPullRequest[] };
+  };
+
+  /**
    * Every write the git panel makes, GitHub Desktop's set: include or exclude
-   * files and lines, discard, ignore, commit (and amend), undo and revert a
-   * commit, branches (create, switch with or without the changes, rename,
-   * delete, merge into the current one), fetch, pull, push or publish, and
-   * the stash a switch left behind. `op` is parsed with bareGitOpSchema
+   * files and lines, discard (a file or picked lines), ignore, commit (and
+   * amend), undo and revert a commit, branches (create, switch with or
+   * without the changes, rename, delete, merge into the current one), fetch,
+   * pull, push or publish, the stash a switch left behind, and the trash a
+   * discard goes to. `op` is parsed with bareGitOpSchema
    * (validators/runnerGit.ts).
    *
    * Only in the session's own worktree; never a commit or a push on the
@@ -3197,6 +3405,9 @@ export type BoardAgentActionMap = {
       notice?: string;
       /** Undo's commit message, for the commit box to hold again. */
       draft?: { summary: string; description: string };
+      /** The `discardSize` op's answer: the bytes that discard would keep in
+       *  the trash. */
+      trashBytes?: number;
     };
   };
 
@@ -3306,6 +3517,9 @@ export type BoardAgentActionMap = {
       /** tmux is holding the pane open after its process exited
        *  (`remain-on-exit`), so the tab survived a stray `exit`. */
       dead: boolean;
+      /** Something runs in it, even under a shell tmux names it by. Absent
+       *  from a runner older than the flag. */
+      busy?: boolean;
       // No per-tab `stale`: it cost a digest read on the tab strip's poll to
       // draw a dot that was up on every tab. `bareTerminalHealth` answers
       // staleness for a whole board instead.
@@ -3576,6 +3790,8 @@ export type BoardAgentActionMap = {
       limit?: number;
       before?: string;
       store?: RunnerStoreName;
+      /** Only the files under this folder (.specs/runner-chat-files.md). */
+      folder?: string;
     };
     result: { files: RunnerVaultFile[]; more: boolean };
   };
@@ -3586,7 +3802,13 @@ export type BoardAgentActionMap = {
    *  @deprecated Kept for one runner release: `vaultRpc` `search`, or
    *  `files` with `meaning`. */
   vaultSearch: {
-    payload: { query: string; limit?: number; store?: RunnerStoreName };
+    payload: {
+      query: string;
+      limit?: number;
+      store?: RunnerStoreName;
+      /** Only the files under this folder. */
+      folder?: string;
+    };
     result: { hits: RunnerVaultHit[]; mode: RunnerVaultSearchMode };
   };
   /** A signed write for one file (an R2-style presigned PUT). */
@@ -3687,6 +3909,9 @@ export type BoardAgentActionMap = {
       /** Factiii's category tree, for the tag and category tools; none
        *  leaves them out. */
       categories?: RunnerCategoryTree;
+      /** A folder chat (.specs/runner-chat-files.md): a new chat reads only
+       *  the files under it, and keeps it for every follow-up. */
+      folder?: string;
       /** The store the turn reads. None is the Vault, where only Ollama
        *  may ask; a follow-up (`chatId`) runs in its chat's store. */
       store?: RunnerStoreName;
@@ -3722,6 +3947,35 @@ export type BoardAgentActionMap = {
   vaultChatDelete: {
     payload: { chatId: string; store?: RunnerStoreName };
     result: { deleted: boolean };
+  };
+  /** Answer a folder chat's question about file changes, or undo an applied
+   *  set (.specs/runner-chat-files.md "The change list, approvals and the
+   *  report"). Owner only, never on the relay. Answers the set as it is
+   *  now. */
+  vaultAskChange: {
+    payload: {
+      chatId: string;
+      changeId: string;
+      decision: 'yes' | 'no' | 'undo';
+      store?: RunnerStoreName;
+    };
+    result: { change: RunnerChangeSet };
+  };
+  /** One store's audit log, newest first, or clear it (.specs/
+   *  runner-chat-files.md "Audit log"). Owner only, never on the relay.
+   *  `intact` is false when a row of the page was edited after it was
+   *  written. */
+  vaultAudit: {
+    payload: {
+      op: 'list' | 'clear';
+      /** Only the rows about files under this folder. */
+      folder?: string;
+      /** Rows older than this row id. */
+      before?: number;
+      limit?: number;
+      store?: RunnerStoreName;
+    };
+    result: { rows: RunnerAuditRow[]; more: boolean; intact: boolean };
   };
   /** Categorize on the runner (.specs/runner-vault-ask.md "Categorize on the
    *  runner"), owner only: the category tree comes with the start, the tags
@@ -3759,6 +4013,17 @@ export type BoardAgentActionMap = {
     payload: { noteId: string; store?: RunnerStoreName };
     result: { deleted: boolean };
   };
+  /** OneDrive on the runner (.specs/runner-vault.md "OneDrive on the
+   *  runner"), owner only, never on the relay: sign in, pick folders, sync
+   *  them into Runner Cloud. Every op answers the whole state. */
+  vaultOneDrive: {
+    payload:
+      | { op: 'status' | 'connectPoll' | 'disconnect' | 'stop' }
+      | { op: 'connectStart'; clientId: string }
+      | { op: 'browse'; parentId?: string }
+      | { op: 'sync' | 'unsync'; folderId: string };
+    result: RunnerOneDriveState;
+  };
   /** Move to… (.specs/runner-vault.md "Two stores"), owner only: copy the
    *  owner's files into the other store, then delete them where they were.
    *  The copy is read and embedded again there; its tags stay behind. Each
@@ -3769,6 +4034,43 @@ export type BoardAgentActionMap = {
       moved: { from: string; file: RunnerVaultFile }[];
       failed: { uploadId: string; error: string }[];
     };
+  };
+  /** A long recording's edit where its file already is
+   *  (.specs/screen-recording.md → Long recordings), owner only: the take is
+   *  read from a store or a signed Cloud URL, cut if `trim` says so, and
+   *  written into a store as a new file or sent to Cloud in presigned parts.
+   *  Answers at once; `recordingCopyStatus` follows the job, which shows in
+   *  Activity. The old copy stays unless `deleteSource`. */
+  recordingCopy: {
+    payload: {
+      from:
+        | { store: RunnerStoreName; uploadId: string }
+        | { url: string; size: number; name: string; contentType: string };
+      to:
+        | { store: RunnerStoreName }
+        | { parts: { partNumber: number; url: string }[]; partBytes: number };
+      /** Only into a store. */
+      trim?: { startSec: number; endSec: number };
+      /** The kept part's words. None: a stored file's own words go along. */
+      transcript?: string;
+      /** From a store into a store: the old file deleted once the new one is stored. */
+      deleteSource?: boolean;
+    };
+    result: { jobId: string };
+  };
+  recordingCopyStatus: {
+    payload: { jobId: string };
+    result: RunnerRecordingCopyStatus;
+  };
+  /** Rename or move files inside one store (Files on the Runners page,
+   *  .specs/runner-chat-files.md), owner only: each file's new path. A
+   *  folder is only a path, so a folder's rename is its files'. */
+  vaultRename: {
+    payload: {
+      renames: { uploadId: string; name: string }[];
+      store?: RunnerStoreName;
+    };
+    result: { renamed: number };
   };
   /** The Vault's encryption and its Vault key (.specs/vault.md "Encryption
    *  and the Vault key"), owner only, never on the relay. Answered locked or
@@ -3816,6 +4118,29 @@ export type BoardAgentActionMap = {
   vaultErase: {
     payload: { confirm: string };
     result: RunnerVaultKeyStatus;
+  };
+  /** The nightly backups of the Vault and of Runner Cloud on the runner
+   *  (.specs/oakbox-stores.md → Backups for the runner stores): ciphertext
+   *  only, never a key. `store` defaults to the Vault. Owner only, never on
+   *  the relay. */
+  vaultSnapshots: {
+    payload: { store?: RunnerStoreName; withKey?: boolean };
+    result: RunnerVaultSnapshots;
+  };
+  vaultSnapshotSettings: {
+    payload: { store?: RunnerStoreName; dir: string | null; retentionDays: 7 | 30 | 90 };
+    result: RunnerVaultSnapshots;
+  };
+  vaultSnapshotRun: {
+    payload: { store?: RunnerStoreName };
+    result: RunnerVaultSnapshots;
+  };
+  /** A merge: what the backup holds and the store does not is added, and
+   *  nothing there is changed. The Vault needs to be unlocked. A backup of
+   *  another computer's store takes that store's `key` from the device. */
+  vaultSnapshotRestore: {
+    payload: { store?: RunnerStoreName; name: string; key?: string };
+    result: RunnerVaultSnapshots;
   };
   /** A device's viewing data into the owner's Vault (.specs/analytics.md
    *  "The runner's Vault"), owner only, never on the relay: an upsert on

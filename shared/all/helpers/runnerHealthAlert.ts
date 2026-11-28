@@ -4,7 +4,7 @@ import type {
   RunnerMachineHealth
 } from '../domains/electron';
 
-// The low disk and memory alert (card b78a269a, .specs/runner-setup.md "Low
+// The low disk and memory alert (card b78a269a, .specs/runner-health.md "Low
 // disk and memory alerts"), shared by the runner that reports it, the server
 // that checks, relays and pushes it, and the banners on web and mobile.
 

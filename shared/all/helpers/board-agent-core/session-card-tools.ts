@@ -164,6 +164,8 @@ export function withSessionCardTools(opts: {
   session: string;
   /** The caller proved `session` with its session token. */
   verified: boolean;
+  /** The tmux pane the asking agent runs in, '' when it sent none. */
+  pane?: string;
   links: SessionLinks;
   hypervisor?: { host: HypervisorHost; slug: string } | null;
 }): BoardMcpRelay {
@@ -213,7 +215,7 @@ export function withSessionCardTools(opts: {
         hypervisor && HYPERVISOR_TOOL_NAMES.has(name)
           ? callHypervisorTool(
               hypervisor.host,
-              { slug: hypervisor.slug, session, verified },
+              { slug: hypervisor.slug, session, verified, pane: opts.pane },
               name,
               args
             )

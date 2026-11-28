@@ -11,7 +11,7 @@ import {
 import { PASSWORD_CODE_LENGTH } from './domains/passwordCode';
 import { POSTER_MAX_BYTES } from './domains/recordingStore';
 import {
-  isReservedUsername,
+  isUnclaimableUsername,
   RESERVED_USERNAME_MESSAGE
 } from './domains/reservedUsernames';
 import {
@@ -49,7 +49,7 @@ export const signupSchema = z.object({
     .regex(usernameValidationRegex, {
       message: 'Username can only contain letters, numbers, and underscores'
     })
-    .refine((name) => !isReservedUsername(name), {
+    .refine((name) => !isUnclaimableUsername(name), {
       message: RESERVED_USERNAME_MESSAGE
     }),
   email: z.string().email(),
@@ -69,7 +69,7 @@ export const usernameSchema = z
   .regex(usernameValidationRegex, {
     message: 'Username can only contain letters, numbers, and underscores'
   })
-  .refine((name) => !isReservedUsername(name), {
+  .refine((name) => !isUnclaimableUsername(name), {
     message: RESERVED_USERNAME_MESSAGE
   });
 
@@ -912,6 +912,11 @@ export const messageRestoreInputSchema = z.object({
   messageId: z.number()
 });
 
+// messages.archiveChannel: a space moderator or owner closes a custom channel.
+export const archiveChannelInputSchema = z.object({
+  conversationId: z.string()
+});
+
 // --- Trons community pool ---
 
 // Donate trons from the user's own balance into the shared community pool.
@@ -943,10 +948,38 @@ export type CrossPostPlatform = z.infer<typeof crossPostPlatformEnum>;
 
 // scheduledFor: hold the cross-post until this time instead of posting now.
 // A time in the past is treated as "post now" by the server.
+// What the member chose for this one TikTok post (shared/all/tiktokPosting.ts).
+// `consent` is a literal true: TikTok wants express consent to each upload.
+export const tiktokPostChoicesSchema = z.object({
+  title: z.string().max(2200),
+  description: z.string().max(4000).optional(),
+  privacyLevel: z.enum([
+    'PUBLIC_TO_EVERYONE',
+    'MUTUAL_FOLLOW_FRIENDS',
+    'FOLLOWER_OF_CREATOR',
+    'SELF_ONLY'
+  ]),
+  allowComment: z.boolean(),
+  allowDuet: z.boolean(),
+  allowStitch: z.boolean(),
+  discloseContent: z.boolean(),
+  yourBrand: z.boolean(),
+  brandedContent: z.boolean(),
+  consent: z.literal(true)
+});
+export type TikTokPostChoices = z.infer<typeof tiktokPostChoicesSchema>;
+
 export const crossPostSubmitSchema = z.object({
   postId: z.string(),
   platforms: z.array(crossPostPlatformEnum).min(1).max(5),
-  scheduledFor: z.coerce.date().optional()
+  scheduledFor: z.coerce.date().optional(),
+  tiktok: tiktokPostChoicesSchema.optional()
+});
+
+// crosspost.retry. TikTok needs its choices again for each upload.
+export const crossPostRetrySchema = z.object({
+  crossPostId: z.number().int().positive(),
+  tiktok: tiktokPostChoicesSchema.optional()
 });
 
 // crosspost.updateAutoCrossPostPlatform. `consent`: the member agreed to the
@@ -956,6 +989,32 @@ export const autoCrossPostPlatformSchema = z.object({
   platform: crossPostPlatformEnum,
   enabled: z.boolean(),
   consent: z.boolean().optional()
+});
+
+// crosspost.getActivity: the caller's cross-posts, a page of posts at a time
+// (.specs/scheduled-posts.md → Cross-posts on the Scheduled page).
+export const crossPostActivityFilterEnum = z.enum([
+  'attention',
+  'sending',
+  'posted'
+]);
+export type CrossPostActivityFilter = z.infer<
+  typeof crossPostActivityFilterEnum
+>;
+export const crossPostActivitySchema = z.object({
+  filter: crossPostActivityFilterEnum.default('posted'),
+  platform: crossPostPlatformEnum.optional(),
+  cursor: z.number().int().positive().optional(),
+  limit: z.number().int().min(1).max(50).default(20)
+});
+
+// crosspost.getAnalytics: the summary's time range.
+export const crossPostAnalyticsRangeEnum = z.enum(['7d', '30d', '90d', 'all']);
+export type CrossPostAnalyticsRange = z.infer<
+  typeof crossPostAnalyticsRangeEnum
+>;
+export const crossPostAnalyticsSchema = z.object({
+  range: crossPostAnalyticsRangeEnum.default('30d')
 });
 
 // crosspost.rescheduleCrossPost: a new time for a cross-post still waiting.
@@ -1193,6 +1252,8 @@ export const editSkillSchema = submitSkillSchema.extend({
 });
 // Shared runner jobs + secrets relay (.specs/runner-secrets-gate.md).
 export * from './validators/runnerJobs';
+// Open Dependabot alerts the shared runner reports (.specs/security-watch.md).
+export * from './validators/securityWatch';
 // Body of an embed request to the runner Vault's embedder.
 export * from './validators/embed';
 // The runner's Activity: its AI jobs, their logs and History.
@@ -1216,7 +1277,7 @@ export * from './validators/runnerGit';
 // The one-time notice before a person's first headless Codex run on a
 // runner (.specs/codex-permissions.md).
 export * from './validators/codexNotice';
-// Routines: scheduled prompts on a runner or on Trons (.todos/routines.md).
+// Routines: scheduled prompts on a runner or on Trons (.specs/routines.md).
 export * from './validators/mcpConnections';
 export * from './validators/routines';
 
@@ -1279,3 +1340,4 @@ export * from './validators/mcpApprovals';
 export * from './validators/audioRooms';
 export * from './validators/e2ee';
 export * from './validators/secureChat';
+export * from './validators/spaceMembers';

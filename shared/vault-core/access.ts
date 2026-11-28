@@ -74,6 +74,10 @@ export function vaultActionAllowed(role: VaultRole, action: BoardAgentAction): b
   if (role === 'owner') return true;
   return (
     action !== 'vaultShareSet' &&
+    action !== 'vaultOneDrive' &&
+    action !== 'vaultRename' &&
+    action !== 'vaultAskChange' &&
+    action !== 'vaultAudit' &&
     !CATEGORIZE_ACTIONS.has(action) &&
     !READING_ACTIONS.has(action) &&
     !ENGAGEMENT_ACTIONS.has(action)
@@ -85,6 +89,10 @@ export const vaultOwnerOnly = (action: BoardAgentAction): string => {
   if (CATEGORIZE_ACTIONS.has(action)) return CATEGORIZE_OWNER_ONLY;
   if (READING_ACTIONS.has(action)) return READING_OWNER_ONLY;
   if (ENGAGEMENT_ACTIONS.has(action)) return ENGAGEMENT_OWNER_ONLY;
+  if (action === 'vaultOneDrive') return ONEDRIVE_OWNER_ONLY;
+  if (action === 'vaultRename') return RENAME_OWNER_ONLY;
+  if (action === 'vaultAskChange') return CHANGE_OWNER_ONLY;
+  if (action === 'vaultAudit') return AUDIT_OWNER_ONLY;
   return VAULT_OWNER_ONLY;
 };
 
@@ -94,6 +102,14 @@ export const VAULT_REFUSAL =
  *  validators, so the app matches the string the runner throws. */
 export { VAULT_NEVER_SHARED } from '@shared/all/validators';
 const VAULT_OWNER_ONLY = 'Only the owner of this runner can change who opens its Runner Cloud.';
+const ONEDRIVE_OWNER_ONLY = 'Only the owner of this runner connects its OneDrive.';
+/** Files on the Runners page (.specs/runner-chat-files.md): only the owner
+ *  changes files. */
+const RENAME_OWNER_ONLY = 'Only the owner of this runner renames and moves its files.';
+/** A folder chat's changes outside Drafts wait for the owner's yes, and a
+ *  store's audit log is the owner's to read and clear. */
+export const CHANGE_OWNER_ONLY = 'Only the owner of this runner approves changes to its files.';
+const AUDIT_OWNER_ONLY = 'Only the owner of this runner reads and clears its audit log.';
 const CATEGORIZE_OWNER_ONLY = 'Only the owner of this runner categorizes its files.';
 const ENGAGEMENT_OWNER_ONLY = 'Only the owner of this runner keeps their viewing history on it.';
 const READING_OWNER_ONLY =

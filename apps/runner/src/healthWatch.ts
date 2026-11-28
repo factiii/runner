@@ -6,7 +6,7 @@ import { run } from './machine';
 import { machineHealthLevels } from './machineHealthIo';
 
 // The low disk and memory alert's runner half (card b78a269a,
-// .specs/runner-setup.md "Low disk and memory alerts"): read the machine's
+// .specs/runner-health.md "Low disk and memory alerts"): read the machine's
 // disk and memory every 30 s and tell the server when it changes. The server
 // shows the owner a banner at warn and pushes them at critical. Only the
 // cheap probes (statfs, the pressure level and share, the process count),

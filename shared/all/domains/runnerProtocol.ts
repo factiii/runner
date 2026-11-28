@@ -64,12 +64,35 @@ export const RUNNER_FEATURES = [
    *  `mailDeliver`, `mailFetch`, `mailAck`, `mailStatus`, and
    *  `runner:mail-wake` to the server. */
   'vaultMail',
+  /** `mailRetract` on a mail link: someone a block stands with may deliver
+   *  only without a push, so their delete can still reach the owner. Muted
+   *  chats named on `mailFetch` get no push. */
+  'vaultMailRetract',
   /** `message` on `cardExecute`: a terminal session's opening message, sent
    *  once its workspace is ready (the board's first session). */
   'sessionOpeningMessage',
   /** `repoDefaults`: the install and dev commands a board's repository
    *  names. */
-  'repoDefaults'
+  'repoDefaults',
+  /** `vaultSnapshots` and its settings, run and restore: the Vault's nightly
+   *  ciphertext backups. */
+  'vaultSnapshots',
+  /** Every session names its holder, and `sessionMessageAnswer` answers a
+   *  message held from another person's session. */
+  'sessionHolders',
+  /** `vaultOneDrive`: the runner signs in to OneDrive and syncs folders into
+   *  Runner Cloud. */
+  'runnerOneDrive',
+  /** Files on the Runners page (.specs/runner-chat-files.md): `folder` on
+   *  `vaultFiles`, `vaultSearch` and `vaultAsk` (a folder chat), and
+   *  `vaultRename`. */
+  'vaultFolders',
+  /** A folder chat's drafts, change list and approvals (`vaultAskChange`,
+   *  `changes` on a turn) and each store's audit log (`vaultAudit`). */
+  'vaultChanges',
+  /** `recordingCopy` and `recordingCopyStatus`: a long recording cut or
+   *  moved where its file is (.specs/screen-recording.md → Long recordings). */
+  'recordingCopy'
 ] as const;
 export type RunnerFeature = (typeof RUNNER_FEATURES)[number];
 
@@ -109,6 +132,7 @@ const LEGACY_RUNNER_SINCE: Partial<Record<RunnerFeature, string>> = {
  *  as old as the handshake. */
 export const ACTION_FEATURE: Partial<Record<BoardAgentAction, RunnerFeature>> =
   {
+    sessionMessageAnswer: 'sessionHolders',
     runnerActivity: 'activity',
     runnerJobHistory: 'activity',
     runnerJobLog: 'activity',
@@ -131,6 +155,16 @@ export const ACTION_FEATURE: Partial<Record<BoardAgentAction, RunnerFeature>> =
     vaultKeyChangeStart: 'vaultKey',
     vaultKeyChange: 'vaultKey',
     vaultErase: 'vaultErase',
+    vaultOneDrive: 'runnerOneDrive',
+    vaultRename: 'vaultFolders',
+    vaultAskChange: 'vaultChanges',
+    vaultAudit: 'vaultChanges',
+    recordingCopy: 'recordingCopy',
+    recordingCopyStatus: 'recordingCopy',
+    vaultSnapshots: 'vaultSnapshots',
+    vaultSnapshotSettings: 'vaultSnapshots',
+    vaultSnapshotRun: 'vaultSnapshots',
+    vaultSnapshotRestore: 'vaultSnapshots',
     autoUpdateGet: 'autoUpdateSetting',
     autoUpdateSet: 'autoUpdateSetting',
     repoDefaults: 'repoDefaults',

@@ -113,7 +113,7 @@ export function nukeSessionRefusal(env: NodeJS.ProcessEnv): string | null {
     env.SCRATCHPAD !== undefined ||
     env.CLAUDECODE !== undefined ||
     env.CODEX_SANDBOX !== undefined ||
-    path.basename(tmuxSocket) === 'factiii'
+    /^factiii(-[0-9a-f]{8})?$/.test(path.basename(tmuxSocket))
   ) {
     return 'Refusing to nuke from inside a runner session or an AI agent’s shell. Run it in your own terminal, or use Runner Settings > Danger zone.';
   }

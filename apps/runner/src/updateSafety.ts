@@ -7,7 +7,7 @@ import type {
   RunnerUpdateResult
 } from '@shared/all/domains/runnerAutoUpdate';
 
-// Self-update you can trust (.specs/runner-setup.md "Updates"): on by
+// Self-update you can trust (.specs/runner-setup.md "Install and update"): on by
 // default, a copy to go back to before anything is replaced, and a rollback
 // when the new version fails to start.
 //

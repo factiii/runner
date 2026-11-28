@@ -292,7 +292,7 @@ export const OWNER_ONLY_ACTIONS: ReadonlySet<BoardAgentAction> =
     'vaultBackupReadChunk',
     'vaultBackupDelete',
     // Who is let into Runner Cloud is the owner's to choose; the Vault is
-    // never shared (vault/access.ts).
+    // never shared (shared/vault-core/access.ts).
     'vaultShareSet',
     // Oakbox > Account > Backend's models (LOCAL_AI_ACTIONS): answered before
     // any board, owner only there too.
@@ -313,13 +313,13 @@ export const OWNER_ONLY_ACTIONS: ReadonlySet<BoardAgentAction> =
     'gitConnectionAct',
     // Categorize on the runner (VAULT_ACTIONS): its run spends the owner's
     // machine and, with Claude or Codex, their sign-in. The Vault refuses a
-    // member too (vault/access.ts).
+    // member too (shared/vault-core/access.ts).
     'vaultCategorizeStatus',
     'vaultCategorizeStart',
     'vaultCategorizeCancel',
     // A runner file's page and the notes kept from runner Ask answers
     // (VAULT_ACTIONS): the owner's reading of their own Vault. The Vault
-    // refuses a member too (vault/access.ts).
+    // refuses a member too (shared/vault-core/access.ts).
     'vaultFilePost',
     'vaultNotes',
     'vaultNoteDelete',
@@ -334,6 +334,20 @@ export const OWNER_ONLY_ACTIONS: ReadonlySet<BoardAgentAction> =
     // Move to…: files from one of the runner's stores to the other
     // (VAULT_ACTIONS), which decides what AI may read them.
     'vaultMove',
+    // A long recording cut or moved where it is (VAULT_ACTIONS): the
+    // owner's own takes.
+    'recordingCopy',
+    'recordingCopyStatus',
+    // Rename and move inside one store (VAULT_ACTIONS): Files on the
+    // Runners page, the owner's alone.
+    'vaultRename',
+    // A folder chat's file changes and a store's audit log (VAULT_ACTIONS):
+    // only the owner approves, undoes, reads or clears.
+    'vaultAskChange',
+    'vaultAudit',
+    // OneDrive on the runner (VAULT_ACTIONS): the owner's Microsoft sign-in
+    // and which of their folders Runner Cloud reads.
+    'vaultOneDrive',
     // The Vault's key (VAULT_ACTIONS, .specs/vault.md "Encryption and the
     // Vault key"): the owner's alone.
     'vaultKeyStatus',
@@ -344,7 +358,11 @@ export const OWNER_ONLY_ACTIONS: ReadonlySet<BoardAgentAction> =
     'vaultKeySettings',
     'vaultKeyChangeStart',
     'vaultKeyChange',
-    'vaultErase'
+    'vaultErase',
+    'vaultSnapshots',
+    'vaultSnapshotSettings',
+    'vaultSnapshotRun',
+    'vaultSnapshotRestore'
   ]);
 
 /** The runner's Vault (.specs/runner-vault.md "Actions"). The daemon answers
@@ -389,6 +407,20 @@ export const VAULT_ACTIONS: ReadonlySet<BoardAgentAction> =
     // Move to… between the Vault and Runner Cloud: a copy, then the
     // original deleted. Never on the relay. The owner's alone.
     'vaultMove',
+    // A long recording's cut or move, on the runner: its bytes and words.
+    // Never on the relay. The owner's alone.
+    'recordingCopy',
+    'recordingCopyStatus',
+    // Rename and move inside one store: file names, never on the relay.
+    // The owner's alone.
+    'vaultRename',
+    // The owner's yes to a folder chat's file changes, and a store's audit
+    // log: file names. Never on the relay. The owner's alone.
+    'vaultAskChange',
+    'vaultAudit',
+    // OneDrive on the runner: a Microsoft sign-in code and the owner's
+    // folder names. Never on the relay. The owner's alone.
+    'vaultOneDrive',
     // Viewing history and its Findings from the owner's devices: never on the relay,
     // which is Factiii's server, and Factiii never sees it.
     'engagementPush',
@@ -403,7 +435,11 @@ export const VAULT_ACTIONS: ReadonlySet<BoardAgentAction> =
     'vaultKeySettings',
     'vaultKeyChangeStart',
     'vaultKeyChange',
-    'vaultErase'
+    'vaultErase',
+    'vaultSnapshots',
+    'vaultSnapshotSettings',
+    'vaultSnapshotRun',
+    'vaultSnapshotRestore'
   ]);
 
 /** The Vault mailbox of secure chat (.specs/secure-chat.md → Vault mailbox;
@@ -510,11 +546,14 @@ export type VouchedScope =
       name: string;
       /** The server found them in the runner owner's shared vault, and the
        *  runner reported them as let into its Vault. Both halves are checked
-       *  again on the runner (apps/runner/src/vault/access.ts). */
+       *  again on the runner (shared/vault-core/access.ts). */
       vault?: boolean;
       /** The server found them in a secure chat with the owner, whose Vault
        *  address names this runner: mail delivery only (MAIL_ACTIONS). */
       mail?: boolean;
+      /** With `mail`: a block stands between them, so what they deliver may
+       *  not push the owner. Only their taking something back is filed. */
+      mailRetract?: boolean;
     };
 
 /** The scope a link arrived with, or null when it is missing or not one the
@@ -540,7 +579,9 @@ export function parseVouchedScope(raw: unknown): VouchedScope | null {
     userId,
     name,
     vault: scope.vault === true,
-    mail: scope.mail === true
+    mail: scope.mail === true,
+    // Only ever narrows a mail link: alone it opens nothing.
+    mailRetract: scope.mail === true && scope.mailRetract === true
   };
 }
 

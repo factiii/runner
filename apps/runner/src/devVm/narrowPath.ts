@@ -14,8 +14,8 @@ import path from 'node:path';
 // cancel), git's credential helper (the board's GitHub token, the same token
 // the VM already holds as GH_TOKEN) and key NAMES (`list`). What does not:
 // `run`, which executes a command on the Mac with secrets in its env (from the
-// VM that is branch code on the Mac: use a job), and `tunnel-token`, which is
-// the runner's own access token. Plus one op of its own, `simctl`, a short
+// VM that is branch code on the Mac: use a job), and `tunnel-token`, which
+// hands out a tunnel credential (a login for the frp hook). Plus one op of its own, `simctl`, a short
 // allowlist of simulator commands (simctlArgs).
 //
 // Token-checked here, before the request is served: the token must be a live

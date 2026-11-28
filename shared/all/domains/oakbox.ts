@@ -397,6 +397,45 @@ export const storageNotice = (
 };
 
 /**
+ * The words for the person's own OneDrive running low, for anyone syncing it
+ * (.specs/oakbox-stores.md → Limits and warnings): the same 80/90/100 steps of
+ * Microsoft's quota, or null under 80%. There is no overage on a drive, so
+ * 100% is `full`. `primary` is whether new Oakbox files go there: only then
+ * does a full drive change where they land.
+ */
+export const oneDriveNotice = (
+  { usedBytes, totalBytes }: { usedBytes: number; totalBytes: number },
+  format: (bytes: number) => string,
+  primary: boolean
+): { level: StorageLevel; title: string; body: string } | null => {
+  const level = storageLevel({
+    usedBytes,
+    limitBytes: totalBytes,
+    overageBytes: Infinity
+  });
+  if (level === 'ok') return null;
+  const fallback = `new files stay in ${CLOUD_STORAGE_LABEL}, counted against your plan`;
+  if (level === 'full') {
+    return {
+      level,
+      title: 'Your OneDrive is full',
+      body: primary
+        ? `Until there is room in your OneDrive, ${fallback}. You can also send new files to ${CLOUD_STORAGE_LABEL} instead.`
+        : 'Microsoft will not take new files until there is room. What Oakbox already synced is safe.'
+    };
+  }
+  return {
+    level,
+    title: `${percent(level === 'near80' ? STORAGE_NEAR_FRACTION : STORAGE_NEARER_FRACTION)}% of your OneDrive is used`,
+    body: `${format(Math.max(0, totalBytes - usedBytes))} is left in your OneDrive. ${
+      primary
+        ? `When it is full, ${fallback}.`
+        : 'When it is full, Microsoft stops taking new files. What Oakbox already synced is safe.'
+    }`
+  };
+};
+
+/**
  * The account's room on Factiii's servers (R2), by the name every app shows
  * it under: the runner's Status tab beside Machine Storage, Oakbox's storage
  * bars, its plans and its Storage sources. Machine storage is a runner's own
@@ -420,6 +459,10 @@ export const STORAGE_PLANS_URL =
  */
 export const OVER_STORAGE_ERROR =
   'That file would put you over your Cloud Storage. Buy more Cloud Storage, or delete something first.';
+
+/** Account › Storage, where a person's stores and synced folders are: what
+ *  the OneDrive-low mail opens, since no plan of ours adds room there. */
+export const STORAGE_SOURCES_URL = 'https://oakbox.me/app/account?tab=storage';
 
 /** "2 TB" from 2000, so a tier's own label and a quota readout agree. */
 export const formatStorageGb = (gb: number): string =>

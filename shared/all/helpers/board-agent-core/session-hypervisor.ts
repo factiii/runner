@@ -58,6 +58,7 @@ import {
   SESSION_MESSAGE_HOLD_DAYS,
   SESSION_MESSAGE_MAX,
   SESSION_READ_WAIT_MAX_S,
+  SERVER_OP_SESSION,
   type SessionFileInfo,
   type SessionFileResult,
   type SessionOpAck
@@ -103,6 +104,19 @@ const WAIT_POLL_REMOTE_MS = 10_000;
 /** The longest summary read_session's `wait` returns: the end of it. */
 const SUMMARY_MAX = 20_000;
 
+/** One agent in one tab of a session. Several can share a session, and so
+ *  its worktree and branch: the tab is what tells them apart. */
+export type SessionAgent = {
+  /** The tab's place in the session's strip, 1-based: "Tab 2" in the app. */
+  tab: number;
+  /** tmux's id for the tab's pane. */
+  paneId: string;
+  /** As its hooks last reported; unreported when they have said nothing. */
+  state: 'working' | 'idle' | 'needs you' | 'unreported';
+  /** What it last said it was doing. */
+  doing?: string;
+};
+
 /** A session as these tools see it. */
 export type HypervisorSession = {
   id: string;
@@ -115,6 +129,8 @@ export type HypervisorSession = {
   cardId: string | null;
   /** The worktree's path, '' for a Chat session. */
   worktree: string;
+  /** The agents open in its tabs, lowest tab first. */
+  agents?: SessionAgent[];
   /** Absent: started before this was recorded, the owner's. */
   startedBy?: SessionStarter;
   /** The session that started this one through start_session, if any. */
@@ -157,6 +173,11 @@ export interface HypervisorBoard {
       holdMs?: number;
       /** The sending session here (`<board>/<session>`): who may cancel it. */
       from?: string;
+      /** The sender holds a different session: wait for this one's holder. */
+      approvalFrom?: { userId: string; name: string };
+      /** For the agent in this pane only (a SessionAgent's), not the
+       *  session's own. */
+      paneId?: string;
     }
   ): Promise<{ id: string; state: RelayMessageState; hold?: RelayMessageHold }>;
   /** Take back a message `from` sent that still waits in an inbox here.
@@ -166,8 +187,9 @@ export interface HypervisorBoard {
   waiting(id: string): number;
   /** Why the oldest of them waits. */
   hold?(id: string): RelayMessageHold | undefined;
-  /** The most recent chat events (bareChatTranscript). */
-  transcript(id: string): Promise<ChatEvent[]>;
+  /** The most recent chat events (bareChatTranscript). With `paneId`, of
+   *  the agent in that tab only. */
+  transcript(id: string, paneId?: string): Promise<ChatEvent[]>;
   /** Git state of a Code session's worktree; null for Chat. Throws when git
    *  cannot read it. */
   work(id: string): Promise<WorkState | null>;
@@ -274,6 +296,9 @@ export type HypervisorCaller = {
   slug: string;
   session: string;
   verified: boolean;
+  /** The tmux pane the asking agent runs in, its own word: which of its
+   *  session's agents it is. Absent from a plugin that predates it. */
+  pane?: string;
 };
 
 type Loose = Record<string, unknown>;
@@ -305,6 +330,15 @@ const sessionArg = {
   }
 } as const;
 
+const tabArg = {
+  tab: {
+    type: 'integer',
+    minimum: 1,
+    description:
+      "One agent of several in the session: its tab, as list_sessions shows it under agents. A session on this runner only. Omit it for the session's own agent."
+  }
+} as const;
+
 export const HYPERVISOR_TOOLS = [
   {
     name: 'list_runners',
@@ -320,7 +354,7 @@ export const HYPERVISOR_TOOLS = [
   {
     name: 'list_sessions',
     description:
-      'Every Chat and Code session on the boards you can use, on this runner and on the other runners and desktop app you can reach: board, runner (where it runs) and runnerName, id, title, state (starting, working, idle, needs you, error), mode (Chat or Code), linked card, and, on this runner, worktree and whether an agent started it.',
+      'Every Chat and Code session on the boards you can use, on this runner and on the other runners and desktop app you can reach: board, runner (where it runs) and runnerName, id, title, state (starting, working, idle, needs you, error), mode (Chat or Code), linked card, and, on this runner, worktree and whether an agent started it. A session with more than one agent open in its tabs (they share its worktree and branch) lists them under agents: tab, state, what each is doing, and you: true on the one that is asking.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -372,11 +406,12 @@ export const HYPERVISOR_TOOLS = [
   },
   {
     name: 'message_session',
-    description: `Send text to another session, on this runner or another. It lands in that session's inbox and goes in as its next message once any turn in progress has ended: it never interrupts one. A session on an offline runner gets it when that runner is back (held ${SESSION_MESSAGE_HOLD_DAYS} days, then expired). At most ${SESSION_MESSAGE_MAX} characters and ${MESSAGES_PER_MINUTE} a minute; never a secret. Returns the message's state: delivered, or waiting with the reason (on a turn, its terminal not open yet, or a CLI that has not reported what it is doing). expiresIn (minutes) drops a message still waiting after that long, so it cannot go in after the work is done another way; cancel_message takes a waiting one back. Both are for a session on this runner only. read_session shows the reply. files brings files from that session to your $DROPS_DIR as the message is sent; for files it makes in answer, use read_session with wait and files.`,
+    description: `Send text to another session, on this runner or another. It lands in that session's inbox and goes in as its next message once any turn in progress has ended: it never interrupts one. A session on an offline runner gets it when that runner is back (held ${SESSION_MESSAGE_HOLD_DAYS} days, then expired). At most ${SESSION_MESSAGE_MAX} characters and ${MESSAGES_PER_MINUTE} a minute; never a secret. Returns the message's state: delivered, or waiting with the reason (on a turn, its terminal not open yet, or a CLI that has not reported what it is doing). expiresIn (minutes) drops a message still waiting after that long, so it cannot go in after the work is done another way; cancel_message takes a waiting one back. Both are for a session on this runner only. read_session shows the reply. tab sends it to one agent of several in a session, which may be another agent in your own session. files brings files from that session to your $DROPS_DIR as the message is sent; for files it makes in answer, use read_session with wait and files.`,
     inputSchema: {
       type: 'object',
       properties: {
         ...sessionArg,
+        ...tabArg,
         text: { type: 'string' },
         expiresIn: {
           type: 'integer',
@@ -411,11 +446,12 @@ export const HYPERVISOR_TOOLS = [
   },
   {
     name: 'read_session',
-    description: `A session's recent chat transcript (its last ${READ_DEFAULT} events, or limit, up to ${READ_MAX}), on this runner or another, and, for a Code session, its git state: branch, dirty files, commits ahead of and behind its base, and commits no remote has. wait (seconds, up to ${SESSION_READ_WAIT_MAX_S}) waits for it to finish its turn and adds its final answer as summary. files brings files from it to your $DROPS_DIR (after the wait, if any).`,
+    description: `A session's recent chat transcript (its last ${READ_DEFAULT} events, or limit, up to ${READ_MAX}), on this runner or another, and, for a Code session, its git state: branch, dirty files, commits ahead of and behind its base, and commits no remote has. wait (seconds, up to ${SESSION_READ_WAIT_MAX_S}) waits for it to finish its turn and adds its final answer as summary. tab reads one agent of several in a session: that agent's transcript and state. files brings files from it to your $DROPS_DIR (after the wait, if any).`,
     inputSchema: {
       type: 'object',
       properties: {
         ...sessionArg,
+        ...tabArg,
         limit: { type: 'integer', minimum: 1, maximum: READ_MAX },
         wait: { type: 'integer', minimum: 1, maximum: SESSION_READ_WAIT_MAX_S },
         ...filesProp
@@ -479,6 +515,36 @@ function callerStarter(
   if (!own) return null;
   return own.startedBy ?? host.owner();
 }
+
+/** The same person holds both sessions. Two owner-role holders are the
+ *  runner's one owner, whose id may not be known yet; otherwise by id. An
+ *  empty id matches nothing, so an unknown sender waits for approval. This
+ *  keeps one person's session from being taken for another's by accident. All
+ *  sessions run as one OS user, so it is not a security boundary. */
+export function sameHolder(
+  a: { userId: string; role?: SessionStarter['role'] },
+  b: { userId: string; role?: SessionStarter['role'] }
+): boolean {
+  if (a.role === 'owner' && b.role === 'owner') return true;
+  return Boolean(a.userId) && a.userId === b.userId;
+}
+
+/** A session's holder as list_sessions and the relay report show it. */
+export const holderOf = (s: SessionStarter) => ({
+  userId: s.userId,
+  name: s.name.slice(0, 200)
+});
+
+/** `approvalFrom` for a message from `sender` to `target`: none when the
+ *  same person holds both. */
+const approvalFor = (
+  host: HypervisorHost,
+  sender: SessionStarter,
+  target: HypervisorSession
+) =>
+  sameHolder(sender, target.startedBy ?? host.owner())
+    ? {}
+    : { approvalFrom: holderOf(sender) };
 
 const originOf = (
   starter: SessionStarter,
@@ -550,14 +616,39 @@ export function messageHeader(from: {
   runnerId?: string;
   board: string;
   session: string;
+  /** The sender's tab, when its session has more than one agent. */
+  tab?: number;
+  /** The person holding the sending session, stamped by the runner. */
   name: string;
+  userId?: string;
 }): string {
   const where = from.runnerId
     ? `${from.runner} (${from.runnerId})`
     : from.runner;
-  const reply = `message_session { session: "${from.session}", board: "${from.board}"${from.runnerId ? `, runner: "${from.runnerId}"` : ''} }`;
-  return `[Message from session ${from.session} on ${where}, board ${from.board}, for ${from.name}. To answer, call ${reply}.]`;
+  const reply = `message_session { session: "${from.session}", board: "${from.board}"${from.runnerId ? `, runner: "${from.runnerId}"` : ''}${from.tab ? `, tab: ${from.tab}` : ''} }`;
+  const holder = from.userId ? `${from.name} (user ${from.userId})` : from.name;
+  return `[Message from session ${from.session}${from.tab ? `, tab ${from.tab}` : ''} on ${where}, board ${from.board}, held by ${holder}. To answer, call ${reply}.]`;
 }
+
+/** The session's agents when there is more than one to tell apart. */
+const severalAgents = (s: HypervisorSession): SessionAgent[] =>
+  (s.agents?.length ?? 0) > 1 ? s.agents! : [];
+
+/** The agent a call's `tab` names in `session`: null when it gave none, or
+ *  why it is refused. */
+function agentArg(
+  session: HypervisorSession,
+  value: unknown
+): SessionAgent | null | string {
+  if (value === undefined || value === null) return null;
+  const agent = session.agents?.find((a) => a.tab === Number(value));
+  if (agent) return agent;
+  const tabs = (session.agents ?? []).map((a) => a.tab).join(', ');
+  return `No agent in tab ${String(value)} of ${session.id}: ${tabs ? `its agents are in tab ${tabs}` : 'no tab of it has an agent that has reported'}. list_sessions shows them.`;
+}
+
+const TAB_HERE_ONLY =
+  'tab is for a session on this runner: send it without tab.';
 
 /** Find the session a call names, on a board the person reaches at
  *  Shell. A board they cannot use says the same as a missing session:
@@ -686,6 +777,21 @@ async function listSessions(
       mode: s.mode,
       card: s.cardId,
       worktree: s.worktree || null,
+      holder: holderOf(s.startedBy ?? host.owner()),
+      ...(severalAgents(s).length > 0
+        ? {
+            agents: severalAgents(s).map((a) => ({
+              tab: a.tab,
+              state: a.state,
+              ...(a.doing ? { doing: a.doing } : {}),
+              ...(slug === caller.slug &&
+              s.id === caller.session &&
+              a.paneId === caller.pane
+                ? { you: true }
+                : {})
+            }))
+          }
+        : {}),
       startedByAgent: s.startedVia ? s.startedVia : null,
       ...(s.startedByRunner ? { startedByRunner: s.startedByRunner } : {})
     }))
@@ -965,6 +1071,7 @@ async function messageSession(
   const found = await locate(host, starter, caller, args);
   if ('remote' in found) {
     if (!host.remote) return fail(NO_RELAY);
+    if (args.tab !== undefined) return fail(TAB_HERE_ONLY);
     if (expiresIn !== null) {
       return fail(
         `expiresIn is for a session on this runner: ${found.remote.session} is on ${found.remote.runner}, where a message is held ${SESSION_MESSAGE_HOLD_DAYS} days. Send it without expiresIn.`
@@ -994,18 +1101,38 @@ async function messageSession(
   }
   const target = found.here;
   if (typeof target === 'string') return fail(target);
-  if (target.slug === caller.slug && target.session.id === caller.session) {
-    return fail('That is this session: reply here instead.');
+  const agent = agentArg(target.session, args.tab);
+  if (typeof agent === 'string') return fail(agent);
+  const own =
+    target.slug === caller.slug && target.session.id === caller.session;
+  // Its own session: only to another agent in it, never to itself.
+  if (own && (!agent || agent.paneId === caller.pane)) {
+    const others = severalAgents(target.session).filter(
+      (a) => a.paneId !== caller.pane
+    );
+    return fail(
+      `That is ${agent ? 'you' : 'this session'}: reply here instead.${others.length > 0 ? ` To reach another agent in it, pass tab (${others.map((a) => a.tab).join(', ')}).` : ''}`
+    );
   }
+  // Named when the sender is one of several, so the answer comes back to it.
+  const mine = host
+    .board(caller.slug)
+    ?.sessions()
+    .find((s) => s.id === caller.session);
+  const senderTab =
+    mine && severalAgents(mine).find((a) => a.paneId === caller.pane)?.tab;
+  const to = `${target.session.id}${agent ? ` tab ${agent.tab}` : ''}`;
   const limited = takeMessageSlot(host, caller);
   if (limited) return fail(limited);
   let sent: Awaited<ReturnType<HypervisorBoard['message']>>;
   try {
     sent = await target.board.message(
       target.session.id,
-      `${messageHeader({ runner: host.runner, board: caller.slug, session: caller.session, name: starter.name })}\n\n${text}`,
+      `${messageHeader({ runner: host.runner, board: caller.slug, session: caller.session, tab: senderTab, name: starter.name, userId: starter.userId })}\n\n${text}`,
       {
         from: senderKey(caller),
+        ...(agent ? { paneId: agent.paneId } : {}),
+        ...approvalFor(host, starter, target.session),
         ...(expiresIn === null ? {} : { holdMs: expiresIn * MINUTE_MS })
       }
     );
@@ -1015,12 +1142,12 @@ async function messageSession(
   await target.board.audit({
     actor: starter,
     action: 'session-message',
-    detail: `to session ${target.session.id} "${target.session.title}" (message ${sent.id}, ${sent.state}${sent.state === 'waiting' && sent.hold ? `: ${sent.hold}` : ''}), ${describeCaller(caller)}`
+    detail: `to session ${to} "${target.session.title}" (message ${sent.id}, ${sent.state}${sent.state === 'waiting' && sent.hold ? `: ${sent.hold}` : ''}), ${describeCaller(caller)}`
   });
   return answer(
     sent.state === 'waiting'
-      ? `In ${target.session.id}'s inbox on ${target.slug}, not delivered yet: ${messageHoldText(sent.hold)}.${expiresIn === null ? '' : ` Dropped if it still waits in ${expiresIn} min.`} cancel_message { message: "${sent.id}" } takes it back. Message ${sent.id}.`
-      : `Sent to ${target.session.id} on ${target.slug}. Message ${sent.id}.`,
+      ? `In ${to}'s inbox on ${target.slug}, not delivered yet: ${messageHoldText(sent.hold)}.${expiresIn === null ? '' : ` Dropped if it still waits in ${expiresIn} min.`} cancel_message { message: "${sent.id}" } takes it back. Message ${sent.id}.`
+      : `Sent to ${to} on ${target.slug}. Message ${sent.id}.`,
     { here: target }
   );
 }
@@ -1116,15 +1243,22 @@ export function lastAnswer(events: ChatEvent[], max = SUMMARY_MAX): string {
 async function readView(
   board: HypervisorBoard,
   session: HypervisorSession,
-  limit: number
+  limit: number,
+  agent?: SessionAgent
 ): Promise<RelayRead> {
   const [events, work] = await Promise.all([
-    board.transcript(session.id).catch(() => [] as ChatEvent[]),
+    board.transcript(session.id, agent?.paneId).catch(() => [] as ChatEvent[]),
     board.work(session.id).catch((err: unknown) => errText(err))
   ]);
   return {
     title: session.title,
-    state: session.state,
+    // One agent's own state: `wait` is for its turn, not its neighbours'. One
+    // that has reported nothing is not known to be on a turn.
+    state: agent
+      ? agent.state === 'unreported'
+        ? 'idle'
+        : agent.state
+      : session.state,
     mode: session.mode,
     card: session.cardId,
     worktree: session.worktree || null,
@@ -1183,6 +1317,7 @@ async function readSession(
   if ('remote' in found) {
     const remote = host.remote;
     if (!remote) return fail(NO_RELAY);
+    if (args.tab !== undefined) return fail(TAB_HERE_ONLY);
     const target = found.remote;
     look = async () => {
       const { read, messages } = await remote.read(originOf(starter, caller), {
@@ -1207,9 +1342,16 @@ async function readSession(
       const session =
         target.board.sessions().find((s) => s.id === target.session.id) ?? null;
       if (!session) throw new Error(`${target.session.id} has ended.`);
+      const agent = agentArg(session, args.tab);
+      if (typeof agent === 'string') throw new Error(agent);
       return {
-        read: await readView(target.board, session, limit),
-        where: { board: target.slug, runner: host.runner, id: session.id }
+        read: await readView(target.board, session, limit, agent ?? undefined),
+        where: {
+          board: target.slug,
+          runner: host.runner,
+          id: session.id,
+          ...(agent ? { tab: String(agent.tab) } : {})
+        }
       };
     };
   }
@@ -1278,6 +1420,49 @@ async function readSession(
   );
 }
 
+/** Ends one session unless it is starting or, short of `discard`, its
+ *  worktree holds work: what is left behind, or why it was not ended. Shared
+ *  by end_session and an end the server sends (answerSessionOp). */
+async function endChecked(
+  board: HypervisorBoard,
+  session: HypervisorSession,
+  { discard, deleteBranch }: { discard: boolean; deleteBranch: boolean }
+): Promise<string[] | string> {
+  // A Code session gets its worktree while it starts: ended now, the tree
+  // would land after the teardown with nothing to remove it.
+  if (session.state === 'starting') {
+    return `${session.id} is still starting. Try again once list_sessions shows it started.`;
+  }
+  if (!discard && session.mode === 'Code') {
+    let work: WorkState | null;
+    try {
+      work = await board.work(session.id);
+    } catch (err) {
+      // Any doubt reads as work, as the startup sweep reads it.
+      return `Not ended: git could not read ${session.worktree} (${errText(err)}), so it may hold work. Pass discard: true to end it anyway.`;
+    }
+    const reasons: string[] = [];
+    if (work && work.dirtyFiles.length > 0) {
+      reasons.push(
+        `${work.dirtyFiles.length} uncommitted file${work.dirtyFiles.length === 1 ? '' : 's'} (${work.dirtyFiles.slice(0, 10).join(', ')}${work.dirtyFiles.length > 10 ? ', …' : ''})`
+      );
+    }
+    if (work && work.unpushed > 0) {
+      reasons.push(
+        `${work.unpushed} commit${work.unpushed === 1 ? '' : 's'} no remote has`
+      );
+    }
+    if (reasons.length > 0) {
+      return `Not ended: its worktree has ${reasons.join(' and ')}. Commit and push them first (message_session can ask it to), or pass discard: true to lose them.`;
+    }
+  }
+  try {
+    return await board.end(session.id, { deleteBranch });
+  } catch (err) {
+    return errText(err);
+  }
+}
+
 async function endSession(
   host: HypervisorHost,
   starter: SessionStarter,
@@ -1292,48 +1477,10 @@ async function endSession(
       'A session cannot end itself through end_session. Its person ends it with End.'
     );
   }
-  // A Code session gets its worktree while it starts: ended now, the tree
-  // would land after the teardown with nothing to remove it.
-  if (session.state === 'starting') {
-    return fail(
-      `${session.id} is still starting. Try again once list_sessions shows it started.`
-    );
-  }
   const discard = args.discard === true;
   const deleteBranch = args.deleteBranch === true;
-  if (!discard && session.mode === 'Code') {
-    let work: WorkState | null;
-    try {
-      work = await board.work(session.id);
-    } catch (err) {
-      // Any doubt reads as work, as the startup sweep reads it.
-      return fail(
-        `Not ended: git could not read ${session.worktree} (${errText(err)}), so it may hold work. Pass discard: true to end it anyway.`
-      );
-    }
-    const reasons: string[] = [];
-    if (work && work.dirtyFiles.length > 0) {
-      reasons.push(
-        `${work.dirtyFiles.length} uncommitted file${work.dirtyFiles.length === 1 ? '' : 's'} (${work.dirtyFiles.slice(0, 10).join(', ')}${work.dirtyFiles.length > 10 ? ', …' : ''})`
-      );
-    }
-    if (work && work.unpushed > 0) {
-      reasons.push(
-        `${work.unpushed} commit${work.unpushed === 1 ? '' : 's'} no remote has`
-      );
-    }
-    if (reasons.length > 0) {
-      return fail(
-        `Not ended: its worktree has ${reasons.join(' and ')}. Commit and push them first (message_session can ask it to), or pass discard: true to lose them.`
-      );
-    }
-  }
-  let left: string[];
-  try {
-    left = await board.end(session.id, { deleteBranch });
-  } catch (err) {
-    return fail(errText(err));
-  }
+  const left = await endChecked(board, session, { discard, deleteBranch });
+  if (typeof left === 'string') return fail(left);
   await board.audit({
     actor: starter,
     action: 'session-end',
@@ -1424,7 +1571,10 @@ export async function answerSessionOp(
         code,
         baseBranch: op.start.baseBranch ?? '',
         cardId: op.start.cardId ?? null,
-        message: `${messageHeader({ ...op.from, name: op.actor.name })}\n\n${op.start.message}`,
+        message:
+          op.from.session === SERVER_OP_SESSION
+            ? op.start.message
+            : `${messageHeader({ ...op.from, name: op.actor.name, userId: op.actor.userId })}\n\n${op.start.message}`,
         startedBy: starter,
         startedVia: `${op.from.runner}/${op.from.session}`,
         startedByRunner: op.from.runner
@@ -1451,13 +1601,27 @@ export async function answerSessionOp(
   }
   if (op.op === 'file')
     return answerFileOp(host, board, session, starter, op, from);
+  if (op.op === 'end') {
+    // Work in its worktree is never thrown away from afar.
+    const ended = await endChecked(board, session, {
+      discard: false,
+      deleteBranch: false
+    });
+    if (typeof ended === 'string') return { error: ended };
+    await board.audit({
+      actor: starter,
+      action: 'session-end',
+      detail: `session ${session.id} "${session.title}", branch kept, ${from}`
+    });
+    return { ok: true };
+  }
   const refused = messageRefusal(op.text);
   if (refused) return { error: refused };
   try {
     const sent = await board.message(
       session.id,
-      `${messageHeader({ ...op.from, name: op.actor.name })}\n\n${op.text}`,
-      { id: op.messageId }
+      `${messageHeader({ ...op.from, name: op.actor.name, userId: op.actor.userId })}\n\n${op.text}`,
+      { id: op.messageId, ...approvalFor(host, starter, session) }
     );
     await board.audit({
       actor: starter,
