@@ -194,6 +194,7 @@
     "./validators/mcpConnections": "./validators/mcpConnections.ts",
     "./validators/oakboxBackend": "./validators/oakboxBackend.ts",
     "./validators/releaseNotice": "./validators/releaseNotice.ts",
+    "./validators/reportSites": "./validators/reportSites.ts",
     "./validators/routines": "./validators/routines.ts",
     "./validators/runnerActivity": "./validators/runnerActivity.ts",
     "./validators/runnerGit": "./validators/runnerGit.ts",

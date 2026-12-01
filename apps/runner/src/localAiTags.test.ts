@@ -134,7 +134,8 @@ describe('the list', () => {
     assert.equal(list.ollama, true);
     assert.deepEqual(list.installed, ['llama3.2:3b', 'phi3:mini']);
     assert.equal(list.recommended, 'llama3.2:3b');
-    assert.equal(list.models.length, 6);
+    // The model table (shared/all/helpers/localAiModels.ts), gemma3:27b included.
+    assert.equal(list.models.length, 7);
     assert.equal(list.models.find((m) => m.id === 'llama3.1:8b')?.fits, false);
     assert.equal(list.health?.level, 'ok');
     assert.equal(list.job, null);

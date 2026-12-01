@@ -92,7 +92,13 @@ export const RUNNER_FEATURES = [
   'vaultChanges',
   /** `recordingCopy` and `recordingCopyStatus`: a long recording cut or
    *  moved where its file is (.specs/screen-recording.md → Long recordings). */
-  'recordingCopy'
+  'recordingCopy',
+  /** `runner:ai-prompt`: the server asks the owner's own AI for a feature it
+   *  starts itself (a private post's auto-tag, .specs/auto-tag.md). */
+  'serverAiPrompt',
+  /** `runnerMigrateExport`, `runnerMigrateImport`, `runnerMigrateServers`:
+   *  Move to a new runner from the app (.specs/runner-setup.md). */
+  'runnerMigrate'
 ] as const;
 export type RunnerFeature = (typeof RUNNER_FEATURES)[number];
 
@@ -173,7 +179,10 @@ export const ACTION_FEATURE: Partial<Record<BoardAgentAction, RunnerFeature>> =
     mailDeliver: 'vaultMail',
     mailFetch: 'vaultMail',
     mailAck: 'vaultMail',
-    mailStatus: 'vaultMail'
+    mailStatus: 'vaultMail',
+    runnerMigrateExport: 'runnerMigrate',
+    runnerMigrateImport: 'runnerMigrate',
+    runnerMigrateServers: 'runnerMigrate'
   };
 
 /** One side's announcement, as read off the wire. */

@@ -2,6 +2,7 @@ apps/runner/.gitignore
 apps/runner/.npmignore
 apps/runner/CHANGELOG.md
 apps/runner/DISCLOSURE
+apps/runner/LICENSE
 apps/runner/README.md
 apps/runner/bin/factiii-runner.js
 apps/runner/build.mjs
@@ -114,6 +115,8 @@ apps/runner/src/mail/mailStore.test.ts
 apps/runner/src/mail/mailStore.ts
 apps/runner/src/migrate.test.ts
 apps/runner/src/migrate.ts
+apps/runner/src/migrateServers.test.ts
+apps/runner/src/migrateServers.ts
 apps/runner/src/nuke.test.ts
 apps/runner/src/nuke.ts
 apps/runner/src/nukeCli.ts
@@ -503,6 +506,7 @@ shared/all/validators/mcpApprovals.ts
 shared/all/validators/mcpConnections.ts
 shared/all/validators/oakboxBackend.ts
 shared/all/validators/releaseNotice.ts
+shared/all/validators/reportSites.ts
 shared/all/validators/routines.ts
 shared/all/validators/runnerActivity.ts
 shared/all/validators/runnerGit.ts

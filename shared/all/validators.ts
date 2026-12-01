@@ -751,6 +751,9 @@ export const postFeedInputSchema = z.discriminatedUnion('source', [
     // The author's "show archived" view: only their ARCHIVED posts. Ignored on
     // anyone else's profile.
     archived: z.boolean().optional(),
+    // Only the posts that got trons: an award on them (.specs/trons.md →
+    // "Profile awards").
+    awarded: z.boolean().optional(),
     ...baseSchema
   }),
   z.object({
@@ -807,7 +810,10 @@ export const mySpacesInputSchema = z.object({
   cursor: z.number().optional(),
   search: z.string().optional(),
   hasBoard: z.boolean().optional(),
-  recent: z.boolean().optional()
+  recent: z.boolean().optional(),
+  // Factiii iOS 1.1.95's board picker sends `defaultLayout: 'Board'` instead of
+  // `hasBoard`; the server treats it as `hasBoard`. Drop once 1.1.95 is gone.
+  defaultLayout: z.string().optional()
 });
 
 // spaces.suggested: the spaces page's Suggested Spaces list. With no
@@ -1336,8 +1342,9 @@ export const shopRefundOrderSchema = z.object({
   orderId: z.number().int().positive()
 });
 export * from './validators/aiConfirmations';
-export * from './validators/mcpApprovals';
 export * from './validators/audioRooms';
 export * from './validators/e2ee';
+export * from './validators/mcpApprovals';
+export * from './validators/reportSites';
 export * from './validators/secureChat';
 export * from './validators/spaceMembers';

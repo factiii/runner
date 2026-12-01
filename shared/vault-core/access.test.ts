@@ -4,6 +4,7 @@ import { describe, it } from 'node:test';
 import {
   parseRunnerVaultMembers,
   parseVouchedScope,
+  PUBLIC_VAULT_MEMBER,
   relaySecretsRefusal,
   RELAY_VAULT_REFUSAL
 } from '@shared/all/helpers/board-agent-core/runner-access';
@@ -46,6 +47,24 @@ describe('vault access', () => {
     // Both halves, and still nobody in the Vault (vault.md rule 2).
     assert.equal(vaultRole(member(true), members, 'vault'), null);
     assert.equal(vaultRole(owner, new Set(), 'vault'), 'owner');
+  });
+
+  it('lets a public board reader read Runner Cloud only with both halves', () => {
+    const stranger = { ...member(false, '9'), vaultPublic: true };
+    // The runner let the public in, the server vouched the board is public.
+    assert.equal(vaultRole(stranger, new Set([PUBLIC_VAULT_MEMBER])), 'reader');
+    // Either half alone is nobody.
+    assert.equal(vaultRole(stranger, new Set()), null);
+    assert.equal(vaultRole({ ...stranger, vaultPublic: false }, new Set([PUBLIC_VAULT_MEMBER])), null);
+    // Never the Vault.
+    assert.equal(vaultRole(stranger, new Set([PUBLIC_VAULT_MEMBER]), 'vault'), null);
+    // Read only.
+    assert.equal(vaultActionAllowed('reader', 'vaultFiles'), true);
+    assert.equal(vaultActionAllowed('reader', 'vaultDownload'), true);
+    assert.equal(vaultActionAllowed('reader', 'vaultUploadStart'), false);
+    assert.equal(vaultActionAllowed('reader', 'vaultDelete'), false);
+    assert.equal(vaultActionAllowed('reader', 'vaultShareSet'), false);
+    assert.equal(vaultActionAllowed('reader', 'vaultStatus'), false);
   });
 
   it('keeps who is in to the owner', () => {

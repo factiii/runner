@@ -39,6 +39,9 @@ import type {
   MachineCleanupPayload,
   RunnerModuleAction,
   RunnerModuleId,
+  RunnerMigrateExportPayload,
+  RunnerMigrateImportPayload,
+  RunnerMigrateServersPayload,
   RunnerNukePayload,
   RunnerPartAction,
   RunnerPartId,
@@ -1195,6 +1198,43 @@ export type RunnerNukeResult = {
   started: boolean;
 };
 
+/** A board of the runner being moved, and whether it holds secrets (then
+ *  its password moves them). */
+export type RunnerMigrateBoard = {
+  slug: string;
+  name?: string;
+  holdsSecrets: boolean;
+};
+
+/** The answer to `runnerMigrateExport`: the boards, and with passwords the
+ *  migration, opaque to the app, sealed under a one-time `passphrase` that
+ *  only ever travels beside it over the direct link. */
+export type RunnerMigrateExportResult = {
+  boards: RunnerMigrateBoard[];
+  bundle?: string;
+  passphrase?: string;
+};
+
+/** One server of the old runner on the new one's checklist. */
+export type RunnerMigrateServer = {
+  id: string;
+  kind: RunnerService['kind'];
+  name: string;
+  ports: number[];
+  /** Runs here now. */
+  running: boolean;
+  /** What Recreate runs; null: nothing to start it from, so by hand. */
+  command: string | null;
+};
+
+/** The answer to `runnerMigrateImport`: a line per board with secrets, the
+ *  skill files written and left alone, and the servers' checklist. */
+export type RunnerMigrateImportResult = {
+  boards: string[];
+  skills: { written: number; kept: number };
+  servers: RunnerMigrateServer[];
+};
+
 /** What Local AI read off the machine, the model it picked and why, and
  *  every model in the table with whether it fits. */
 export type RunnerLocalAi = {
@@ -1444,6 +1484,9 @@ export type ConfigResponse = {
   codexLoggedIn: boolean;
   hasGithubToken: boolean;
   githubTokenHint: string;
+  // The repo is a public one added by URL, cloned with no token. Older
+  // runners omit it.
+  publicRepo?: boolean;
   // Whether this host can encrypt connection tokens at rest right now. False
   // means it reported back that it CANNOT - a machine with no usable keychain,
   // or one still holding connection files locked behind an old connection
@@ -1485,6 +1528,10 @@ export type SetConfigPayload = {
   gitConnectionId?: string;
   terminalDefault?: TerminalDefault;
   terminalCommand?: string;
+  /** Owner only: `repoUrl` is a public GitHub repo to clone with no sign-in.
+   *  The runner checks it is public and takes its default branch, and the
+   *  board lets go of its Git connection. Older runners ignore it. */
+  publicRepo?: boolean;
 };
 
 /** What a new terminal on a board starts: a CLI the runner is signed in to,
@@ -2933,6 +2980,25 @@ export type BoardAgentActionMap = {
   runnerNuke: {
     payload: RunnerNukePayload;
     result: RunnerNukeResult;
+  };
+  /** Move to a new runner (.specs/runner-setup.md "Moving to a new
+   *  machine"), on the old runner: the boards, then with their passwords
+   *  the migration. Owner only, never on the relay, runner-wide. */
+  runnerMigrateExport: {
+    payload: RunnerMigrateExportPayload;
+    result: RunnerMigrateExportResult;
+  };
+  /** On the new runner: put the old one's migration in, each board under
+   *  the same password. Owner only, never on the relay, runner-wide. */
+  runnerMigrateImport: {
+    payload: RunnerMigrateImportPayload;
+    result: RunnerMigrateImportResult;
+  };
+  /** The servers' checklist from the last import; `recreate` starts one
+   *  first, the owner's confirm. Owner only, never on the relay. */
+  runnerMigrateServers: {
+    payload: RunnerMigrateServersPayload;
+    result: { servers: RunnerMigrateServer[]; output?: string };
   };
   /** The jobs the default branch declares (.agents/skills/deploy/jobs.json). */
   jobsList: {

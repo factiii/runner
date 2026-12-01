@@ -1,20 +1,37 @@
 import { execFile } from "node:child_process";
+import crypto from "node:crypto";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 
 import type { Command } from "commander";
 
-import type { RunnerService } from "@shared/all/domains/electron";
+import type {
+  RunnerMigrateBoard,
+  RunnerMigrateImportResult,
+  RunnerMigrateServer,
+  RunnerService,
+} from "@shared/all/domains/electron";
 import { boardHoldsSecrets } from "@shared/all/helpers/board-agent-core/host-secrets";
 import {
   exportSecretsBackup,
   restoreSecretsBackup,
 } from "@shared/all/helpers/board-agent-core/secrets-backup";
+import {
+  runnerMigrateExportSchema,
+  runnerMigrateImportSchema,
+  runnerMigrateServersSchema,
+} from "@shared/all/validators";
 
 import { boardLabel, knownBoards } from "./boardRegistry";
 import { configExists } from "./config";
 import { runningServices } from "./machineHealthIo";
+import {
+  collectServers,
+  type MigrationServer,
+  recreateServer,
+  serverChecklist,
+} from "./migrateServers";
 import { CONFIG_DIR, safeSlug, spaceDirPath } from "./paths";
 import { promptPassword } from "./promptPassword";
 
@@ -28,6 +45,13 @@ import { promptPassword } from "./promptPassword";
 // (`factiii-runner setup`) and the boards come from the server, as for any
 // new runner. Import never overwrites: a board that already has secrets,
 // or a skill file that already exists, is left alone and named.
+//
+// The same export and import run runner to runner from the app (Server >
+// Move to a new runner, daemon.ts `runnerMigrate*`): the app carries the
+// migration over its direct links, the old runner seals the secrets under a
+// one-time passphrase that travels with it, and each board keeps its
+// password. Import keeps the servers' list (migrated-servers.json) for the
+// checklist the owner recreates them from, one confirm at a time.
 
 const FORMAT = "factiii-runner-migration";
 const VERSION = 1;
@@ -62,7 +86,14 @@ export type Migration = {
    *  agents read only when named. Absent from older migration files. */
   skillsOnRequest?: Record<string, string>;
   services: MigrationService[];
+  /** The same servers with what it takes to start each again
+   *  (migrateServers.ts). Absent from older migration files. */
+  servers?: MigrationServer[];
 };
+
+/** The checklist of servers from the last import, on the new runner. */
+const migratedServersFile = () =>
+  path.join(CONFIG_DIR, "migrated-servers.json");
 
 export const skillsRoot = (home = os.homedir()) =>
   path.join(home, ".agents", "skills");
@@ -163,6 +194,192 @@ const serviceRows = async (): Promise<MigrationService[]> =>
     running,
   }));
 
+/** Every board this runner knows, and whether it holds secrets (a board
+ *  that does needs its password to move them). */
+export async function migrationBoards(): Promise<RunnerMigrateBoard[]> {
+  return Promise.all(
+    knownBoards(CONFIG_DIR).map(async (b) => ({
+      slug: b.slug,
+      ...(b.name ? { name: b.name } : {}),
+      holdsSecrets: await boardHoldsSecrets(spaceDirPath(b.slug)),
+    })),
+  );
+}
+
+type PasswordFor = (board: {
+  slug: string;
+  name?: string;
+}) => Promise<string | null>;
+
+/** The migration of this runner. A board with secrets and no password
+ *  leaves them behind; a wrong one throws, named by its board. */
+export async function buildMigration(
+  passphrase: string,
+  passwordFor: PasswordFor,
+): Promise<Migration> {
+  const boards: MigrationBoard[] = [];
+  for (const b of knownBoards(CONFIG_DIR)) {
+    const spaceDir = spaceDirPath(b.slug);
+    let secrets: string | null = null;
+    if (await boardHoldsSecrets(spaceDir)) {
+      const password = await passwordFor(b);
+      if (password) {
+        secrets = await exportSecretsBackup({
+          spaceDir,
+          board: safeSlug(b.slug),
+          password,
+          passphrase,
+        }).catch((err: unknown) => {
+          throw new Error(
+            `${boardLabel(b, b.slug)}: ${err instanceof Error ? err.message : String(err)}`,
+          );
+        });
+      }
+    }
+    boards.push({ id: b.id, slug: b.slug, name: b.name, secrets });
+  }
+  const services = await runningServices(run);
+  return {
+    format: FORMAT,
+    version: VERSION,
+    createdAt: new Date().toISOString(),
+    from: os.hostname(),
+    boards,
+    skills: await collectSkills(skillsRoot()),
+    skillsOnRequest: await collectSkills(skillsOnRequestRoot()),
+    services: services.map(({ kind, name, ports, running }) => ({
+      kind,
+      name,
+      ports,
+      running,
+    })),
+    servers: await collectServers(services),
+  };
+}
+
+/** Put a migration into this runner: each board's secrets under the
+ *  password `passwordFor` gives (none: skipped), the skills, and the
+ *  servers' checklist. Never over what is already here. */
+export async function applyMigration(
+  m: Migration,
+  passphrase: string,
+  passwordFor: PasswordFor,
+): Promise<RunnerMigrateImportResult> {
+  const boards: string[] = [];
+  for (const b of m.boards.filter((x) => x.secrets)) {
+    const spaceDir = spaceDirPath(b.slug);
+    const label = boardLabel(b, b.slug);
+    if (await boardHoldsSecrets(spaceDir)) {
+      boards.push(`${label}: already has secrets here, left alone.`);
+      continue;
+    }
+    const password = await passwordFor(b);
+    if (!password) {
+      boards.push(`${label}: skipped.`);
+      continue;
+    }
+    const res = await restoreSecretsBackup({
+      spaceDir,
+      bundle: b.secrets ?? "",
+      passphrase,
+      password,
+    });
+    boards.push(
+      `${label}: ${res.secrets.length} keys and ${res.files.length} files restored.`,
+    );
+  }
+  const skills = { written: 0, kept: 0 };
+  for (const [root, files] of [
+    [skillsRoot(), m.skills],
+    [skillsOnRequestRoot(), m.skillsOnRequest ?? {}],
+  ] as const) {
+    for (const [rel, data] of Object.entries(files)) {
+      const target = safeSkillPath(root, rel);
+      if (!target) continue;
+      try {
+        await fs.mkdir(path.dirname(target), { recursive: true });
+        await fs.writeFile(target, Buffer.from(data, "base64"), {
+          flag: "wx",
+        });
+        skills.written++;
+      } catch {
+        skills.kept++;
+      }
+    }
+  }
+  if (m.servers?.length) {
+    await fs.writeFile(migratedServersFile(), JSON.stringify(m.servers), {
+      mode: 0o600,
+    });
+  }
+  return { boards, skills, servers: await migratedServers() };
+}
+
+const readMigratedServers = async (): Promise<MigrationServer[]> => {
+  try {
+    return JSON.parse(
+      await fs.readFile(migratedServersFile(), "utf-8"),
+    ) as MigrationServer[];
+  } catch {
+    return [];
+  }
+};
+
+/** The checklist from the last import: each server, running here or not. */
+export async function migratedServers(): Promise<RunnerMigrateServer[]> {
+  const servers = await readMigratedServers();
+  return servers.length
+    ? serverChecklist(servers, await runningServices(run))
+    : [];
+}
+
+/** Recreate one server of the checklist, by its id: the owner's confirm. */
+export async function recreateMigrated(id: string): Promise<string> {
+  const server = (await readMigratedServers()).find((s) => s.id === id);
+  if (!server?.recipe) {
+    throw new Error("That server has nothing to recreate it from here.");
+  }
+  return recreateServer(server.recipe);
+}
+
+export const MIGRATE_ACTIONS = new Set([
+  "runnerMigrateExport",
+  "runnerMigrateImport",
+  "runnerMigrateServers",
+]);
+
+/** The app's Move to a new runner, as the daemon answers it (owner only and
+ *  never on the relay: daemon.ts and runner-access.ts check both first). */
+export async function handleMigrateAction(
+  action: string,
+  payload: unknown,
+): Promise<unknown> {
+  if (action === "runnerMigrateExport") {
+    const { passwords } = runnerMigrateExportSchema.parse(payload ?? {});
+    const boards = await migrationBoards();
+    if (!passwords) return { boards };
+    // One-time: it seals the secrets for the trip and goes only beside
+    // them, over the owner's direct link, so nobody types one.
+    const passphrase = crypto.randomBytes(32).toString("base64url");
+    const m = await buildMigration(
+      passphrase,
+      async (b) => passwords[b.slug] ?? null,
+    );
+    return { boards, bundle: JSON.stringify(m), passphrase };
+  }
+  if (action === "runnerMigrateImport") {
+    const p = runnerMigrateImportSchema.parse(payload ?? {});
+    return applyMigration(
+      parseMigration(p.bundle),
+      p.passphrase,
+      async (b) => p.passwords[b.slug] ?? null,
+    );
+  }
+  const { recreate } = runnerMigrateServersSchema.parse(payload ?? {});
+  const output = recreate ? await recreateMigrated(recreate) : undefined;
+  return { servers: await migratedServers(), ...(output ? { output } : {}) };
+}
+
 function printCheck(m: Migration, now: MigrationService[]) {
   const missing = missingServices(m.services, now);
   console.log(
@@ -175,7 +392,8 @@ function printCheck(m: Migration, now: MigrationService[]) {
     );
   }
   console.log(
-    "\nThen: factiii-runner doctor, and on each board run a job or two to see its secrets work.",
+    "\nTo recreate them: Server > Move to a new runner in the app, one confirm each.\n" +
+      "Then: factiii-runner doctor, and on each board run a job or two to see its secrets work.",
   );
 }
 
@@ -217,38 +435,14 @@ export function registerMigrateCommands(program: Command) {
             "A migration needs a terminal to type the passwords into.",
           );
         if (passphrase !== again) throw new Error("The passphrases differ.");
-        const boards: MigrationBoard[] = [];
-        for (const b of knownBoards(CONFIG_DIR)) {
-          const spaceDir = spaceDirPath(b.slug);
-          let secrets: string | null = null;
-          if (await boardHoldsSecrets(spaceDir)) {
-            const label = boardLabel(b, b.slug);
-            const password = await promptPassword(
-              `${label} board password (Enter to leave its secrets behind): `,
-            );
-            if (password) {
-              secrets = await exportSecretsBackup({
-                spaceDir,
-                board: safeSlug(b.slug),
-                password,
-                passphrase,
-              });
-            } else {
-              console.log(`  ${label}: secrets left behind.`);
-            }
-          }
-          boards.push({ id: b.id, slug: b.slug, name: b.name, secrets });
-        }
-        const m: Migration = {
-          format: FORMAT,
-          version: VERSION,
-          createdAt: new Date().toISOString(),
-          from: os.hostname(),
-          boards,
-          skills: await collectSkills(skillsRoot()),
-          skillsOnRequest: await collectSkills(skillsOnRequestRoot()),
-          services: await serviceRows(),
-        };
+        const m = await buildMigration(passphrase, async (b) => {
+          const label = boardLabel(b, b.slug);
+          const password = await promptPassword(
+            `${label} board password (Enter to leave its secrets behind): `,
+          );
+          if (!password) console.log(`  ${label}: secrets left behind.`);
+          return password || null;
+        });
         const file = path.resolve(
           opts.out ??
             `runner-migration-${m.createdAt.slice(0, 10)}.factiii-migration`,
@@ -258,7 +452,7 @@ export function registerMigrateCommands(program: Command) {
           flag: "wx",
         });
         console.log(
-          `\nWrote ${file}: ${boards.filter((b) => b.secrets).length} boards' secrets, ` +
+          `\nWrote ${file}: ${m.boards.filter((b) => b.secrets).length} boards' secrets, ` +
             `${Object.keys(m.skills).length} skill files, ${m.services.length} servers.\n` +
             "Move it and its passphrase to the new machine separately, then: factiii-runner migrate import <file>\n",
         );
@@ -286,56 +480,16 @@ export function registerMigrateCommands(program: Command) {
           throw new Error(
             "An import needs a terminal to type the passphrase into.",
           );
-        for (const b of m.boards.filter((x) => x.secrets)) {
-          const spaceDir = spaceDirPath(b.slug);
-          const label = boardLabel(b, b.slug);
-          if (await boardHoldsSecrets(spaceDir)) {
-            console.log(`  ${label}: already has secrets here, left alone.`);
-            continue;
-          }
+        const report = await applyMigration(m, passphrase, async (b) => {
           const password = await promptPassword(
-            `New ${label} board password: `,
+            `New ${boardLabel(b, b.slug)} board password: `,
           );
-          if (!password) {
-            console.log(`  ${label}: skipped.`);
-            continue;
-          }
-          const res = await restoreSecretsBackup({
-            spaceDir,
-            bundle: b.secrets ?? "",
-            passphrase,
-            password,
-          });
-          console.log(
-            `  ${label}: ${res.secrets.length} keys and ${res.files.length} files restored.`,
-          );
-        }
-        for (const [root, files] of [
-          [skillsRoot(), m.skills],
-          [skillsOnRequestRoot(), m.skillsOnRequest ?? {}],
-        ] as const) {
-          let written = 0;
-          const kept: string[] = [];
-          for (const [rel, data] of Object.entries(files)) {
-            const target = safeSkillPath(root, rel);
-            if (!target) continue;
-            try {
-              await fs.mkdir(path.dirname(target), { recursive: true });
-              await fs.writeFile(target, Buffer.from(data, "base64"), {
-                flag: "wx",
-              });
-              written++;
-            } catch {
-              kept.push(rel);
-            }
-          }
-          if (!written && !kept.length) continue;
-          console.log(`\nSkills: ${written} files written to ${root}.`);
-          if (kept.length)
-            console.log(
-              `  Already here, left alone: ${kept.slice(0, 10).join(", ")}${kept.length > 10 ? ` and ${kept.length - 10} more` : ""}`,
-            );
-        }
+          return password || null;
+        });
+        for (const line of report.boards) console.log(`  ${line}`);
+        console.log(
+          `\nSkills: ${report.skills.written} files written, ${report.skills.kept} already here and left alone.`,
+        );
         printCheck(m, await serviceRows());
       }),
     );

@@ -66,6 +66,12 @@ model Upload {
   // (.specs/uploads.md → "Admin storage waiver").
   storageWaivedAt   DateTime?
   storageWaivedById Int?
+  // The owner asked the admins to waive it (Request free storage). Asking
+  // changes nothing; the admin decides (.specs/uploads.md).
+  storageWaiverRequestedAt DateTime?
+  // An admin declined that request: the owner cannot ask again. Cleared by a
+  // waiver.
+  storageWaiverDeclinedAt  DateTime?
   // Set while the server trims a screen recording (helpers/trimUpload.ts) and
   // cleared when the trimmed file has replaced the RAW variant. A post refuses
   // the upload while it is set, so the untrimmed take is never published
@@ -109,12 +115,11 @@ model Upload {
   mediaVector       MediaVector?
 
   @@index([productId])
-  // User media galleries (upload.findMany by userId) + cascade delete in the
-  // account-deletion job (upload.deleteMany by userId). Table grows per image.
-  @@index([userId])
   @@index([vaultFolderId])
   @@index([sourceFactiiiId])
-  // The duplicate check: "does this user already hold these bytes".
+  // The duplicate check: "does this user already hold these bytes". Its userId
+  // prefix also serves user media galleries (upload.findMany by userId) and the
+  // account-deletion job's upload.deleteMany by userId.
   @@index([userId, sha256])
   @@index([userId, ontologyAt])
   // The unattached-upload sweep: "which post uploads have waited too long".
@@ -187,7 +192,6 @@ model Post {
   // AUTO_TAG_MAX_ATTEMPTS, so an outage does not retry one post forever.
   autoTagAttempts      Int                @default(0)
 
-  @@index([spaceId, status])
   @@index(parentPostId)
   @@index([parentPostId, userId]) // For replies count query with userId filter
   @@index(userId)
@@ -290,7 +294,6 @@ model VaultFolder {
   uploads      Upload[]
 
   @@unique([userId, provider, externalId])
-  @@index([userId])
 }
 
 model VaultShare {
@@ -315,9 +318,6 @@ model PostFactiiiCount {
 
   @@unique([factiiiId, postId])
   @@index([postId, factiiiId])
-  @@index([postId]) // Index for batch postId lookups in board view
-  @@index([factiiiId]) // Add index for factiiiId lookups
-  @@index([factiiiId, postId])
 }
 
 model PostFactiii {
@@ -392,8 +392,6 @@ enum UploadLifecycle {
 enum UploadStatus {
   PUBLISHED
   DELETED
-  S3_MISSING //Was in DB, but not S3 bucket
-  DB_MISSING //Was in S3 bucket, but not DB
   SOURCE_MISSING //External hot-linked source (e.g. scraped Wikipedia URL) permanently unavailable (4xx). Skipped by embedding; rendered as a branded placeholder.
 }
 
@@ -453,6 +451,7 @@ enum PostStatus {
   DELETED //post deleted by user; deletedContentScrubJob scrubs it once deletionScheduledAt passes
   DRAFT //Post held in draft for user
   ARCHIVED //Hidden from every feed, search and list; the author restores it to PUBLISHED
+  PROFILE //An account's bio, held as a post so it takes awards (User.bioPostId); never listed in a feed
 }
 
 enum PostFactiiiStatus {

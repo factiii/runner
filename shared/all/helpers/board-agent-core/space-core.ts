@@ -97,7 +97,7 @@ import {
 import { authorizeAndRun, containedCwd } from './secrets-run';
 import { SessionWindows, UnlockWindow } from './secrets-window';
 import type { AgentEventSink, CardAIConfig, ConfigProvider } from './session';
-import { ActivityTracker } from './session';
+import { ActivityTracker, hasRepo } from './session';
 import { type SessionLinks, withSessionCardTools } from './session-card-tools';
 import type { HypervisorHost } from './session-hypervisor';
 import { ensureRedis, ensureStateStore } from './state';
@@ -942,6 +942,7 @@ export class SpaceCore {
     gitConnections?: GitConnectionChoice[];
     terminalDefault: TerminalDefault;
     terminalCommand: string;
+    publicRepo: boolean;
   }> {
     const config = this.configProvider.readConfig(this.spaceSlug);
     return {
@@ -951,6 +952,7 @@ export class SpaceCore {
       gitConnections: this.configProvider.gitConnectionChoices?.(),
       terminalDefault: resolveTerminalDefault(config.terminalDefault),
       terminalCommand: config.terminalCommand ?? '',
+      publicRepo: Boolean(config.publicRepo),
       repoUrl: config.repoUrl,
       mainBranch: config.mainBranch,
       gitName: config.gitName,
@@ -983,6 +985,7 @@ export class SpaceCore {
     gitConnectionId?: string;
     terminalDefault?: TerminalDefault;
     terminalCommand?: string;
+    publicRepo?: boolean;
   }): { success: boolean } {
     const existing = this.configProvider.readConfig(this.spaceSlug);
     if (
@@ -1013,7 +1016,13 @@ export class SpaceCore {
       terminalCommand:
         partial.terminalCommand !== undefined
           ? cleanTerminalCommand(partial.terminalCommand)
-          : existing.terminalCommand
+          : existing.terminalCommand,
+      // Picking an account or a token makes the repo a signed-in one again.
+      publicRepo:
+        partial.publicRepo ??
+        (partial.gitConnectionId || partial.githubToken
+          ? false
+          : existing.publicRepo)
     };
     this.configProvider.writeConfig(this.spaceSlug, updated);
     // A different repo invalidates the clone and every worktree under it, and
@@ -1087,7 +1096,7 @@ export class SpaceCore {
    *  space is not git-backed. Any change - a first connect, a rotated token, a
    *  new base branch - yields a new key and so re-runs the lane. */
   private gitLaneKeyFor(config: CardAIConfig): string | null {
-    if (!config.repoUrl || !config.githubToken) return null;
+    if (!hasRepo(config)) return null;
     return JSON.stringify([
       config.repoUrl,
       config.mainBranch,
@@ -1099,7 +1108,7 @@ export class SpaceCore {
    *  repo means the clone and every worktree belong to the wrong project. */
   private async repoChanged(): Promise<boolean> {
     const config = this.configProvider.readConfig(this.spaceSlug);
-    if (!config.repoUrl || !config.githubToken) return false;
+    if (!hasRepo(config)) return false;
     const target = this.target();
     try {
       // By repo identity, so a token rotation isn't read as a repo change. A
@@ -1295,7 +1304,7 @@ export class SpaceCore {
   async refreshOriginToken(): Promise<boolean> {
     try {
       const config = this.configProvider.readConfig(this.spaceSlug);
-      if (!config.repoUrl || !config.githubToken) return true;
+      if (!hasRepo(config)) return true;
       // A lane in flight sets its own URL last; let it finish first.
       await this.gitLanePromise?.catch(() => undefined);
       // A clone of another repo is wiped by the next full provision, which
@@ -1658,14 +1667,14 @@ export class SpaceCore {
   async bareWorkNames(): Promise<string[]> {
     const config = this.configProvider.readConfig(this.spaceSlug);
     // No repo, no worktrees: every name is free.
-    if (!config.githubToken || !config.repoUrl) return [];
+    if (!hasRepo(config)) return [];
     await this.ensureSpaceWorkspace();
     return listWorkNames(this.target());
   }
 
   async cardRemoteBranches(): Promise<string[]> {
     const config = this.configProvider.readConfig(this.spaceSlug);
-    if (!config.githubToken || !config.repoUrl) return [];
+    if (!hasRepo(config)) return [];
     // Branches come from the primary clone's origin, so ensure the workspace
     // (and its clone) exist first, and refetch: a branch pushed since this
     // space was provisioned is otherwise missing from the picker.

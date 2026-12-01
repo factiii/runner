@@ -57,6 +57,7 @@ import {
   RUNNER_SIGNIN_ACTIONS,
   refusal,
   runsDangerousJobs,
+  PUBLIC_VAULT_MEMBER,
   type VouchedScope,
   withGrant
 } from '@shared/all/helpers/board-agent-core/runner-access';
@@ -138,6 +139,7 @@ import type { JobStart } from './activity/registry';
 import { boardLabel, describeBoard, knownBoards, noteBoard, rekeyBoard } from './boardRegistry';
 import { removeDesktopViewLeftovers } from './cleanup';
 import { defaultScanDeps, scanMachine } from './machineScan';
+import { handleMigrateAction, MIGRATE_ACTIONS } from './migrate';
 import { createDaemonNuke, type DaemonNuke } from './daemonNuke';
 import { keepLogLimited } from './logLimit';
 import { machineNukeHost, stopTmuxSessionsIn, unpairOverSocket } from './nukeHost';
@@ -833,7 +835,9 @@ export async function startDaemon(config: RunnerConfig): Promise<void> {
   /** A link for a board or Runner Cloud, not only for mail. */
   const reachesMore = (scope: ChannelScope): boolean =>
     reaches(scope, 'jobs') ||
-    (scope.role === 'member' && scope.vault === true && vault.isMember(scope.userId));
+    (scope.role === 'member' && scope.vault === true && vault.isMember(scope.userId)) ||
+    // A public profile board's reader (vault-core/access.ts).
+    (scope.role === 'member' && scope.vaultPublic === true && vault.isMember(PUBLIC_VAULT_MEMBER));
   /** Someone in a secure chat with the owner who comes only to deliver mail
    *  to the Vault mailbox. Admitted while the owner has delivery on. */
   const mailOnly = (scope: ChannelScope): boolean => isMailOnly(scope, reachesMore(scope));
@@ -1851,6 +1855,16 @@ export async function startDaemon(config: RunnerConfig): Promise<void> {
         ack(ackError(err));
       }
     })();
+  });
+
+  // The server asks the owner's own AI for a feature it starts itself (a
+  // private post's auto-tag, .specs/auto-tag.md): the same answer an app's
+  // `aiPrompt` gets, as the owner's Activity job. The server sends it only to
+  // the owner's runner.
+  socket.on('runner:ai-prompt', (raw, ack) => {
+    void trackedAiPrompt(askEngines, raw, hypervisor.owner(), activity)
+      .then(ack)
+      .catch((err: unknown) => ack({ error: err instanceof Error ? err.message : String(err) }));
   });
 
   // A Routine is due (.specs/routines.md): open a Chat session on its board
@@ -2904,7 +2918,7 @@ const asJobEngine = (raw: unknown) =>
 async function trackedAiPrompt(
   engines: AiPromptEngines,
   payload: unknown,
-  scope: ChannelScope,
+  scope: Parameters<typeof personOf>[0],
   activity: ActivityHost
 ): Promise<Awaited<ReturnType<typeof answerAiPrompt>>> {
   const asked = (payload ?? {}) as { prompt?: unknown; engine?: unknown };
@@ -3097,6 +3111,25 @@ async function handleDataChannelMessage(
       }
       const result = await scanMachine(defaultScanDeps(hostname()));
       console.log(`[${ts()}] ✓ machineScan for ${scope.name}`);
+      sendResult({ type: 'result', requestId, result });
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      console.error(`[${ts()}] ✗ ${action} FAILED: ${message}`);
+      sendResult({ type: 'result', requestId, error: message });
+    }
+    return;
+  }
+
+  // Move to a new runner (migrate.ts): every board's secrets and the
+  // machine's servers, so runner-wide and the owner's alone, on a direct
+  // link (the relay was refused above).
+  if (MIGRATE_ACTIONS.has(action)) {
+    try {
+      if (scope.role !== 'owner') {
+        throw new Error('Only the owner of this runner can move it.');
+      }
+      const result = await handleMigrateAction(action, payload);
+      console.log(`[${ts()}] ✓ ${action} for ${scope.name}`);
       sendResult({ type: 'result', requestId, result });
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);

@@ -1,8 +1,8 @@
 {
   "name": "@factiii/runner",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "description": "Factiii Runner, run Board AI agents on a machine you control. Pairs with the Factiii web/mobile clients over WebRTC.",
-  "license": "ISC",
+  "license": "MIT",
   "homepage": "https://factiii.com",
   "repository": {
     "type": "git",
@@ -40,7 +40,8 @@
     "embedder/",
     "vendor/tmux-resurrect/",
     "README.md",
-    "DISCLOSURE"
+    "DISCLOSURE",
+    "LICENSE"
   ],
   "scripts": {
     "build": "node build.mjs",

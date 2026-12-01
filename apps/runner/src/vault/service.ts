@@ -404,7 +404,9 @@ export class RunnerVault {
     return {
       role,
       members,
-      readers: vaultReaders(this.ownerId, members),
+      // A reader of a public board reads the owner's files, not the ones
+      // members added for each other.
+      readers: role === 'reader' ? vaultReaders(this.ownerId, new Set()) : vaultReaders(this.ownerId, members),
       caller: scope.role === 'owner' ? this.ownerId : scope.userId
     };
   }
@@ -419,7 +421,8 @@ export class RunnerVault {
     if (!vaultActionAllowed(role, action)) throw new Error(vaultOwnerOnly(action));
     switch (action) {
       case 'vaultStatus':
-        return this.status(role, readers, members);
+        // A reader never gets here (vault-core/access.ts READER_ACTIONS).
+        return this.status(role === 'owner' ? 'owner' : 'member', readers, members);
       case 'vaultRpc': {
         if (!this.router) throw new Error(VAULT_ROUTER_UPDATING);
         const { path, input } = vaultRpcSchema.parse(payload);

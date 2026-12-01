@@ -79,6 +79,7 @@ const ROUTE_SEGMENTS = [
   'trending',
   // The old profile prefix; /user/<name> now redirects to /<name>.
   'user',
+  'vault',
   'verify',
   'verify-email',
   'vol2',

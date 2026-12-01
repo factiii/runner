@@ -1,4 +1,5 @@
 import type { AiAnsweredBy } from '../validators/aiSource';
+import type { AiPromptPayload } from '../validators/oakboxBackend';
 import type {
   RoutineDueAck,
   RoutineDueFrame,
@@ -70,6 +71,8 @@ export interface RTCIceCandidateInit {
 
 export interface ActivityStatus {
   userId: number;
+  // For apps before 2026-11-29, which update only this conversation.
+  conversationId?: string;
   lastActive: Date | null;
   isActive: boolean;
 }
@@ -656,6 +659,19 @@ export interface ServerToClientEvents {
     data: RoutineDueFrame,
     ack: (res: RoutineDueAck) => void
   ) => void;
+  /** One prompt for the owner's own AI (vault/aiPrompt.ts), for a feature
+   *  the server starts with no app to ask the runner: a private post's
+   *  auto-tag (.specs/auto-tag.md). Sent only to the owner's runner. */
+  'runner:ai-prompt': (
+    data: AiPromptPayload,
+    ack: (
+      res: RunnerAck<{
+        text: string;
+        engine: 'claude' | 'codex' | 'ollama';
+        model: string | null;
+      }>
+    ) => void
+  ) => void;
   /** A session on another runner reads, messages or starts a session here
    *  (.specs/card-sessions.md "Across runners"). The server checked that
    *  `actor` may use both runners on those boards; the runner checks its own
@@ -783,6 +799,9 @@ export type RunnerScope =
       /** An accepted peer of the owner's shared vault whom the runner let
        *  into its Vault (.specs/runner-vault.md "Sharing"). */
       vault?: boolean;
+      /** The owner's profile board is public and the runner let the public
+       *  into Runner Cloud (`PUBLIC_VAULT_MEMBER`): read only. */
+      vaultPublic?: boolean;
       /** They share a secure chat with the owner, whose signed Vault address
        *  names this runner: they may deliver mail to its mailbox and nothing
        *  else (.specs/secure-chat.md → Vault mailbox). */

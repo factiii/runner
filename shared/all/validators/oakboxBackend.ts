@@ -207,5 +207,9 @@ export const oakboxBackendSetSchema = z.object({
    *  Claude Code"); one of the account's own. Null is Oakbox's runner, else
    *  the first online. Absent from an app from before it: the saved one is
    *  kept. */
-  aiRunnerId: z.number().int().positive().nullable().optional()
+  aiRunnerId: z.number().int().positive().nullable().optional(),
+  /** Auto Tag reads the account's private posts on its AI source
+   *  (.specs/auto-tag.md "Private posts"). Absent from an app from before
+   *  it: the saved one is kept. */
+  autoTagPrivate: z.boolean().optional()
 });

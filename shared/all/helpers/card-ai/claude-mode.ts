@@ -34,7 +34,7 @@ import type {
   LogEntry,
   SessionSummary
 } from '../board-agent-core/session';
-import { toSummary } from '../board-agent-core/session';
+import { hasRepo, toSummary } from '../board-agent-core/session';
 import type { SpaceCore } from '../board-agent-core/space-core';
 import type { AskRecord, CardRecord } from '../board-agent-core/state';
 import { BoardConversations } from './board-conversations';
@@ -319,7 +319,7 @@ export class ClaudeModeEngine implements ModeEngine {
     const config = this.core.readConfig();
     // Git repo when connected, else home.
     const paths = this.core.target().paths;
-    return config.repoUrl && config.githubToken ? paths.repo : paths.root;
+    return hasRepo(config) ? paths.repo : paths.root;
   }
 
   /** cwd for the board's Ask terminal, resolved by the board key. */
@@ -517,7 +517,7 @@ export class ClaudeModeEngine implements ModeEngine {
     }
 
     const config = this.core.readConfig();
-    const hasGit = Boolean(config.repoUrl && config.githubToken);
+    const hasGit = hasRepo(config);
 
     this.emitter.addLog(session, 'system', 'Preparing environment...');
     // ensureSpaceWorkspace emits its own setup-status lines and provisions the git clone.

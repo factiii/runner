@@ -96,7 +96,8 @@ function fillDefaults(config: Partial<CardAIConfig>): CardAIConfig {
       : {}),
     ...(config.terminalCommand !== undefined
       ? { terminalCommand: config.terminalCommand }
-      : {})
+      : {}),
+    ...(config.publicRepo ? { publicRepo: true } : {})
   };
 }
 

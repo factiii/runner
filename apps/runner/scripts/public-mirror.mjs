@@ -250,6 +250,7 @@ It holds \`apps/runner\` and exactly the shared files the runner compiles, so
 what you read here is what \`dist/cli.js\` is built from. Pull requests are not
 merged here; please open an issue instead.
 
+- License: MIT, see [LICENSE](LICENSE)
 - What the runner can do, and how you control it: [DISCLOSURE](apps/runner/DISCLOSURE)
 - What the Vault and Runner Cloud keep, who reads them, and how to report a problem: [SECURITY](SECURITY.md)
   (the code: \`shared/vault-core\`)
@@ -343,6 +344,9 @@ async function main() {
   for (const f of files) copy(f, out);
   // GitHub shows a root SECURITY.md as the repository's security policy.
   fs.copyFileSync(path.join(ROOT, 'shared/vault-core/SECURITY.md'), path.join(out, 'SECURITY.md'));
+  // And a root LICENSE as the repository's license (MIT, the same file npm
+  // ships in the package).
+  fs.copyFileSync(path.join(ROOT, 'apps/runner/LICENSE'), path.join(out, 'LICENSE'));
 
   const version = readJson('apps/runner/package.json').version;
   writeWorkspace(out, version, files);

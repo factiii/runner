@@ -83,6 +83,12 @@ export function parseRunnerGrants(raw: unknown): RunnerGrants {
   return Object.fromEntries(boards);
 }
 
+/** The runner's half of a public profile board (.specs/profile-board.md
+ *  "Public profile board"): Runner Cloud's share list holds this id, which no
+ *  account has, when the owner let the public read it. The server's half is
+ *  the board's public switch; either alone opens nothing. */
+export const PUBLIC_VAULT_MEMBER = '0';
+
 /** The accounts a runner reports as let into its Vault, off
  *  `runner:access-state` (`{ grants, vault: [userId] }`). Anything malformed is
  *  nobody, as with the grants; a runner from before the Vault sends none. */
@@ -271,6 +277,11 @@ export const OWNER_ONLY_ACTIONS: ReadonlySet<BoardAgentAction> =
     // Nuke erases the whole runner (nuke.ts): the owner's alone, by id too
     // (runnerNuke.ts nukeRefusal), and never on the relay.
     'runnerNuke',
+    // Move to a new runner: every board's secrets and the machine's servers
+    // (migrate.ts). The owner's alone, never on the relay.
+    'runnerMigrateExport',
+    'runnerMigrateImport',
+    'runnerMigrateServers',
     'opsRemoveOldCopy',
     'secretsChangePassword',
     'secretsExportBackup',
@@ -548,6 +559,9 @@ export type VouchedScope =
        *  runner reported them as let into its Vault. Both halves are checked
        *  again on the runner (shared/vault-core/access.ts). */
       vault?: boolean;
+      /** The owner's profile board is public, and the runner reported the
+       *  public as let into Runner Cloud: read only (vault-core/access.ts). */
+      vaultPublic?: boolean;
       /** The server found them in a secure chat with the owner, whose Vault
        *  address names this runner: mail delivery only (MAIL_ACTIONS). */
       mail?: boolean;
@@ -579,6 +593,7 @@ export function parseVouchedScope(raw: unknown): VouchedScope | null {
     userId,
     name,
     vault: scope.vault === true,
+    vaultPublic: scope.vaultPublic === true,
     mail: scope.mail === true,
     // Only ever narrows a mail link: alone it opens nothing.
     mailRetract: scope.mail === true && scope.mailRetract === true
@@ -687,7 +702,10 @@ export const RELAY_REFUSED_ACTIONS: ReadonlySet<BoardAgentAction> =
     'secretsOpenBackup',
     'secretsImportBackupPlan',
     'secretsImportBackupApply',
-    'secureUnlock'
+    'secureUnlock',
+    'runnerMigrateExport',
+    'runnerMigrateImport',
+    'runnerMigrateServers'
   ]);
 
 const nonEmptyString = (value: unknown): boolean =>

@@ -53,7 +53,9 @@ describe('the model table', () => {
     assert.equal(pick(mac(8)), 'llama3.2:3b');
     assert.equal(pick(mac(16)), 'llama3.1:8b');
     assert.equal(pick(mac(18)), 'llama3.1:8b');
-    assert.equal(pick(mac(36)), 'qwen2.5:14b');
+    assert.equal(pick(mac(24)), 'qwen2.5:14b');
+    assert.equal(pick(mac(32)), 'gemma3:27b');
+    assert.equal(pick(mac(36)), 'gemma3:27b');
     assert.equal(pick(mac(64)), 'qwen2.5:32b');
     assert.equal(pick(mac(128)), 'llama3.3:70b');
   });
@@ -81,6 +83,11 @@ describe('the model table', () => {
     assert.match(modelReason(machine), /fits an 8B model .* but only 8 GB is free on disk, so a 3B model/);
   });
 
+  it('offers gemma3:27b only with the disk for it', () => {
+    assert.equal(recommendModel(mac(32, 22))?.id, 'gemma3:27b');
+    assert.equal(recommendModel(mac(32, 21))?.id, 'qwen2.5:14b');
+  });
+
   it('says a machine too small for any model is, and points to Claude and Codex', () => {
     for (const machine of [mac(2), mac(64, 3)]) {
       assert.equal(recommendModel(machine), null);
@@ -92,7 +99,7 @@ describe('the model table', () => {
     const rows = fitModels(mac(16));
     assert.deepEqual(
       rows.map((r) => r.fits),
-      [true, true, true, false, false, false]
+      [true, true, true, false, false, false, false]
     );
     assert.equal(rows[3].blocker, 'Needs 24 GB memory; this machine has 16 GB.');
   });

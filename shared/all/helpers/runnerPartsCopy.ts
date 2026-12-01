@@ -271,6 +271,11 @@ export const vaultReading = (status: RunnerVaultStatus | null): boolean =>
 export const VAULT_SHARE_NONE =
   'Only you can open your Vault. To share Runner Cloud, add someone under Sharing in Oakbox, Account.';
 
+/** The switch for a public profile board's readers (.specs/profile-board.md
+ *  "Public profile board"): they list and download, nothing else. */
+export const PUBLIC_VAULT_PEER_NAME =
+  'While your profile board is public, anyone (read only)';
+
 /** The switch beside someone shared with in Oakbox: it lets them into Runner Cloud,
  *  never the Vault. */
 export const vaultShareLabel = (name: string) =>

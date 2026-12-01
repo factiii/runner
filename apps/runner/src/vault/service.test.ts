@@ -182,6 +182,26 @@ describe('runner vault', () => {
     await assert.rejects(vault.handle('vaultDelete', { uploadIds: ['nope'] }, OWNER));
   });
 
+  it('lets a public board reader list the owner files, read only', async () => {
+    // Anyone the server vouches for while the owner's profile board is public
+    // (.specs/profile-board.md "Public profile board").
+    const reader = { ...STRANGER, userId: '7', vault: false, vaultPublic: true };
+    await assert.rejects(vault.handle('vaultFiles', {}, reader), /not shared/);
+    await vault.handle('vaultShareSet', { memberId: '0', shared: true }, OWNER);
+    const { files } = (await vault.handle('vaultFiles', {}, reader)) as {
+      files: RunnerVaultFile[];
+    };
+    assert.ok(files.length > 0);
+    assert.ok(files.every((f) => f.addedBy === '1'));
+    await assert.rejects(
+      vault.handle('vaultUploadStart', { name: 'x.txt', size: 1, contentType: 'text/plain' }, reader),
+      /read only/
+    );
+    await assert.rejects(vault.handle('vaultDelete', { uploadIds: [files[0]!.id] }, reader), /read only/);
+    await vault.handle('vaultShareSet', { memberId: '0', shared: false }, OWNER);
+    await assert.rejects(vault.handle('vaultFiles', {}, reader), /not shared/);
+  });
+
   it('takes a peer out again', async () => {
     await vault.handle('vaultShareSet', { memberId: '2', shared: false }, OWNER);
     await assert.rejects(vault.handle('vaultStatus', {}, PEER), /not shared/);

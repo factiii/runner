@@ -74,6 +74,7 @@ import {
   listGithubBranches,
   listGithubRepos,
   pollGithubDeviceCode,
+  publicGithubRepo,
   startGithubDeviceCode
 } from './github-auth';
 import {
@@ -191,6 +192,7 @@ import type {
   SessionStarter,
   SessionSummary
 } from './session';
+import { hasRepo } from './session';
 import {
   answerSessionOp,
   type HypervisorBoard,
@@ -1683,7 +1685,7 @@ export class BoardAgentEngine {
    *  was only just picked, so this is also what makes it ready. */
   async repoDefaults(): Promise<RepoDefaults> {
     const config = this.core.readConfig();
-    if (!config.repoUrl || !config.githubToken) {
+    if (!hasRepo(config)) {
       throw this.core.notConnectedError(
         'Pick a repository for this board first.'
       );
@@ -4524,10 +4526,21 @@ export class BoardAgentEngine {
         // Codex's access reaches every session on the board, the owner's
         // included: only the owner changes it. A member's save keeps the rest.
         // So is the Git connection: it is the owner's GitHub account.
-        const { codexAccess, gitConnectionId, ...rest } = p;
-        return this.setConfig(
-          isOwnerContext(ctx) ? p : rest
-        ) as BoardAgentActionMap[A]['result'];
+        // A public repo by URL lets go of the owner's account too.
+        const { codexAccess, gitConnectionId, publicRepo, ...rest } = p;
+        if (!isOwnerContext(ctx)) {
+          return this.setConfig(rest) as BoardAgentActionMap[A]['result'];
+        }
+        if (!publicRepo) {
+          return this.setConfig(p) as BoardAgentActionMap[A]['result'];
+        }
+        const repo = await publicGithubRepo(p.repoUrl ?? '');
+        return this.setConfig({
+          repoUrl: repo.cloneUrl,
+          mainBranch: repo.defaultBranch,
+          gitConnectionId: '',
+          publicRepo: true
+        }) as BoardAgentActionMap[A]['result'];
       }
       case 'clearToken': {
         const p = payload as BoardAgentActionMap['clearToken']['payload'];
@@ -5176,6 +5189,13 @@ export class BoardAgentEngine {
         // app's own, which has no runner home to erase.
         throw new Error(
           'Only an installed runner (factiii-runner) can be nuked.'
+        );
+      case 'runnerMigrateExport':
+      case 'runnerMigrateImport':
+      case 'runnerMigrateServers':
+        // Answered by the installed runner's daemon (apps/runner migrate.ts).
+        throw new Error(
+          'Only an installed runner (factiii-runner) moves to a new one.'
         );
       default:
         throw new Error(`Unknown board-agent action: ${String(action)}`);

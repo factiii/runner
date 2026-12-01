@@ -37,6 +37,15 @@ export const LOCAL_AI_MODELS = [
     diskGb: 9.0,
     minMemoryGb: 24
   },
+  // The first model to pass the folder-chat test, 10 of 10 in three runs on
+  // the 32 GB runner Mac (.specs/runner-chat-files.md, Jon 2026-11-29).
+  {
+    id: 'gemma3:27b',
+    title: 'Gemma 3 27B',
+    params: '27B',
+    diskGb: 17,
+    minMemoryGb: 32
+  },
   {
     id: 'qwen2.5:32b',
     title: 'Qwen 2.5 32B',

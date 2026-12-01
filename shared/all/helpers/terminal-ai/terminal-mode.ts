@@ -39,7 +39,7 @@ import type {
   SessionSummary
 } from '../board-agent-core/session';
 import { installInWorktree } from '../board-agent-core/repo-install';
-import { toSummary } from '../board-agent-core/session';
+import { hasRepo, toSummary } from '../board-agent-core/session';
 import type { SpaceCore } from '../board-agent-core/space-core';
 import { worktreeFor } from '../board-agent-core/spacePaths';
 import type { CardRecord } from '../board-agent-core/state';
@@ -1065,7 +1065,7 @@ export class TerminalModeEngine implements ModeEngine {
     // One persistent workspace per space; git gets a worktree, else its root.
     await this.core.ensureSpaceWorkspace();
 
-    if (worktree && config.repoUrl && config.githubToken) {
+    if (worktree && hasRepo(config)) {
       const branch = baseBranch || config.mainBranch || 'main';
       // A launcher terminal is named by the user, so the tree and its branch
       // take that name instead of the random session id. A card opened in

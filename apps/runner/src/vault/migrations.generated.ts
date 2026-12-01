@@ -51,4 +51,16 @@ export const VAULT_MIGRATIONS: { id: string; sql: string }[] = [
     id: "0012_2026-11-26",
     sql: "-- AlterTable\nALTER TABLE \"Post\" ADD COLUMN     \"linkShared\" BOOLEAN NOT NULL DEFAULT false;"
   },
+  {
+    id: "0013_2026-11-29",
+    sql: "-- AlterTable\nALTER TABLE \"Upload\" ADD COLUMN     \"storageWaiverRequestedAt\" TIMESTAMP(3);"
+  },
+  {
+    id: "0014_2026-11-29",
+    sql: "-- AlterTable\nALTER TABLE \"Upload\" ADD COLUMN     \"storageWaiverDeclinedAt\" TIMESTAMP(3);\n\n-- DropIndex\nDROP INDEX \"Upload_userId_idx\";\n\n-- DropIndex\nDROP INDEX \"Post_spaceId_status_idx\";\n\n-- DropIndex\nDROP INDEX \"VaultFolder_userId_idx\";\n\n-- DropIndex\nDROP INDEX \"PostFactiiiCount_postId_idx\";\n\n-- DropIndex\nDROP INDEX \"PostFactiiiCount_factiiiId_idx\";\n\n-- DropIndex\nDROP INDEX \"PostFactiiiCount_factiiiId_postId_idx\";\n\n-- S3_MISSING / DB_MISSING leave UploadStatus: any row still holding one becomes\n-- SOURCE_MISSING, the status the code treats as \"file gone\" (placeholder, no embed).\nUPDATE \"Upload\" SET \"status\" = 'SOURCE_MISSING' WHERE \"status\"::text IN ('S3_MISSING', 'DB_MISSING');\n\n-- AlterEnum (the runner runs each migration in one transaction, so no BEGIN/COMMIT here)\nCREATE TYPE \"UploadStatus_new\" AS ENUM ('PUBLISHED', 'DELETED', 'SOURCE_MISSING');\nALTER TABLE \"Upload\" ALTER COLUMN \"status\" DROP DEFAULT;\nALTER TABLE \"Upload\" ALTER COLUMN \"status\" TYPE \"UploadStatus_new\" USING (\"status\"::text::\"UploadStatus_new\");\nALTER TYPE \"UploadStatus\" RENAME TO \"UploadStatus_old\";\nALTER TYPE \"UploadStatus_new\" RENAME TO \"UploadStatus\";\nDROP TYPE \"UploadStatus_old\";\nALTER TABLE \"Upload\" ALTER COLUMN \"status\" SET DEFAULT 'PUBLISHED';"
+  },
+  {
+    id: "0015_2026-11-30",
+    sql: "-- AlterEnum\nALTER TYPE \"PostStatus\" ADD VALUE 'PROFILE';"
+  },
 ];

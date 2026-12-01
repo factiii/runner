@@ -183,9 +183,23 @@ export enum FactiiiRequirement {
   APPROXIMATE_LOCATION = 'APPROXIMATE_LOCATION', // Randomizes location by ~0.5 miles when tagged
   MEDIA_MATCH = 'MEDIA_MATCH', // Groups this media with structurally-similar posts (e.g. the same meme) and makes them searchable; allows no other requirements
   LIST = 'LIST', // Renders this factiii as a list/column on a board space
-  ROOT = 'ROOT' // Runs against every uploaded file: the description IS the skill, and the other requirements decide what the tag carries
+  ROOT = 'ROOT', // Runs against every uploaded file: the description IS the skill, and the other requirements decide what the tag carries
+  REVIEW = 'REVIEW' // A star review: stars in PostFactiii.number, optional text in data; verified humans only, one per user; the post shows the average
   // POSTFACTIII_REQUIRED = 'POSTFACTIII_REQUIRED' // Requires specific factiii to be present on the post
 }
+
+/** A REVIEW factiii's stars: validateFactiiis checks the range and the
+ *  clients draw this many. */
+export const REVIEW_STARS = { min: 1, max: 5 } as const;
+
+/** The rating chip on a post: "4.3 ★ (212)", the mean of the reviews it is
+ *  given (the post's visible ones). Null when none carries stars. */
+export const formatReviewAverage = (reviews: { number: number | null }[]) => {
+  const stars = reviews.flatMap((r) => (r.number === null ? [] : [r.number]));
+  if (stars.length === 0) return null;
+  const mean = stars.reduce((sum, n) => sum + n, 0) / stars.length;
+  return `${mean.toFixed(1)} ★ (${stars.length})`;
+};
 
 export enum FactiiiStatus {
   PENDING = 'PENDING',

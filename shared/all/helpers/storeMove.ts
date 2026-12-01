@@ -46,6 +46,11 @@ export const MOVE_LABEL: Record<VaultStore, string> = {
   cloud: 'Move to Cloud'
 };
 
+/** Under a Move out of Cloud (Jon, 2026-11-29, accepting the 180 days):
+ *  what is left of the file at Factiii, said before it moves. */
+export const CLOUD_LEAVES_NOTE =
+  'Removed from Factiii now. Our disaster backups let go of it within 7 days (the database) and 180 days (files).';
+
 /** Under the buttons on a Vault item: why the Cloud is not there. */
 export const VAULT_STAYS_NOTE =
   'A Vault item never goes to the Cloud. Move it to Runner Cloud first if you want it there.';

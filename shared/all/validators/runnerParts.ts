@@ -61,6 +61,33 @@ export const runnerNukeSchema = z
   .strict();
 export type RunnerNukePayload = z.infer<typeof runnerNukeSchema>;
 
+/** Move a runner to a new one over the app's direct links (.specs/runner-setup.md
+ *  "Moving to a new machine"): board passwords by slug; a board left out
+ *  leaves its secrets behind. */
+const migratePasswords = z.record(z.string().max(200), z.string().min(1).max(1024));
+
+/** Without `passwords`, the boards only; with them, the migration. */
+export const runnerMigrateExportSchema = z
+  .object({ passwords: migratePasswords.optional() })
+  .strict();
+export type RunnerMigrateExportPayload = z.infer<typeof runnerMigrateExportSchema>;
+
+/** The old runner's migration, as it answered, into the new one. */
+export const runnerMigrateImportSchema = z
+  .object({
+    bundle: z.string().min(1),
+    passphrase: z.string().min(1).max(256),
+    passwords: migratePasswords
+  })
+  .strict();
+export type RunnerMigrateImportPayload = z.infer<typeof runnerMigrateImportSchema>;
+
+/** The servers' checklist; with `recreate`, start that one first. */
+export const runnerMigrateServersSchema = z
+  .object({ recreate: z.string().min(1).max(512).optional() })
+  .strict();
+export type RunnerMigrateServersPayload = z.infer<typeof runnerMigrateServersSchema>;
+
 /** Free up space (.specs/runner-health.md "Machine health and Free up space"): without `confirm`
  *  a dry run that lists what would go; with it, only the listed `ids` the
  *  owner saw are removed. */

@@ -225,6 +225,51 @@ export async function listGithubRepos(token: string): Promise<GithubRepo[]> {
   return out;
 }
 
+/** `https://github.com/<owner>/<name>`, optionally `.git` or a trailing `/`. */
+const PUBLIC_REPO_URL =
+  /^https:\/\/github\.com\/([\w.-]+)\/([\w.-]+?)(?:\.git)?\/?$/;
+
+/**
+ * A repository added by URL with no GitHub sign-in (.specs/space-to-terminal.md
+ * "Adding a repo"): only a public https GitHub repo, checked with GitHub's API
+ * and no token. Throws a sentence for the person otherwise.
+ */
+export async function publicGithubRepo(url: string): Promise<GithubRepo> {
+  const match = PUBLIC_REPO_URL.exec(url.trim());
+  if (!match) {
+    throw new Error(
+      'Enter a GitHub repository URL like https://github.com/owner/name.'
+    );
+  }
+  const res = await fetch(`${API_BASE}/repos/${match[1]}/${match[2]}`, {
+    headers: {
+      Accept: 'application/vnd.github+json',
+      'X-GitHub-Api-Version': '2022-11-28'
+    }
+  });
+  // GitHub answers 404 for a private repository asked without a token.
+  const repo = res.ok
+    ? ((await res.json()) as {
+        full_name: string;
+        default_branch: string;
+        private: boolean;
+      })
+    : null;
+  if (!repo || repo.private) {
+    throw new Error(
+      res.status === 404 || repo?.private
+        ? 'That repository is not public. Add a GitHub account to use a private one.'
+        : `GitHub did not answer (${res.status}). Try again.`
+    );
+  }
+  return {
+    fullName: repo.full_name,
+    cloneUrl: `https://github.com/${repo.full_name}.git`,
+    defaultBranch: repo.default_branch,
+    private: false
+  };
+}
+
 /** Branch names for the repo picker's branch dropdown. */
 export async function listGithubBranches(
   token: string,

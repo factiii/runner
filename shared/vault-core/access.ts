@@ -3,7 +3,10 @@ import type {
   RunnerAskEngine,
   RunnerStoreName
 } from '@shared/all/domains/electron';
-import type { VouchedScope } from '@shared/all/helpers/board-agent-core/runner-access';
+import {
+  PUBLIC_VAULT_MEMBER,
+  type VouchedScope
+} from '@shared/all/helpers/board-agent-core/runner-access';
 
 // Who may do what in the runner's stores (.specs/runner-vault.md "Sharing").
 //
@@ -32,11 +35,16 @@ import type { VouchedScope } from '@shared/all/helpers/board-agent-core/runner-a
 // Claude and Codex read Runner Cloud, never the Vault. Ask, Categorize and
 // the turn's MCP server all check `storeEngineAllowed` on the runner.
 
-export type VaultRole = 'owner' | 'member';
+// A public profile board (.specs/profile-board.md "Public profile board"):
+// anyone the server vouches `vaultPublic` for, while Runner Cloud's list holds
+// `PUBLIC_VAULT_MEMBER`, is a `reader`: they list, search and download the
+// owner's own files, and nothing else.
+export type VaultRole = 'owner' | 'member' | 'reader';
 
 /** Who the channel behind `scope` is in `store`: the owner, a member both
- *  halves let in (Runner Cloud only), or nobody. The Vault is never shared,
- *  so there a member is nobody, whatever list is passed. */
+ *  halves let in (Runner Cloud only), a reader of a public board, or nobody.
+ *  The Vault is never shared, so there a member is nobody, whatever list is
+ *  passed. */
 export function vaultRole(
   scope: VouchedScope,
   members: ReadonlySet<string>,
@@ -44,8 +52,17 @@ export function vaultRole(
 ): VaultRole | null {
   if (scope.role === 'owner') return 'owner';
   if (store === 'vault') return null;
-  return scope.vault === true && members.has(scope.userId) ? 'member' : null;
+  if (scope.vault === true && members.has(scope.userId)) return 'member';
+  return scope.vaultPublic === true && members.has(PUBLIC_VAULT_MEMBER) ? 'reader' : null;
 }
+
+/** All a reader of a public board does: read the owner's files. */
+const READER_ACTIONS: ReadonlySet<BoardAgentAction> = new Set<BoardAgentAction>([
+  'vaultFiles',
+  'vaultSearch',
+  'vaultDownload',
+  'vaultRead'
+]);
 
 /** Categorize on the runner (categorize.ts): it runs on the owner's machine
  *  and, with Claude or Codex, their sign-in, and it tags every file. */
@@ -72,6 +89,7 @@ const ENGAGEMENT_ACTIONS: ReadonlySet<BoardAgentAction> = new Set<BoardAgentActi
 
 export function vaultActionAllowed(role: VaultRole, action: BoardAgentAction): boolean {
   if (role === 'owner') return true;
+  if (role === 'reader') return READER_ACTIONS.has(action);
   return (
     action !== 'vaultShareSet' &&
     action !== 'vaultOneDrive' &&
@@ -86,6 +104,8 @@ export function vaultActionAllowed(role: VaultRole, action: BoardAgentAction): b
 
 /** Why a member was refused `action`. */
 export const vaultOwnerOnly = (action: BoardAgentAction): string => {
+  // A member may do it, so only a reader was refused.
+  if (vaultActionAllowed('member', action)) return READER_ONLY;
   if (CATEGORIZE_ACTIONS.has(action)) return CATEGORIZE_OWNER_ONLY;
   if (READING_ACTIONS.has(action)) return READING_OWNER_ONLY;
   if (ENGAGEMENT_ACTIONS.has(action)) return ENGAGEMENT_OWNER_ONLY;
@@ -101,6 +121,8 @@ export const VAULT_REFUSAL =
 /** A member at the Vault (.specs/vault.md rule 2): the words live in shared
  *  validators, so the app matches the string the runner throws. */
 export { VAULT_NEVER_SHARED } from '@shared/all/validators';
+/** A reader of a public board asking for more than reading. */
+const READER_ONLY = 'This Runner Cloud is public to read only.';
 const VAULT_OWNER_ONLY = 'Only the owner of this runner can change who opens its Runner Cloud.';
 const ONEDRIVE_OWNER_ONLY = 'Only the owner of this runner connects its OneDrive.';
 /** Files on the Runners page (.specs/runner-chat-files.md): only the owner

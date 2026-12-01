@@ -35,7 +35,7 @@ export const OAKBOX_INCLUDED_GB = 10;
 export { VAULT_SEARCH_MIN_CHARS } from './vaultSearch';
 
 // How many accounts may be on one vault's access list, the team of its
-// owner's profile board (.todos/oakbox-sessions.md "The profile's board").
+// owner's profile board (.specs/file-vault.md "Shared vault").
 // A list, not a pair; the cap only bounds a runaway invite loop.
 export const MAX_VAULT_MEMBERS = 50;
 
@@ -463,6 +463,10 @@ export const OVER_STORAGE_ERROR =
 /** Account › Storage, where a person's stores and synced folders are: what
  *  the OneDrive-low mail opens, since no plan of ours adds room there. */
 export const STORAGE_SOURCES_URL = 'https://oakbox.me/app/account?tab=storage';
+
+/** One Cloud file's page in Oakbox: what the MCP's file_link hands back. */
+export const oakboxFileUrl = (uploadId: string): string =>
+  `https://oakbox.me/app/files/${encodeURIComponent(uploadId)}`;
 
 /** "2 TB" from 2000, so a tier's own label and a quota readout agree. */
 export const formatStorageGb = (gb: number): string =>

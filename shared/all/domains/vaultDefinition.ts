@@ -52,6 +52,7 @@ export const vaultKeySheet = (runnerName: string, key: string) => ({
   lines: [
     "This key opens your Vault on any of your devices. Keep this paper somewhere safe and private.",
     "Factiii cannot recover it. Without it the Vault, and its backups, cannot be opened.",
+    "The backups open only on this computer: if its disk is lost, they cannot be restored, even with this key.",
   ],
 });
 export const runnerCloudKeySheet = (runnerName: string, key: string) => ({
@@ -72,9 +73,11 @@ export const vaultEraseBody = (runnerName: string): string =>
 export const VAULT_ERASE_LINK = "Forgot your Vault key?";
 export const VAULT_ERASE_CONFIRM = "Erase my Vault";
 
-/** The same line while the Vault is not encrypted yet. */
+/** The same line while the Vault is not encrypted yet: shown only at setup,
+ *  so it also says plainly what the nightly backups cannot do
+ *  (.specs/oakbox-stores.md → Backups for the runner stores, "Limit"). */
 export const VAULT_BACKUP_PLAIN_NOTE =
-  "Not encrypted yet: keep it out of backups that leave this computer until you encrypt it.";
+  "Not encrypted yet: keep it out of backups that leave this computer until you encrypt it. Once encrypted, its nightly backups open only on this computer: if this computer’s disk is lost, they cannot be restored, even with your Vault key.";
 
 /** The idle minutes a Vault settings panel offers, before the runner locks
  *  it (VAULT_LOCK_IDLE_MINUTES is the default): web and phone, Oakbox and

@@ -1,4 +1,4 @@
-# @factiii/runner 1.1.0: source
+# @factiii/runner 1.2.0: source
 
 The source of [`@factiii/runner`](https://www.npmjs.com/package/@factiii/runner),
 the program that lets you drive AI coding agents on a computer you own from the
@@ -9,6 +9,7 @@ It holds `apps/runner` and exactly the shared files the runner compiles, so
 what you read here is what `dist/cli.js` is built from. Pull requests are not
 merged here; please open an issue instead.
 
+- License: MIT, see [LICENSE](LICENSE)
 - What the runner can do, and how you control it: [DISCLOSURE](apps/runner/DISCLOSURE)
 - What the Vault and Runner Cloud keep, who reads them, and how to report a problem: [SECURITY](SECURITY.md)
   (the code: `shared/vault-core`)

@@ -300,7 +300,16 @@ export interface CardAIConfig {
   /** What a new terminal starts. Absent: a plain shell, as before. */
   terminalDefault?: TerminalDefault;
   terminalCommand?: string;
+  /** `repoUrl` is a public GitHub repo added by URL with no sign-in: it is
+   *  cloned and fetched with no token (publicGithubRepo). Nothing can be
+   *  pushed back to it. */
+  publicRepo?: boolean;
 }
+
+/** Whether the board has a repo to clone: one a token reads, or a public
+ *  one added by URL. */
+export const hasRepo = (config: CardAIConfig): boolean =>
+  Boolean(config.repoUrl && (config.githubToken || config.publicRepo));
 
 export interface ConfigProvider {
   readConfig(spaceSlug: string): CardAIConfig;

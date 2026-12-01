@@ -196,6 +196,10 @@ export interface SecureMessageEvent extends SecureEventBase {
   mentions?: number[];
   /** `body` is only the start: this many `body-part` events complete it. */
   more?: number;
+  /** Disappearing messages: the chat's timer when it was sent, in seconds.
+   *  Each device deletes it this long after it was read there (mine: after
+   *  it was sent). Older clients keep it. */
+  expiresIn?: number;
 }
 
 export interface SecureEditEvent extends SecureEventBase {
@@ -248,6 +252,13 @@ export interface SecureChatChangedEvent extends SecureEventBase {
   /** The chat's key (base64, 32 bytes), which seals its name on the server
    *  (.specs/secure-chat.md → Chat names). Only members' devices get it. */
   nameKey?: string;
+}
+
+/** The chat's disappearing-messages timer changed (seconds; 0 = off). A
+ *  client that does not know this type drops it. */
+export interface SecureTimerEvent extends SecureEventBase {
+  t: 'timer';
+  expiresIn: number;
 }
 
 /** A message as the phone sends it to a newly linked device. */
@@ -370,6 +381,7 @@ export type SecureEvent =
   | SecureReactionEvent
   | SecureReadEvent
   | SecureChatChangedEvent
+  | SecureTimerEvent
   | SecureLinkHistoryEvent
   | SecureBodyPartEvent
   | SecureLinkDoneEvent
@@ -479,6 +491,28 @@ export interface SecureSealedContent {
 
 /** A block in a two-person chat, in either direction. It does not say who
  *  blocked whom. The same words as regular chat. */
+/** Disappearing messages (.specs/secure-chat.md): the timers a chat can
+ *  have, in seconds, 0 = off. */
+export const SECURE_DISAPPEAR_OPTIONS: { seconds: number; label: string }[] =
+  [
+    { seconds: 0, label: 'Off' },
+    { seconds: 5 * 60, label: '5 minutes' },
+    { seconds: 60 * 60, label: '1 hour' },
+    { seconds: 24 * 60 * 60, label: '1 day' },
+    { seconds: 7 * 24 * 60 * 60, label: '1 week' },
+    { seconds: 28 * 24 * 60 * 60, label: '4 weeks' }
+  ];
+
+export const disappearLabel = (seconds: number): string =>
+  SECURE_DISAPPEAR_OPTIONS.find((o) => o.seconds === seconds)?.label ??
+  `${Math.round(seconds / 60)} minutes`;
+
+/** The transcript's note for a timer change. */
+export const disappearNote = (who: string, seconds: number): string =>
+  seconds > 0
+    ? `${who} set disappearing messages to ${disappearLabel(seconds)}`
+    : `${who} turned off disappearing messages`;
+
 export const SECURE_BLOCKED = "You can't message this person.";
 
 /** What a device says it is when it registers (`E2eeDevice.platform`): the

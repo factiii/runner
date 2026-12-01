@@ -58,6 +58,8 @@ export type OakboxBackend = {
   /** The runner AI features run on, apart from Oakbox's `runnerId`; null is
    *  that one, else the first online (pickRunner). */
   aiRunnerId: number | null;
+  /** Auto Tag reads the account's private posts too (.specs/auto-tag.md). */
+  autoTagPrivate: boolean;
 };
 
 /** An account that never chose. */
@@ -72,7 +74,8 @@ export const DEFAULT_OAKBOX_BACKEND: OakboxBackend = {
   aiOnRunner: false,
   aiSource: 'TRONS',
   aiCli: null,
-  aiRunnerId: null
+  aiRunnerId: null,
+  autoTagPrivate: false
 };
 
 /** A runner as Oakbox's lists carry it (`runners.vaultOnline`). */
@@ -83,6 +86,18 @@ export type RunnerScope = {
   key: string;
   includes: (runner: ListedRunner) => boolean;
 };
+
+/** The runner AI runs on: the one picked for AI (`aiRunnerId`), else the
+ *  one Backend names, else the first online, else the first. */
+export const pickRunner = <R extends { id: number; online: unknown }>(
+  runners: R[],
+  backend: Pick<OakboxBackend, 'aiRunnerId' | 'runnerId'>
+): R | null =>
+  runners.find((runner) => runner.id === backend.aiRunnerId) ??
+  runners.find((runner) => runner.id === backend.runnerId) ??
+  runners.find((runner) => runner.online !== null) ??
+  runners[0] ??
+  null;
 
 /** Runner mode: a Runner Cloud or Vault default, so the runner is the
  *  backend and nothing of Factiii's content or Trons is used. Whether Premium

@@ -5,7 +5,17 @@ All notable changes to `@factiii/runner` are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [1.2.0] - 2026-11-30
+
+### Added
+
+- **Tag a person's private posts on their own runner** (the `serverAiPrompt` feature and the `runner:ai-prompt` socket event; .specs auto-tag). The server asks the owner's runner for the auto-tag answer before falling back to Trons, only for owners who turned on "Auto-tag my private posts".
+- **gemma3:27b in the Private AI model table**, offered on 32 GB machines: it passed the folder Chat test 10/10 in three runs.
+- **Move a runner to a new one from the app, with no file to carry** (the `runnerMigrate` feature; .specs/runner-setup.md "Moving to a new machine"). `runnerMigrateExport` answers the boards and, given their passwords, the same migration `factiii-runner migrate export` writes, its secrets sealed under a one-time passphrase the runner makes and sends beside it; `runnerMigrateImport` puts it into the new runner, each board under the same password. The migration now also carries what it takes to start each server again (compose files, a pm2 process's script and arguments, a login agent's plist), and `runnerMigrateServers` answers the checklist from the last import and, with `recreate`, starts one server: the owner's confirm, one at a time. Owner only, never on the relay. A file import keeps the checklist too.
+
+### Changed
+
+- **MIT license** (Factiii LLC), shipped in the package (`LICENSE`) and at the public source mirror's root. 1.1.0 and earlier were published as ISC.
 
 ## [1.1.0] - 2026-11-28
 
