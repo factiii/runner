@@ -5,6 +5,20 @@ All notable changes to `@factiii/runner` are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.3.0] - 2026-12-02
+
+### Added
+
+- **OneDrive sync progress for the apps' sync banner** (`vaultOneDrive` status): each synced folder's `pending` (waiting to be read) and `failed` counts, the running sync's `stage` (`checking` the change feed or `listing`), and `lastRun` (the last sync that changed anything: added, changed and removed counts, kept in memory). All optional, so older apps ignore them.
+
+### Fixed
+
+- **Nested OneDrive folders no longer duplicate files** (.specs/oakbox-stores.md "Nested folders"). A file belongs to the outermost synced folder: syncing a folder takes over the synced folders inside it, re-pointing their files without reading them again, and syncing a folder inside one already synced is refused. A moved file gets its new path at once.
+
+### Changed
+
+- The npm description, homepage and keywords say what the runner does.
+
 ## [1.2.0] - 2026-11-30
 
 ### Added

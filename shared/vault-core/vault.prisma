@@ -182,6 +182,7 @@ model Post {
   // other factiiis can link to posts like lie factiii
   referencedBy         PostFactiii[]      @relation("PostReferences")
   triggeredByFactiiiId Int?
+  researchedById       Int?
   // Position for board layout ordering (like Trello)
   pos                  Float?
   // Auto-tagging (.specs/auto-tag.md). Null = not read yet: the column is the
@@ -200,6 +201,7 @@ model Post {
   @@index(createdAt)
   @@index(voteCount)
   @@index(triggeredByFactiiiId)
+  @@index([researchedById, createdAt])
   // Critical composite indexes for feed queries
   @@index([status, parentPostId, trendingRank, id])
   @@index([status, parentPostId, createdAt, id])

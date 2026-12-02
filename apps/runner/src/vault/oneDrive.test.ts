@@ -53,7 +53,8 @@ const wire = (item: Item | { id: string; deleted: true }) => {
   return {
     id: item.id,
     name: item.name,
-    parentReference: { id: item.parent },
+    // As Graph: a top-level item's parent is the root, by its path.
+    parentReference: { id: item.parent, ...(item.parent === 'root' && { path: '/drive/root:' }) },
     ...(item.folder
       ? { folder: { childCount: 1 } }
       : { size: Buffer.byteLength(item.body ?? ''), cTag: item.cTag ?? 'c1', file: { mimeType: 'text/plain' } })
@@ -97,8 +98,10 @@ const fakeFetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
   const item = id ? ms.items.get(id) : undefined;
   if (!item) return json({ error: { code: 'itemNotFound' } }, 404);
   if (rest?.startsWith('/delta')) {
+    // The folder and what is under it, as Graph lists a folder's delta.
+    const under = (i: Item): boolean => i.id === id || (ms.items.has(i.parent) && under(ms.items.get(i.parent)!));
     return json({
-      value: [...ms.items.values()].map(wire),
+      value: [...ms.items.values()].filter(under).map(wire),
       '@odata.deltaLink': `${GRAPH}/delta?token=1`
     });
   }
@@ -271,6 +274,45 @@ describe('OneDrive on the runner', () => {
     assert.equal(row?.text, 'alpha notes, revised');
   });
 
+  it('tells the apps what is waiting to be read and what the last sync changed', async () => {
+    await connect();
+    await od({ op: 'sync', folderId: FOLDER });
+    await oneDrive.settled();
+    // Listed and being read: the banner's "Reading" counts these down (how
+    // far the ingest got by now is the ingest's business).
+    let state = await od({ op: 'status' });
+    assert.equal(state.folders[0]?.files, 2);
+    assert.equal(typeof state.folders[0]?.pending, 'number');
+    assert.deepEqual(
+      { ...state.lastRun, finishedAt: undefined },
+      { folderName: 'Taxes', added: 2, changed: 0, removed: 0, finishedAt: undefined }
+    );
+    await ingest.settled();
+    state = await od({ op: 'status' });
+    assert.deepEqual(
+      state.folders.map((f) => [f.pending, f.failed]),
+      [[0, 0]]
+    );
+
+    // An unattended pass that changed one file and lost another says so.
+    ms.items.set('A', { ...ms.items.get('A')!, body: 'changed', cTag: 'c2' });
+    ms.items.delete('B');
+    ms.changes = [ms.items.get('A')!, { id: 'B', deleted: true }];
+    clock += ONEDRIVE_AUTO_SYNC_GAP_MS;
+    await oneDrive.autoSync();
+    state = await od({ op: 'status' });
+    assert.deepEqual(
+      [state.lastRun?.added, state.lastRun?.changed, state.lastRun?.removed],
+      [0, 1, 1]
+    );
+
+    // One that found nothing leaves the last run as it was.
+    ms.changes = [];
+    clock += ONEDRIVE_AUTO_SYNC_GAP_MS;
+    await oneDrive.autoSync();
+    assert.equal((await od({ op: 'status' })).lastRun?.changed, 1);
+  });
+
   it('checks unattended at most once per gap', async () => {
     await connect();
     await syncNow();
@@ -294,6 +336,45 @@ describe('OneDrive on the runner', () => {
     assert.deepEqual(await files(), []);
     const [{ count }] = await db.query<{ count: number }>('SELECT count(*)::int AS "count" FROM "Post"');
     assert.equal(count, 0);
+  });
+
+  it('takes over a synced folder inside the one synced next, without reading it again', async () => {
+    await connect();
+    await od({ op: 'sync', folderId: 'SUB' });
+    await oneDrive.settled();
+    await ingest.settled();
+    const [inner, ...rest] = await files();
+    assert.equal(inner?.name, '2025/return.txt');
+    assert.equal(rest.length, 0);
+    const reads = ms.calls.filter((url) => url.includes('dl.example/B')).length;
+
+    await syncNow();
+    const listed = await files();
+    assert.deepEqual(
+      listed.map((f) => [f.name, f.ingestStatus]),
+      [
+        ['Taxes/2025/return.txt', 'EMBEDDED'],
+        ['Taxes/notes.txt', 'EMBEDDED']
+      ]
+    );
+    // The same record, under its new path, and its bytes not read again.
+    assert.equal(listed[0]!.id, inner!.id);
+    assert.equal(ms.calls.filter((url) => url.includes('dl.example/B')).length, reads);
+    const state = await od({ op: 'status' });
+    assert.deepEqual(
+      state.folders.map((f) => [f.id, f.files]),
+      [[FOLDER, 2]]
+    );
+  });
+
+  it('refuses a folder inside one already synced', async () => {
+    await connect();
+    await syncNow();
+    await assert.rejects(od({ op: 'sync', folderId: 'SUB' }), /inside Taxes, which is already synced/);
+    assert.deepEqual(
+      (await od({ op: 'status' })).folders.map((f) => f.id),
+      [FOLDER]
+    );
   });
 
   it('asks for a new sign-in when Microsoft refuses the saved one', async () => {

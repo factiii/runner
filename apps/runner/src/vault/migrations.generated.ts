@@ -63,4 +63,8 @@ export const VAULT_MIGRATIONS: { id: string; sql: string }[] = [
     id: "0015_2026-11-30",
     sql: "-- AlterEnum\nALTER TYPE \"PostStatus\" ADD VALUE 'PROFILE';"
   },
+  {
+    id: "0016_2026-12-01",
+    sql: "-- AlterTable\nALTER TABLE \"Post\" ADD COLUMN     \"researchedById\" INTEGER;\n\n-- CreateIndex\nCREATE INDEX \"Post_researchedById_createdAt_idx\" ON \"Post\"(\"researchedById\", \"createdAt\");"
+  },
 ];

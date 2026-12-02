@@ -1,9 +1,9 @@
 {
   "name": "@factiii/runner",
-  "version": "1.2.0",
-  "description": "Factiii Runner, run Board AI agents on a machine you control. Pairs with the Factiii web/mobile clients over WebRTC.",
+  "version": "1.3.0",
+  "description": "Factiii Runner: run Claude Code or Codex on a computer you own and steer it from the Factiii web and phone apps.",
   "license": "MIT",
-  "homepage": "https://factiii.com",
+  "homepage": "https://factiii.com/features/runners",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/factiii/runner.git",
@@ -13,6 +13,9 @@
     "factiii",
     "runner",
     "claude",
+    "claude-code",
+    "codex",
+    "remote-access",
     "ai",
     "agent",
     "webrtc",

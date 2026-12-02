@@ -293,6 +293,45 @@ export function makeOneDriveGraph(fail: GraphFail) {
     };
   }
 
+  /**
+   * Where a folder sits among the ones already synced (.specs/oakbox-stores.md
+   * → Nested folders): `outer`, a synced folder it is inside, else `inner`,
+   * the synced folders inside it. A file belongs to the outermost synced
+   * folder, so the caller refuses the first and absorbs the second. Found by
+   * climbing parents, one Graph read a level, for the folder and then each
+   * synced one; nothing is asked with no other folder synced.
+   */
+  async function folderNesting(
+    token: string,
+    folderId: string,
+    syncedIds: readonly string[]
+  ): Promise<{ outer: string | null; inner: string[] }> {
+    const others = syncedIds.filter((id) => id !== folderId);
+    if (others.length === 0) return { outer: null, inner: [] };
+    const ancestors = async (itemId: string): Promise<string[]> => {
+      const ids: string[] = [];
+      let parent = (await getItem(token, itemId)).parentReference;
+      for (let depth = 0; depth < MAX_PARENT_FETCH_DEPTH; depth++) {
+        if (!parent?.id) break;
+        ids.push(parent.id);
+        // The drive's root: nothing above it.
+        if (parent.path === '/drive/root:') break;
+        parent = (await getItem(token, parent.id)).parentReference;
+      }
+      return ids;
+    };
+    const mine = await ancestors(folderId);
+    const outer = others.find((id) => mine.includes(id)) ?? null;
+    if (outer) return { outer, inner: [] };
+    const inner: string[] = [];
+    for (const id of others) {
+      // A synced folder deleted in OneDrive is no one's parent.
+      const above = await ancestors(id).catch((): string[] => []);
+      if (above.includes(folderId)) inner.push(id);
+    }
+    return { outer: null, inner };
+  }
+
   // Name + content tag of a folder (or any item). cTag is stored as the
   // last-synced marker on VaultFolder; name labels the sync in the UI.
   async function getItemMeta(
@@ -381,6 +420,7 @@ export function makeOneDriveGraph(fail: GraphFail) {
     getItem,
     getItemMeta,
     itemIsGone,
+    folderNesting,
     getItemDownloadUrl,
     downloadItemBytes
   };

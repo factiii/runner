@@ -19,6 +19,7 @@ import {
   type FolderChanges,
   makeOneDriveGraph
 } from '@shared/all/helpers/oneDriveGraph';
+import { oneDriveInsideSynced } from '@shared/all/helpers/vaultStorageSources';
 import {
   RUNNER_FILE_NOT_HERE,
   RUNNER_ONEDRIVE_BUSY,
@@ -68,11 +69,14 @@ type FolderRow = {
   lastSyncedAt: Date | null;
   deltaLink: string | null;
   files: number;
+  pending: number;
+  failed: number;
 };
 
 type SyncedRow = {
   id: string;
   externalId: string;
+  name: string;
   sourceCTag: string | null;
   sha256: string | null;
   ingestStatus: string | null;
@@ -111,7 +115,15 @@ export class RunnerOneDrive {
     expiresAt: number;
   } | null = null;
   private signInError: string | null = null;
-  private run: { folderId: string; folderName: string; found: number; stop: boolean } | null = null;
+  private run: {
+    folderId: string;
+    folderName: string;
+    found: number;
+    stage: 'checking' | 'listing';
+    stop: boolean;
+  } | null = null;
+  /** What the last sync that changed anything did (the apps' done line). */
+  private lastRun: NonNullable<RunnerOneDriveState['lastRun']> | null = null;
   private readonly tickets = new Map<string, { url: string; size: number; expiresAt: number }>();
   private lastAuto = 0;
   private tidied = false;
@@ -259,7 +271,11 @@ export class RunnerOneDrive {
     }
     return this.db.query<FolderRow>(
       `SELECT f."id", f."externalId", f."name", f."status", f."error", f."lastSyncedAt", f."deltaLink",
-              (SELECT count(*)::int FROM "Upload" u WHERE u."vaultFolderId" = f."id") AS "files"
+              (SELECT count(*)::int FROM "Upload" u WHERE u."vaultFolderId" = f."id") AS "files",
+              (SELECT count(*)::int FROM "Upload" u
+                WHERE u."vaultFolderId" = f."id" AND u."ingestStatus" = 'PENDING') AS "pending",
+              (SELECT count(*)::int FROM "Upload" u
+                WHERE u."vaultFolderId" = f."id" AND u."ingestStatus" = 'FAILED') AS "failed"
          FROM "VaultFolder" f
         WHERE f."userId" = $1 AND f."provider" = 'ONEDRIVE'
         ORDER BY f."name", f."id"`,
@@ -289,11 +305,19 @@ export class RunnerOneDrive {
         status: f.status,
         error: f.error,
         lastSyncedAt: f.lastSyncedAt ? new Date(f.lastSyncedAt).toISOString() : null,
-        files: f.files
+        files: f.files,
+        pending: f.pending,
+        failed: f.failed
       })),
       sync: this.run
-        ? { folderId: this.run.folderId, folderName: this.run.folderName, found: this.run.found }
-        : null
+        ? {
+            folderId: this.run.folderId,
+            folderName: this.run.folderName,
+            found: this.run.found,
+            stage: this.run.stage
+          }
+        : null,
+      lastRun: this.lastRun
     };
   }
 
@@ -305,15 +329,40 @@ export class RunnerOneDrive {
     if (this.run) throw new Error(RUNNER_ONEDRIVE_BUSY);
     // Before anything is tracked: a bad folder or a dead sign-in is the
     // caller's error, not a folder that sits failed.
-    const meta = await graph.getItemMeta(await this.token(), folderId);
+    const token = await this.token();
+    const meta = await graph.getItemMeta(token, folderId);
+    // A file belongs to the outermost synced folder (.specs/runner-vault.md
+    // "OneDrive on the runner"): a folder inside a synced one is refused, and
+    // synced folders inside this one are taken over below.
+    const synced = await this.folders();
+    const nesting = await graph.folderNesting(
+      token,
+      folderId,
+      synced.map((f) => f.externalId)
+    );
+    const outer = synced.find((f) => f.externalId === nesting.outer);
+    if (outer) throw new Error(oneDriveInsideSynced(outer.name));
     const [folder] = await this.db.query<FolderRow>(
       `INSERT INTO "VaultFolder" ("userId", "provider", "externalId", "name", "status", "updatedAt")
        VALUES ($1, 'ONEDRIVE', $2, $3, 'SYNCING', CURRENT_TIMESTAMP)
        ON CONFLICT ("userId", "provider", "externalId")
        DO UPDATE SET "name" = EXCLUDED."name", "status" = 'SYNCING', "error" = NULL, "updatedAt" = CURRENT_TIMESTAMP
-       RETURNING "id", "externalId", "name", "status", "error", "lastSyncedAt", "deltaLink", 0 AS "files"`,
+       RETURNING "id", "externalId", "name", "status", "error", "lastSyncedAt", "deltaLink",
+                 0 AS "files", 0 AS "pending", 0 AS "failed"`,
       [this.options.ownerId, folderId, meta.name]
     );
+    // Their files move to this folder as they are, read and embedded already;
+    // the walk below lists them, so none is added twice or seen as gone.
+    const inner = synced.filter((f) => nesting.inner.includes(f.externalId)).map((f) => f.id);
+    if (inner.length > 0) {
+      await this.db.batch([
+        {
+          sql: 'UPDATE "Upload" SET "vaultFolderId" = $1 WHERE "vaultFolderId" = ANY($2::int[])',
+          params: [folder!.id, inner]
+        },
+        { sql: 'DELETE FROM "VaultFolder" WHERE "id" = ANY($1::int[])', params: [inner] }
+      ]);
+    }
     void this.sync(folder!, true);
   }
 
@@ -349,7 +398,15 @@ export class RunnerOneDrive {
 
   /** One pass over a folder. Never throws: a failure lands on the folder. */
   private async sync(folder: FolderRow, full: boolean): Promise<void> {
-    const run = { folderId: folder.externalId, folderName: folder.name, found: 0, stop: false };
+    // From the bookmark it is only a check until the feed names a change,
+    // and a check shows nothing (.specs/oakbox-stores.md → Sync banner).
+    const run = {
+      folderId: folder.externalId,
+      folderName: folder.name,
+      found: 0,
+      stage: (full || !folder.deltaLink ? 'listing' : 'checking') as 'checking' | 'listing',
+      stop: false
+    };
     this.run = run;
     const getToken = () => this.token();
     const check = () => {
@@ -377,6 +434,7 @@ export class RunnerOneDrive {
         return;
       }
       await this.setFolder(folder.id, `"status" = 'SYNCING', "error" = NULL`);
+      run.stage = 'listing';
       changes ??= await graph.walkFolderChanges(getToken, folder.externalId, {
         onPage: ({ files }) => {
           run.found = files;
@@ -386,7 +444,7 @@ export class RunnerOneDrive {
       run.found = changes.files.length;
 
       const rows = await this.db.query<SyncedRow>(
-        `SELECT "id", "externalId", "sourceCTag", "sha256", "ingestStatus" FROM "Upload"
+        `SELECT "id", "externalId", "name", "sourceCTag", "sha256", "ingestStatus" FROM "Upload"
           WHERE "vaultFolderId" = $1 AND "uploadSource" = 'ONEDRIVE' AND "externalId" IS NOT NULL
           ORDER BY "createdAt", "id"`,
         [folder.id]
@@ -402,6 +460,7 @@ export class RunnerOneDrive {
       const orphans = new Map<string, SyncedRow>();
       for (const row of gone) if (row.sha256 && !orphans.has(row.sha256)) orphans.set(row.sha256, row);
       const kept = new Set<string>();
+      const counts = { added: 0, changed: 0, removed: 0 };
 
       for (const { file, folderPath } of changes.files) {
         check();
@@ -411,8 +470,16 @@ export class RunnerOneDrive {
         const item = [file.size ?? 0, file.file?.mimeType ?? DEFAULT_TYPE];
         const known = byItem.get(file.id);
         if (known) {
-          // Unchanged since it was read: nothing to do.
-          if (known.ingestStatus === 'EMBEDDED' && (!file.cTag || file.cTag === known.sourceCTag)) continue;
+          // Unchanged since it was read: nothing to read again. Its path is
+          // brought up to date (a folder taken over by its parent, a renamed
+          // folder), which is a name only.
+          if (known.ingestStatus === 'EMBEDDED' && (!file.cTag || file.cTag === known.sourceCTag)) {
+            if (known.name !== name) {
+              await this.db.query('UPDATE "Upload" SET "name" = $2, "key" = $3 WHERE "id" = $1', [known.id, name, key]);
+            }
+            continue;
+          }
+          counts.changed += 1;
           await this.db.batch([
             {
               sql: `UPDATE "Upload" SET "ingestStatus" = 'PENDING', "ingestError" = NULL, "sourceCTag" = $2,
@@ -436,6 +503,7 @@ export class RunnerOneDrive {
           ]);
           continue;
         }
+        counts.added += 1;
         await this.add(folder.id, file, name, key, sha256, item);
       }
 
@@ -449,6 +517,10 @@ export class RunnerOneDrive {
         leaving.push(row.id);
       }
       await this.drop(leaving);
+      counts.removed = leaving.length;
+      if (full || counts.added + counts.changed + counts.removed > 0) {
+        this.lastRun = { folderName: folder.name, ...counts, finishedAt: new Date(this.now()).toISOString() };
+      }
 
       await this.setFolder(
         folder.id,

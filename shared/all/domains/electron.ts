@@ -1829,6 +1829,10 @@ export type RunnerOneDriveFolder = {
   lastSyncedAt: string | null;
   /** Its files in Runner Cloud. */
   files: number;
+  /** Of those, still waiting to be read, and ones that could not be. Absent
+   *  from a runner older than the sync banner. */
+  pending?: number;
+  failed?: number;
 };
 
 /** OneDrive on a runner, as `vaultOneDrive` answers it. */
@@ -1841,8 +1845,14 @@ export type RunnerOneDriveState = {
   /** Why the last sign-in ended without connecting. */
   signInError: string | null;
   folders: RunnerOneDriveFolder[];
-  /** The sync running now. `found` grows while the folder is listed. */
-  sync: { folderId: string; folderName: string; found: number } | null;
+  /** The sync running now. `found` grows while the folder is listed.
+   *  `stage` (absent from older runners): asking the change feed what
+   *  changed, or listing what it found. Reading the files comes after, as
+   *  each folder's `pending`. */
+  sync: { folderId: string; folderName: string; found: number; stage?: 'checking' | 'listing' } | null;
+  /** What the last sync that changed anything did, for the banner's done
+   *  line. In memory: gone after the runner restarts. */
+  lastRun?: { folderName: string; added: number; changed: number; removed: number; finishedAt: string } | null;
   /** Only on `browse`: the folders inside the one asked for. */
   browse?: { id: string; name: string }[];
 };

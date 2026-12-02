@@ -6,7 +6,7 @@ import type { ResearchProgressSource } from '../domains/socket';
  *  input cap and the topic strip's, on web and the phone. */
 export const MAX_ASK_TOPICS = 10;
 
-// The research tools Ask's models call (.specs/search.md "Research mode"),
+// The research tools Ask's models call (.specs/research-qa.md "Research mode"),
 // defined once: Factiii's cloud Ask offers them to Claude
 // (apps/server/src/utilities/research/tools.ts), and a runner serves the
 // ones that read a vault to its own models, as an MCP server for Claude and

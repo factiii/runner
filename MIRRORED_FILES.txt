@@ -445,6 +445,7 @@ shared/all/helpers/oakboxBackend.ts
 shared/all/helpers/oakboxRunnerSetup.ts
 shared/all/helpers/oneDriveDeviceCode.ts
 shared/all/helpers/oneDriveGraph.ts
+shared/all/helpers/oneDriveSyncStatus.ts
 shared/all/helpers/postContent.ts
 shared/all/helpers/researchTools.ts
 shared/all/helpers/routineSchedule.ts
@@ -490,6 +491,7 @@ shared/all/helpers/trackerDomains.json
 shared/all/helpers/trackerDomains.ts
 shared/all/helpers/vaultFileTree.ts
 shared/all/helpers/vaultSearchMerge.ts
+shared/all/helpers/vaultStorageSources.ts
 shared/all/helpers/wireChunk.ts
 shared/all/tsconfig.json
 shared/all/uploadTypes.ts

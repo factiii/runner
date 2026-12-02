@@ -307,6 +307,15 @@ export const isAwardOnlyTron = (priceCents: number): boolean =>
 export const FOUNDERS_REFUND_WINDOW_DAYS = 60;
 export const FOUNDERS_REFUND_POLICY = `Refundable within ${FOUNDERS_REFUND_WINDOW_DAYS} days of purchase — after that, all sales are final.`;
 
+// Said wherever trons and Premium are sold (Jon, 2026-12-01; .specs/trons.md
+// → "Selling is flat, margin is taken at spend").
+export const TRONS_AT_COST_LINE =
+  'Trons are sold at cost. We only earn a margin when they are spent without Premium.';
+
+// A Founders wave holds 50 and reopens later by raising its inventory, so a
+// sold-out token says so rather than "gone".
+export const FOUNDERS_SOLD_OUT_LABEL = 'Sold out, more later';
+
 /**
  * How long a package's premium lasts, in words.
  *
