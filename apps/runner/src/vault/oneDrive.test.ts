@@ -11,6 +11,7 @@ import type {
   RunnerVaultFile
 } from '@shared/all/domains/electron';
 import type { EmbedRequest } from '@shared/all/validators';
+import { ONEDRIVE_ROOT_NAME } from '@shared/all/helpers/vaultStorageSources';
 import { FsObjectStore, RUNNER_STORAGE_TICKET_SCHEME } from '@shared/vault-core/objectStore';
 
 import { openVaultDb, type VaultDb } from './db';
@@ -94,12 +95,16 @@ const fakeFetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
   if (url.startsWith(`${GRAPH}/me/drive/root/children`)) {
     return json({ value: [...ms.items.values()].filter((i) => i.parent === 'root').map(wire) });
   }
+  // The drive itself, as Graph: its own id, and no parent.
+  const ROOT: Item = { id: 'root', name: 'root', parent: '', folder: true };
+  if (url.startsWith(`${GRAPH}/me/drive/root?`)) return json({ id: ROOT.id, name: ROOT.name });
   const [, id, rest] = /\/me\/drive\/items\/([^/?]+)(.*)$/.exec(url) ?? [];
-  const item = id ? ms.items.get(id) : undefined;
+  const item = id === ROOT.id ? ROOT : id ? ms.items.get(id) : undefined;
   if (!item) return json({ error: { code: 'itemNotFound' } }, 404);
   if (rest?.startsWith('/delta')) {
     // The folder and what is under it, as Graph lists a folder's delta.
-    const under = (i: Item): boolean => i.id === id || (ms.items.has(i.parent) && under(ms.items.get(i.parent)!));
+    const under = (i: Item): boolean =>
+      i.id === id || i.parent === id || (ms.items.has(i.parent) && under(ms.items.get(i.parent)!));
     return json({
       value: [...ms.items.values()].filter(under).map(wire),
       '@odata.deltaLink': `${GRAPH}/delta?token=1`
@@ -365,6 +370,24 @@ describe('OneDrive on the runner', () => {
       state.folders.map((f) => [f.id, f.files]),
       [[FOLDER, 2]]
     );
+  });
+
+  it('syncs the whole drive, taking over what was synced and refusing more', async () => {
+    await connect();
+    await syncNow();
+    const state = await od({ op: 'sync', folderId: 'root' });
+    assert.equal(state.syncAll, true);
+    await oneDrive.settled();
+    await ingest.settled();
+    assert.deepEqual(
+      (await od({ op: 'status' })).folders.map((f) => [f.id, f.name, f.files]),
+      [['root', ONEDRIVE_ROOT_NAME, 2]]
+    );
+    assert.deepEqual(
+      (await files()).map((f) => f.name),
+      ['All of OneDrive/Taxes/2025/return.txt', 'All of OneDrive/Taxes/notes.txt']
+    );
+    await assert.rejects(od({ op: 'sync', folderId: FOLDER }), /inside All of OneDrive/);
   });
 
   it('refuses a folder inside one already synced', async () => {

@@ -332,17 +332,21 @@ export function makeOneDriveGraph(fail: GraphFail) {
     return { outer: null, inner };
   }
 
-  // Name + content tag of a folder (or any item). cTag is stored as the
+  // Id, name + content tag of a folder (or any item). cTag is stored as the
   // last-synced marker on VaultFolder; name labels the sync in the UI.
+  // `root` is the whole drive ("Sync all of OneDrive"): its real id comes
+  // back, which is what every file's parent chain names.
   async function getItemMeta(
     token: string,
     itemId: string
-  ): Promise<{ name: string; cTag?: string }> {
+  ): Promise<{ id: string; name: string; cTag?: string }> {
     const item = await graphGet<DriveItem>(
       token,
-      `/me/drive/items/${itemId}?$select=id,name,cTag`
+      itemId === 'root'
+        ? '/me/drive/root?$select=id,name,cTag'
+        : `/me/drive/items/${itemId}?$select=id,name,cTag`
     );
-    return { name: item.name, cTag: item.cTag };
+    return { id: item.id, name: item.name, cTag: item.cTag };
   }
 
   /**

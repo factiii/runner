@@ -66,6 +66,10 @@ export const RUNNER_ONEDRIVE_OPEN_LABEL = 'Copy code and open Microsoft';
  *  its own. The picker says so; the sync refuses it with the same words. */
 export const syncedThrough = (outer: string): string =>
   `Synced through ${outer}`;
+/** The whole drive, synced as one folder ("Sync all of OneDrive"). The
+ *  apps know that row by this name: nothing is left to add beside it. */
+export const ONEDRIVE_ROOT_NAME = 'All of OneDrive';
+export const ONEDRIVE_SYNC_ALL_LABEL = 'Sync all of OneDrive';
 export const oneDriveInsideSynced = (outer: string): string =>
   `This folder is inside ${outer}, which is already synced, so its files are kept up to date with ${outer}.`;
 export const RUNNER_UNSYNC_PROMPT = {

@@ -1855,6 +1855,9 @@ export type RunnerOneDriveState = {
   lastRun?: { folderName: string; added: number; changed: number; removed: number; finishedAt: string } | null;
   /** Only on `browse`: the folders inside the one asked for. */
   browse?: { id: string; name: string }[];
+  /** The runner takes `sync` with folderId `root`: the whole drive (absent
+   *  from runners before 1.4.0, so the apps hide "Sync all of OneDrive"). */
+  syncAll?: boolean;
 };
 
 /** One file a runner's Vault found for a search (.specs/runner-vault.md

@@ -19,7 +19,7 @@ import {
   type FolderChanges,
   makeOneDriveGraph
 } from '@shared/all/helpers/oneDriveGraph';
-import { oneDriveInsideSynced } from '@shared/all/helpers/vaultStorageSources';
+import { ONEDRIVE_ROOT_NAME, oneDriveInsideSynced } from '@shared/all/helpers/vaultStorageSources';
 import {
   RUNNER_FILE_NOT_HERE,
   RUNNER_ONEDRIVE_BUSY,
@@ -317,7 +317,8 @@ export class RunnerOneDrive {
             stage: this.run.stage
           }
         : null,
-      lastRun: this.lastRun
+      lastRun: this.lastRun,
+      syncAll: true
     };
   }
 
@@ -325,12 +326,16 @@ export class RunnerOneDrive {
 
   /** "Sync now": the whole folder is listed again. Answers once the folder is
    *  tracked; the walk goes on in the background. */
-  private async start(folderId: string): Promise<void> {
+  private async start(asked: string): Promise<void> {
     if (this.run) throw new Error(RUNNER_ONEDRIVE_BUSY);
     // Before anything is tracked: a bad folder or a dead sign-in is the
     // caller's error, not a folder that sits failed.
     const token = await this.token();
-    const meta = await graph.getItemMeta(token, folderId);
+    const meta = await graph.getItemMeta(token, asked);
+    // `root` (Sync all of OneDrive) is stored under the drive's real id, so
+    // every synced folder is inside it and absorbed below.
+    const folderId = meta.id;
+    if (asked === 'root') meta.name = ONEDRIVE_ROOT_NAME;
     // A file belongs to the outermost synced folder (.specs/runner-vault.md
     // "OneDrive on the runner"): a folder inside a synced one is refused, and
     // synced folders inside this one are taken over below.

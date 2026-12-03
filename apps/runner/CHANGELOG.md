@@ -5,6 +5,12 @@ All notable changes to `@factiii/runner` are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.4.0] - 2026-12-02
+
+### Added
+
+- **Sync all of OneDrive** (`vaultOneDrive` `sync` with folderId `root`): the whole drive syncs as one folder, "All of OneDrive", stored under the drive's real id, so folders already synced are taken over without reading them again and a folder inside it is refused. The status carries `syncAll: true`, so the apps offer it only on a runner that can do it.
+
 ## [1.3.0] - 2026-12-02
 
 ### Added
