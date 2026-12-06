@@ -5,6 +5,18 @@ All notable changes to `@factiii/runner` are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+## [1.5.0] - 2026-12-06
+
+### Added
+
+- **Grok Build, beside Claude Code and Codex.** Grok runs in terminals, card AI, deploy and skill runs, the board's session chat, Ask and the runner's AI features, and in the dev VM; the runner installs the factiii plugin into it. It signs in with a device link and no code: `deviceLoginStart` and `deviceLoginCancel` (with `cli`), the `device-auth` event that carries the link, and `cliLogout` to sign it out. The same three serve Codex; its `codex*` actions stay for older apps. The board config carries `grokLoggedIn`.
+
+### Changed
+
+- **OneDrive: the runner keeps no sign-in.** OneDrive is connected once, on the owner's Factiii account, and the runner is lent a read-only (`Files.Read`) access token for an hour at a time (`onedriveEmbed.runnerToken`, with the runner's own token). No refresh token is stored on the runner, and the sign-in an older version sealed in `parts/runner-storage/onedrive.sealed` is deleted at start. `connectStart` and `connectPoll` answer that the app needs updating. Files are still read straight from Microsoft, and no file or its text reaches Factiii.
+
 ## [1.4.0] - 2026-12-02
 
 ### Added

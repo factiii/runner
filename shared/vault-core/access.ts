@@ -12,12 +12,12 @@ import {
 //
 // The Vault is the owner's only, never shared (.specs/vault.md rule 2): no
 // member reaches it, whoever let them in. Members the owner lets in reach
-// Runner Cloud only.
+// Runner only.
 //
-// Runner Cloud's sharing has the same two halves as runner sharing. The
+// Runner's sharing has the same two halves as runner sharing. The
 // server vouches who is on the link, and for a member whether they are in
 // the owner's shared vault on Factiii (`scope.vault`). The runner keeps its
-// own list of the members the owner let in (Runner Cloud's VaultShare table)
+// own list of the members the owner let in (Runner's VaultShare table)
 // and lets nobody in who is not on it. Either half alone gets a member
 // nothing.
 //
@@ -32,17 +32,17 @@ import {
 //
 // Which store an AI may read (.specs/runner-vault.md "Two stores", decided
 // 2026-11-08): the Vault is read by Local AI (Ollama) only;
-// Claude and Codex read Runner Cloud, never the Vault. Ask, Categorize and
+// Claude and Codex read Runner, never the Vault. Ask, Categorize and
 // the turn's MCP server all check `storeEngineAllowed` on the runner.
 
 // A public profile board (.specs/profile-board.md "Public profile board"):
-// anyone the server vouches `vaultPublic` for, while Runner Cloud's list holds
+// anyone the server vouches `vaultPublic` for, while Runner's list holds
 // `PUBLIC_VAULT_MEMBER`, is a `reader`: they list, search and download the
 // owner's own files, and nothing else.
 export type VaultRole = 'owner' | 'member' | 'reader';
 
 /** Who the channel behind `scope` is in `store`: the owner, a member both
- *  halves let in (Runner Cloud only), a reader of a public board, or nobody.
+ *  halves let in (Runner only), a reader of a public board, or nobody.
  *  The Vault is never shared, so there a member is nobody, whatever list is
  *  passed. */
 export function vaultRole(
@@ -117,13 +117,13 @@ export const vaultOwnerOnly = (action: BoardAgentAction): string => {
 };
 
 export const VAULT_REFUSAL =
-  'This Runner Cloud is not shared with you. Its owner lets people in from their runner.';
+  'This Runner is not shared with you. Its owner lets people in from their runner.';
 /** A member at the Vault (.specs/vault.md rule 2): the words live in shared
  *  validators, so the app matches the string the runner throws. */
 export { VAULT_NEVER_SHARED } from '@shared/all/validators';
 /** A reader of a public board asking for more than reading. */
-const READER_ONLY = 'This Runner Cloud is public to read only.';
-const VAULT_OWNER_ONLY = 'Only the owner of this runner can change who opens its Runner Cloud.';
+const READER_ONLY = 'This Runner is public to read only.';
+const VAULT_OWNER_ONLY = 'Only the owner of this runner can change who opens its Runner.';
 const ONEDRIVE_OWNER_ONLY = 'Only the owner of this runner connects its OneDrive.';
 /** Files on the Runners page (.specs/runner-chat-files.md): only the owner
  *  changes files. */
@@ -143,7 +143,7 @@ export const askEngineAllowed = (role: VaultRole, engine: RunnerAskEngine): bool
   engine === 'ollama' || role === 'owner';
 
 /** May `engine` read `store`? Ollama reads either; Claude and Codex only
- *  Runner Cloud. */
+ *  Runner. */
 export const storeEngineAllowed = (store: RunnerStoreName, engine: RunnerAskEngine): boolean =>
   engine === 'ollama' || store === 'runner';
 

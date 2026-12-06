@@ -20,12 +20,12 @@ import {
   vmHandle,
   type VmUser
 } from './ssh';
-import { type CodexSyncState, pushSpaceTokens, syncCodexAuth, type VmExec } from './tokens';
+import { type AuthFormat, type AuthSyncState, CODEX_AUTH, GROK_AUTH, pushSpaceTokens, syncAuth, type VmExec } from './tokens';
 import { type Forward, NarrowTunnel } from './tunnel';
 import { type SpawnFn, vmTarget } from './vmTarget';
 
 // The dev VM, as the daemon holds it (.specs/dev-vm.md): brings it to the
-// state sessions need (boot script, Claude home copy, narrow path, tokens),
+// state sessions need (boot script, CLI home copies, narrow path, tokens),
 // re-does that when the VM restarted, and hands each board an ExecTarget that
 // runs in it. It never starts, stops or reconfigures the VM itself: that is
 // the owner's (`factiii-runner devvm ...`), so a runner bug cannot take the
@@ -61,8 +61,8 @@ export type DevVmDeps = {
 const CHECK_TTL_MS = 30_000;
 /** Tokens are re-pushed on a session start at most this often per board. */
 const PUSH_TTL_MS = 60_000;
-/** How often the Codex sign-in is compared and copied back. */
-const CODEX_SYNC_MS = 5 * 60_000;
+/** How often the Codex and Grok sign-ins are compared and copied back. */
+const AUTH_SYNC_MS = 5 * 60_000;
 
 /** The Mac paths that are mounted into the VM for one space, and how. */
 export function spaceMounts(spaceDir: string): { path: string; writable: boolean }[] {
@@ -150,13 +150,16 @@ export class DevVm {
   private readonly tunnel: NarrowTunnel;
   private readonly narrow = new Map<string, NarrowPath>();
   private readonly pushedAt = new Map<string, number>();
-  private readonly codexState: CodexSyncState = { lastHash: null };
+  private readonly auths: { format: AuthFormat; home: 'codex' | 'grok'; state: AuthSyncState }[] = [
+    { format: CODEX_AUTH, home: 'codex', state: { lastHash: null } },
+    { format: GROK_AUTH, home: 'grok', state: { lastHash: null } }
+  ];
   private bootId: string | null = null;
   private bootedSpaces = 0;
   private checkedAt = 0;
   private pending: Promise<void> | null = null;
   private problem: string | null = null;
-  private codexTimer: NodeJS.Timeout | null = null;
+  private authTimer: NodeJS.Timeout | null = null;
 
   constructor(private readonly deps: DevVmDeps) {
     this.vm = vmHandle(deps.settings.profile, {
@@ -199,7 +202,8 @@ export class DevVm {
       runnerDir: this.deps.configDir,
       spaceDirs: this.deps.spaces().map((s) => s.spaceDir),
       claudeHome: this.deps.homes.claude,
-      codexHome: this.deps.homes.codex
+      codexHome: this.deps.homes.codex,
+      grokHome: this.deps.homes.grok
     };
   }
 
@@ -264,7 +268,7 @@ export class DevVm {
   }
 
   /** Everything a restarted (or first-seen) VM lacks: /run, the firewall,
-   *  the Claude home copy, the narrow path, the tokens. */
+   *  the CLI home copies, the narrow path, the tokens. */
   private async boot(): Promise<void> {
     const layout = this.layout();
     const res = await this.exec('admin', 'sudo -n bash -s', bootScript(layout));
@@ -274,12 +278,12 @@ export class DevVm {
     // A board whose folders are not mounted gets no narrow path, so ready()
     // refuses its sessions, and every other board still works.
     const spaces = await this.mountedSpaces(this.deps.spaces());
-    await this.copyClaudeHome();
+    await this.copyHomes();
     await this.openNarrowPaths(spaces);
     for (const space of spaces) await this.pushTokens(space);
-    await this.syncCodex();
-    this.codexTimer ??= setInterval(() => void this.syncCodex(), CODEX_SYNC_MS);
-    this.codexTimer.unref?.();
+    await this.syncAuths();
+    this.authTimer ??= setInterval(() => void this.syncAuths(), AUTH_SYNC_MS);
+    this.authTimer.unref?.();
     this.log(`dev VM ready (profile ${this.vm.profile}, ${spaces.length} boards)`);
   }
 
@@ -302,28 +306,16 @@ export class DevVm {
 
   /** The runner's Claude home, minus anything that is a sign-in or a
    *  history: settings and the plugins (whose recorded paths are the same
-   *  in the VM). The token comes from env (tokens.ts). Codex's config too. */
-  private async copyClaudeHome(): Promise<void> {
-    const base = path.dirname(path.dirname(this.deps.homes.claude));
-    const rel = path.relative(base, this.deps.homes.claude);
-    const parts = ['settings.json', 'plugins']
-      .map((p) => path.join(rel, p));
-    const present: string[] = [];
-    for (const p of parts) {
-      if (await fs.stat(path.join(base, p)).then(() => true, () => false)) present.push(p);
-    }
-    if (present.length) {
-      const tar = await new Promise<Buffer>((resolve, reject) => {
-        // No macOS metadata: GNU tar in the VM would warn on every entry.
-        const args = ['--no-mac-metadata', '--no-xattrs', '-C', base, '-cf', '-', ...present];
-        const env = { ...process.env, COPYFILE_DISABLE: '1' };
-        execFile('tar', args, { encoding: 'buffer', env, maxBuffer: 512 * 1024 * 1024 }, (err, out) =>
-          err ? reject(err) : resolve(out)
-        );
-      });
-      const res = await this.execBinary(`tar -xf - -C ${shQuote(base)}`, tar);
-      if (res.code !== 0) throw new Error(`Copying the Claude settings into the dev VM failed: ${res.stderr.trim()}`);
-    }
+   *  in the VM). The token comes from env (tokens.ts). Codex's and Grok's
+   *  config too, onto their tmpfs homes beside the auth.json syncAuths keeps. */
+  private async copyHomes(): Promise<void> {
+    await this.copyFrom(this.deps.homes.claude, ['settings.json', 'plugins'], []);
+    // Grok's plugins are links to the runner's rendered plugin
+    // (<runnerDir>/plugin), which is not in the VM: copied as the files they
+    // point at (-L), under the same paths its registry.json records. Its
+    // config is names and settings (the plugin switched on, its update
+    // channel), never a value; trusted_folders.toml is paths. Never auth.json.
+    await this.copyFrom(this.deps.homes.grok, ['config.toml', 'trusted_folders.toml', 'installed-plugins'], ['-L']);
     // First-run flag only: the Mac's .claude.json carries account details.
     const json = path.join(this.deps.homes.claude, '.claude.json');
     await this.exec(
@@ -331,12 +323,33 @@ export class DevVm {
       `test -f ${shQuote(json)} || printf '%s' '{"hasCompletedOnboarding":true}' > ${shQuote(json)}`
     );
     // Codex's config (the board MCP entry, the runner's rules: names, never a
-    // value), onto its tmpfs home beside the auth.json syncCodex keeps.
+    // value), onto its tmpfs home beside the auth.json syncAuths keeps.
     const toml = path.join(this.deps.homes.codex, 'config.toml');
     const config = await fs.readFile(toml, 'utf-8').catch(() => null);
     if (config !== null) {
       await this.exec('session', `umask 077 && cat > ${shQuote(toml)}`, config);
     }
+  }
+
+  /** `parts` of a CLI home on the Mac (those that exist), into the VM at the
+   *  same path, by tar. */
+  private async copyFrom(home: string, parts: string[], tarFlags: string[]): Promise<void> {
+    const base = path.dirname(path.dirname(home));
+    const present: string[] = [];
+    for (const p of parts.map((p) => path.join(path.relative(base, home), p))) {
+      if (await fs.stat(path.join(base, p)).then(() => true, () => false)) present.push(p);
+    }
+    if (!present.length) return;
+    const tar = await new Promise<Buffer>((resolve, reject) => {
+      // No macOS metadata: GNU tar in the VM would warn on every entry.
+      const args = ['--no-mac-metadata', '--no-xattrs', ...tarFlags, '-C', base, '-cf', '-', ...present];
+      const env = { ...process.env, COPYFILE_DISABLE: '1' };
+      execFile('tar', args, { encoding: 'buffer', env, maxBuffer: 512 * 1024 * 1024 }, (err, out) =>
+        err ? reject(err) : resolve(out)
+      );
+    });
+    const res = await this.execBinary(`tar -xf - -C ${shQuote(base)}`, tar);
+    if (res.code !== 0) throw new Error(`Copying ${path.basename(home)}'s settings into the dev VM failed: ${res.stderr.trim()}`);
   }
 
   private execBinary(command: string, input: Buffer) {
@@ -385,17 +398,16 @@ export class DevVm {
     this.pushedAt.set(space.slug, this.now());
   }
 
-  private async syncCodex(): Promise<void> {
-    try {
-      const result = await syncCodexAuth({
-        exec: this.exec,
-        hostPath: path.join(this.deps.homes.codex, 'auth.json'),
-        vmPath: path.join(this.deps.homes.codex, 'auth.json'),
-        state: this.codexState
-      });
-      if (result === 'pulled') this.log('dev VM: Codex refreshed its sign-in; copied back to this Mac');
-    } catch (err) {
-      this.log(`dev VM: Codex sign-in sync failed: ${err instanceof Error ? err.message : String(err)}`);
+  /** Codex's and Grok's auth.json, each kept the same on both sides. */
+  private async syncAuths(): Promise<void> {
+    for (const { format, home, state } of this.auths) {
+      const file = path.join(this.deps.homes[home], 'auth.json');
+      try {
+        const result = await syncAuth({ exec: this.exec, format, hostPath: file, vmPath: file, state });
+        if (result === 'pulled') this.log(`dev VM: ${format.name} refreshed its sign-in; copied back to this Mac`);
+      } catch (err) {
+        this.log(`dev VM: ${format.name} sign-in sync failed: ${err instanceof Error ? err.message : String(err)}`);
+      }
     }
   }
 
@@ -405,7 +417,7 @@ export class DevVm {
     const space = this.deps.spaces().find((s) => s.slug === slug);
     if (!space) return;
     await this.pushTokens(space);
-    await this.syncCodex();
+    await this.syncAuths();
   }
 
   /** The board's session target: SpaceCoreOptions.sessionTarget. */
@@ -443,9 +455,9 @@ export class DevVm {
   }
 
   async stop(): Promise<void> {
-    if (this.codexTimer) clearInterval(this.codexTimer);
-    this.codexTimer = null;
-    await this.syncCodex();
+    if (this.authTimer) clearInterval(this.authTimer);
+    this.authTimer = null;
+    await this.syncAuths();
     this.tunnel.stop();
     for (const narrow of this.narrow.values()) await narrow.close();
     this.narrow.clear();

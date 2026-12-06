@@ -17,7 +17,7 @@ import type { AskTools } from './ask';
 // is one JSON-RPC message, answered with one JSON body; there is no SSE
 // stream, so GET is refused (the spec's way of saying so).
 //
-// Only Claude and Codex use this server, and they read Runner Cloud only
+// Only Claude and Codex use this server, and they read Runner only
 // (vault-core/access.ts `storeEngineAllowed`): a server over the Vault is never started.
 
 export const VAULT_MCP_NAME = 'factiii-vault';

@@ -179,7 +179,7 @@ describe('Vault backups', () => {
     assert.deepEqual(opened, []);
   });
 
-  it('backs up Runner Cloud apart, and opens another computer’s backup only with its key', async () => {
+  it('backs up Runner apart, and opens another computer’s backup only with its key', async () => {
     const snapshots = make('runner');
     const name = (await snapshots.run()) as string;
     assert.match(name, /^runner-cloud-/);
@@ -187,7 +187,7 @@ describe('Vault backups', () => {
     assert.deepEqual(make().status().snapshots, []);
     assert.equal(snapshots.status().snapshots[0]?.storeId, 'vault-1');
 
-    // A new computer: another store, another key (Runner Cloud's is always
+    // A new computer: another store, another key (Runner's is always
     // in memory).
     state = 'unlocked';
     const old = vk;

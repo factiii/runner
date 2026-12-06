@@ -20,7 +20,7 @@ import { sealPaths } from '@shared/vault-core/sealMigration';
 // The encrypted Vault as the daemon holds it (.specs/vault.md "Encryption and
 // the Vault key"): a plaintext Vault with files encrypted in place on setup,
 // served while unlocked, VAULT_LOCKED while locked, nothing of it in the
-// clear on disk, and Runner Cloud untouched by any of it.
+// clear on disk, and Runner untouched by any of it.
 
 const OWNER = { role: 'owner' as const, userId: '1', name: 'Owner' };
 const MEMBER = { role: 'member' as const, spaceSlugs: [], userId: '3', name: 'M', vault: true };
@@ -128,7 +128,7 @@ describe('the encrypted Vault on the daemon', () => {
     const { files } = await call('vaultFiles', { store: 'vault' });
     assert.deepEqual(files.map((file) => file.name), ['notes/plain-before.txt']);
     assert.match(await read(first.id), /PLAIN-BEFORE-MARKER/);
-    // Runner Cloud is not the Vault: sealed from its first file under the
+    // Runner is not the Vault: sealed from its first file under the
     // runner's own key, not the Vault key, and untouched by the setup.
     assert.equal(bytesUnder(path.join(runnerDir, 'parts', 'runner-storage')).includes(Buffer.from('RUNNER-STORAGE-MARKER')), false);
     assert.equal(fs.existsSync(path.join(runnerDir, 'parts', 'runner-storage', 'keys.json')), true);
@@ -137,7 +137,7 @@ describe('the encrypted Vault on the daemon', () => {
     assert.match(await read(kept.id), /RUNNER-STORAGE-MARKER/);
   });
 
-  it('serves nothing but VAULT_LOCKED while locked, and Runner Cloud named alone', async () => {
+  it('serves nothing but VAULT_LOCKED while locked, and Runner named alone', async () => {
     const later = await add('later.txt', 'SEALED-LATER-MARKER added while encrypted');
     assert.equal(vaultBytesHave('SEALED-LATER-MARKER'), false);
     const locking = call('vaultLock', {});
@@ -168,7 +168,7 @@ describe('the encrypted Vault on the daemon', () => {
     }
     const runner = await call('vaultFiles', { store: 'runner' });
     assert.deepEqual(runner.files.map((file) => file.name), ['kept.txt']);
-    // A Runner Cloud file by id, its store named, opens and deletes while
+    // A Runner file by id, its store named, opens and deletes while
     // locked; with none named the Vault is asked first, and answers locked.
     const keptId = runner.files[0]!.id;
     await assert.rejects(() => call('vaultDownload', { uploadId: keptId }), (err: Error) => isVaultLocked(err.message));
@@ -178,8 +178,8 @@ describe('the encrypted Vault on the daemon', () => {
     const extra = await add('scratch.txt', 'deleted while locked', 'runner');
     assert.deepEqual(await call('vaultDelete', { uploadIds: [extra.id], store: 'runner' }), { deleted: 1, kept: 0 });
     assert.equal((await call('vaultFiles', { store: 'runner' })).files.length, scratch);
-    // Who is let in is Runner Cloud's: the owner lets someone in and out
-    // while locked, and is answered with Runner Cloud's status, not refused.
+    // Who is let in is Runner's: the owner lets someone in and out
+    // while locked, and is answered with Runner's status, not refused.
     const letIn = await call('vaultShareSet', { memberId: '3', shared: true });
     assert.deepEqual(letIn.members, ['3']);
     assert.deepEqual(letIn.runnerStorage, { files: 1, bytes: letIn.bytes });
@@ -250,7 +250,7 @@ describe('the encrypted Vault on the daemon', () => {
     await call('vaultLock', {});
   });
 
-  it('backs up Runner Cloud without its key, and gives the key to the owner alone', async () => {
+  it('backs up Runner without its key, and gives the key to the owner alone', async () => {
     const [kept] = (await call('vaultFiles', { store: 'runner' })).files;
     assert.ok(kept);
     // Closed, so its last writes are in its dump.
@@ -277,7 +277,7 @@ describe('the encrypted Vault on the daemon', () => {
     assert.match(await read(kept.id, 'runner'), /RUNNER-STORAGE-MARKER/);
   });
 
-  it('erases a locked Vault whose key is lost, and keeps Runner Cloud', async () => {
+  it('erases a locked Vault whose key is lost, and keeps Runner', async () => {
     await call('vaultLock', {});
     // The owner's alone, and only with the word typed.
     await assert.rejects(() => call('vaultErase', { confirm: 'ERASE' }, MEMBER), /Only the owner/);
@@ -294,7 +294,7 @@ describe('the encrypted Vault on the daemon', () => {
     // An empty Vault, open, ready to be set up again.
     assert.deepEqual((await call('vaultFiles', { store: 'vault' })).files, []);
     assert.ok((await call('vaultKeySetupStart', {})).vaultKey);
-    // Runner Cloud is another folder with its own key: all there.
+    // Runner is another folder with its own key: all there.
     assert.equal(fs.existsSync(path.join(runnerDir, 'parts', 'runner-storage', 'keys.json')), true);
     const { files } = await call('vaultFiles', { store: 'runner' });
     assert.deepEqual(files.map((file) => file.name), ['kept.txt']);
@@ -406,10 +406,10 @@ describe('the idle lock', () => {
     fs.rmSync(dir, { recursive: true, force: true });
   });
 
-  it('counts the calls that reach the Vault, never Runner Cloud’s or a member’s', async () => {
+  it('counts the calls that reach the Vault, never Runner’s or a member’s', async () => {
     const shown = await handle('vaultKeySetupStart', {});
     await handle('vaultKeySetup', { pendingId: shown.pendingId, vaultKey: shown.vaultKey });
-    const bytes = Buffer.from('in Runner Cloud');
+    const bytes = Buffer.from('in Runner');
     const { ticket } = await handle('vaultUploadStart', {
       name: 'shared.txt',
       size: bytes.length,
@@ -423,7 +423,7 @@ describe('the idle lock', () => {
     await handle('vaultUnlock', { vaultKey: shown.vaultKey });
     await handle('vaultStatus', { store: 'vault' });
     assert.equal(idle.keys.state(), 'unlocked');
-    // Runner Cloud asked over and over, past the idle time: the Vault locks.
+    // Runner asked over and over, past the idle time: the Vault locks.
     const until = Date.now() + 3 * IDLE_LOCK_MS;
     while (Date.now() < until && idle.keys.state() === 'unlocked') {
       await handle('vaultFiles', {}, MEMBER);

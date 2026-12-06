@@ -19,7 +19,7 @@ import {
  *  allows one active MONTHLY_SUBSCRIPTION per space. */
 export const OAKBOX_SPACE_SLUG = 'oakbox';
 
-/** Said wherever a file goes in — Oakbox and Factiii's Cloud files alike, since
+/** Said wherever a file goes in — Oakbox and Factiii files alike, since
  *  both run the same ingest. The legal pages carry the detail; this line exists
  *  so nobody has to read them to learn the two facts that matter before a drop:
  *  a model reads every file, and the files are not end-to-end encrypted. */
@@ -354,8 +354,8 @@ export const storageLevelRose = (
   to: StorageLevel
 ): boolean => STORAGE_LEVELS.indexOf(to) > STORAGE_LEVELS.indexOf(from);
 
-/** How long a deleted Cloud file stays in the trash, and how long while the
- *  plan is full (.specs/oakbox-stores.md → Trash for Cloud files). The server
+/** How long a deleted Factiii file stays in the trash, and how long while the
+ *  plan is full (.specs/oakbox-stores.md → Trash for Factiii files). The server
  *  purges by the same numbers (helpers/vaultTrash.ts). */
 export const TRASH_DAYS = 30;
 export const TRASH_DAYS_WHEN_FULL = 7;
@@ -441,7 +441,7 @@ export const oneDriveNotice = (
  * bars, its plans and its Storage sources. Machine storage is a runner's own
  * disk.
  */
-export const CLOUD_STORAGE_LABEL = 'Cloud Storage';
+export const CLOUD_STORAGE_LABEL = 'Factiii Storage';
 
 /**
  * Where more storage is bought: the plan section of Oakbox's account page,
@@ -458,13 +458,13 @@ export const STORAGE_PLANS_URL =
  * link to STORAGE_PLANS_URL beside it.
  */
 export const OVER_STORAGE_ERROR =
-  'That file would put you over your Cloud Storage. Buy more Cloud Storage, or delete something first.';
+  'That file would put you over your Factiii Storage. Buy more Factiii Storage, or delete something first.';
 
 /** Account › Storage, where a person's stores and synced folders are: what
  *  the OneDrive-low mail opens, since no plan of ours adds room there. */
 export const STORAGE_SOURCES_URL = 'https://oakbox.me/app/account?tab=storage';
 
-/** One Cloud file's page in Oakbox: what the MCP's file_link hands back. */
+/** One Factiii file's page in Oakbox: what the MCP's file_link hands back. */
 export const oakboxFileUrl = (uploadId: string): string =>
   `https://oakbox.me/app/files/${encodeURIComponent(uploadId)}`;
 
@@ -1126,7 +1126,7 @@ export const tronKind = (entry: {
  * its own way.
  *
  * `published`: the file's post is public, or how many of the files' posts
- * are. Deleting a Cloud file its owner published takes the public post down
+ * are. Deleting a Factiii file its owner published takes the public post down
  * too (.specs/file-vault.md → Delete), so the prompt says so. Absent or 0 is
  * today's prompt.
  */

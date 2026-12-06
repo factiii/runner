@@ -1,3 +1,4 @@
+import type { DeviceLoginCli } from '../../domains/electron';
 import { createAnsiStripper } from './ansi';
 import type { AgentAuthResult } from './claude-login';
 import type { ExecTarget } from './exec';
@@ -6,16 +7,31 @@ import {
   startLoginExec,
   stopLoginExec
 } from './login-exec';
+import { PROVIDERS } from './providers';
 
-// One-click Codex sign-in: `codex login --device-auth` in its own tmux session.
-// The CLI polls OpenAI itself, so nothing is pasted back, unlike Claude.
+// One-click device sign-in for the CLIs that poll their maker themselves
+// (Codex, Grok): `<cli> login --device-auth` in its own tmux session, so
+// nothing is pasted back, unlike Claude.
+
+/** The CLIs this flow signs in, and how each one's login reads. */
+const DEVICE_LOGINS: Record<
+  DeviceLoginCli,
+  { needsCode: boolean; picker: RegExp | null }
+> = {
+  codex: { needsCode: true, picker: null },
+  // grok 2.0.13 first asks "Choose a sign-in method" (Cursor, then Grok) and
+  // prints only a URL, no code. Its sign-in pages go through cursor.com.
+  grok: { needsCode: false, picker: /Choose a sign-in method/i }
+};
+
+export type { DeviceLoginCli };
 
 // The printed one-time code, like "XX31-72R43". Scoped to the "code" mention
 // first; the bare-token fallback needs 4+ chars a side so "GPT-5" can't match.
 const CODE_LINE_RE = /code[^\n]*\n\s*([A-Z0-9]{4,10}(?:-[A-Z0-9]{4,10})+)/i;
 const CODE_TOKEN_RE = /\b([A-Z0-9]{4,10}-[A-Z0-9]{4,10})\b/;
 
-export class CodexLoginFlow {
+export class DeviceLoginFlow {
   private output = '';
   private strip = createAnsiStripper();
   private startResolver: ((r: { url: string; code: string }) => void) | null =
@@ -28,14 +44,20 @@ export class CodexLoginFlow {
   // name is the same every time: an earlier run's late close, error or
   // verification checks it and leaves a newer run alone.
   private attempt = 0;
+  private picked = false;
 
   constructor(
+    private cli: DeviceLoginCli,
     private spaceSlug: string,
     // Where this space runs commands; the CLI writes its credential into the
     // target's provider state dir, which every other mode reads.
     private target: ExecTarget,
     private onDone: (result: AgentAuthResult) => void
   ) {}
+
+  private get label(): string {
+    return PROVIDERS[this.cli].label;
+  }
 
   get active(): boolean {
     return this.inFlight && !this.settled;
@@ -44,7 +66,9 @@ export class CodexLoginFlow {
   /** Start the login and resolve with the URL and one-time code to show.
    *  Completion arrives later via onDone, once the CLI's polling settles. */
   async start(): Promise<{ url: string; code: string }> {
-    if (this.active) throw new Error('A Codex sign-in is already running.');
+    if (this.active) {
+      throw new Error(`A ${this.label} sign-in is already running.`);
+    }
     this.reset();
     this.inFlight = true;
     const attempt = ++this.attempt;
@@ -62,20 +86,27 @@ export class CodexLoginFlow {
 
     try {
       const { session } = await startLoginExec({
-        provider: 'codex',
+        provider: this.cli,
         spaceSlug: this.spaceSlug,
         target: this.target,
-        cmd: ['codex', 'login', '--device-auth']
+        cmd: [PROVIDERS[this.cli].bin, 'login', '--device-auth']
       });
       // Cancelled and started again meanwhile: the newer start owns the
       // login session now, and this one touches nothing of it.
-      if (!current()) throw new Error('Codex sign-in cancelled.');
+      if (!current()) throw new Error(`${this.label} sign-in cancelled.`);
 
       session.onData((chunk: Buffer) => {
-        if (current()) this.onData(chunk, attempt);
+        if (!current()) return;
+        this.onData(chunk, attempt);
+        // Grok's method picker: Down to "Sign in with Grok", then Enter.
+        const { picker } = DEVICE_LOGINS[this.cli];
+        if (picker && !this.picked && picker.test(this.output)) {
+          this.picked = true;
+          session.write('\x1b[B\r');
+        }
       });
       session.onError(() => {
-        if (current()) this.fail('Codex sign-in connection dropped.');
+        if (current()) this.fail(`${this.label} sign-in connection dropped.`);
       });
       session.onClose(() => {
         if (current()) void this.onClose(attempt);
@@ -83,7 +114,9 @@ export class CodexLoginFlow {
     } catch (err) {
       // Cancelled mid-setup (or cancelled and started again): report the
       // cancel, not the induced error.
-      if (this.settled || !current()) throw new Error('Codex sign-in cancelled.');
+      if (this.settled || !current()) {
+        throw new Error(`${this.label} sign-in cancelled.`);
+      }
       this.settled = true;
       this.startResolver = null;
       this.startRejecter = null;
@@ -102,7 +135,7 @@ export class CodexLoginFlow {
       const reject = this.startRejecter;
       this.startResolver = null;
       this.startRejecter = null;
-      reject(new Error('Codex sign-in cancelled.'));
+      reject(new Error(`${this.label} sign-in cancelled.`));
     }
     await this.cleanup();
   }
@@ -114,13 +147,14 @@ export class CodexLoginFlow {
     }
 
     if (this.startResolver) {
-      // The CLI prints the verification URL and the one-time code together;
-      // resolve start() once both are visible.
+      // The CLI prints the verification URL and the one-time code together
+      // (grok prints no code); resolve start() once both are visible.
       const url = this.output.match(/https:\/\/[^\s\x00-\x1f]+/)?.[0];
-      const code =
-        this.output.match(CODE_LINE_RE)?.[1] ??
-        this.output.match(CODE_TOKEN_RE)?.[1];
-      if (url && code) {
+      const code = DEVICE_LOGINS[this.cli].needsCode
+        ? (this.output.match(CODE_LINE_RE)?.[1] ??
+          this.output.match(CODE_TOKEN_RE)?.[1])
+        : '';
+      if (url && code !== undefined) {
         const resolve = this.startResolver;
         this.startResolver = null;
         this.startRejecter = null;
@@ -131,18 +165,22 @@ export class CodexLoginFlow {
 
     if (this.settled) return;
 
-    // The CLI polls OpenAI itself and prints the outcome; the credential
-    // file check in verifyAndComplete stays the ground truth.
-    if (/success|logged in/i.test(this.output)) {
+    // The CLI polls its maker itself and prints the outcome ("Successfully
+    // logged in", grok's "✓ Signed in"); the status check in
+    // verifyAndComplete stays the ground truth.
+    if (/success|logged in|✓ signed in/i.test(this.output)) {
       this.settled = true;
       void this.verifyAndComplete('', attempt);
     }
   }
 
-  // Process ended (or success was printed): the auth.json on the cache volume
-  // is the ground truth for whether the sign-in worked.
-  private async verifyAndComplete(failTail: string, attempt: number): Promise<void> {
-    const ok = await loginCredentialsExist('codex', this.target);
+  // Process ended (or success was printed): the CLI's own status check is
+  // the ground truth for whether the sign-in worked.
+  private async verifyAndComplete(
+    failTail: string,
+    attempt: number
+  ): Promise<void> {
+    const ok = await loginCredentialsExist(this.cli, this.target);
     // Started again while this was checked: the cleanup would kill the new
     // run's session (same name), and this answer is no longer the one asked.
     if (attempt !== this.attempt) return;
@@ -152,7 +190,8 @@ export class CodexLoginFlow {
         ? { status: 'complete' }
         : {
             status: 'error',
-            message: failTail || 'Codex sign-in ended without signing in.'
+            message:
+              failTail || `${this.label} sign-in ended without signing in.`
           }
     );
   }
@@ -162,7 +201,7 @@ export class CodexLoginFlow {
     const tail = this.output.trim().slice(-300);
     // CLI exited before printing the URL/code: release start()'s await.
     if (this.startRejecter) {
-      this.fail(tail || 'Codex sign-in ended unexpectedly.');
+      this.fail(tail || `${this.label} sign-in ended unexpectedly.`);
       return;
     }
     this.settled = true;
@@ -185,13 +224,14 @@ export class CodexLoginFlow {
   }
 
   private async cleanup(): Promise<void> {
-    // Killed by session name; codex's flow completes in the browser, so
-    // nothing is ever typed back and the handle is not worth keeping.
-    await stopLoginExec(this.target, 'codex', this.spaceSlug);
+    // Killed by session name; the flow completes in the browser, so nothing
+    // is typed back past the picker and the handle is not worth keeping.
+    await stopLoginExec(this.target, this.cli, this.spaceSlug);
   }
 
   private reset(): void {
     this.output = '';
+    this.picked = false;
     this.strip = createAnsiStripper();
     this.settled = false;
     this.startResolver = null;

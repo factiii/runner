@@ -28,6 +28,7 @@ const BINS = [
   'node',
   'claude',
   'codex',
+  'grok',
   'sops',
   'age-keygen',
   'ollama',

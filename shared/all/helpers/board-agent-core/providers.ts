@@ -35,10 +35,14 @@ export const codexMcpName = (name: string): string => name.replace(/-/g, '_');
 
 export type ProviderInfo = {
   label: string;
+  /** Who runs the model, for "what it reads goes to ..." lines. */
+  vendor: string;
   /** CLI binary name, resolved from the host's PATH. */
   bin: string;
-  /** Subdir of the space dir holding this provider's state. */
-  /** Env var pointing the CLI at its state dir. */
+  /** Which flag set the CLI speaks. Grok Build copies Claude Code's flags
+   *  (-p, stream-json, --session-id, --resume, --permission-mode), so it
+   *  runs through the same code as claude; codex has its own. */
+  dialect: 'claude' | 'codex';
   /** How to ask the CLI whether it is signed in. `field` names a boolean in
    *  its JSON output; without it, exiting 0 is the answer. */
   status: { command: string; field?: string };
@@ -50,21 +54,48 @@ export type ProviderInfo = {
 export const PROVIDERS: Record<AgentProvider, ProviderInfo> = {
   claude: {
     label: 'Claude Code',
+    vendor: 'Anthropic',
     bin: 'claude',
+    dialect: 'claude',
     status: { command: 'claude auth status --json', field: 'loggedIn' },
     logoutCommand: 'claude auth logout'
   },
   codex: {
     label: 'Codex',
+    vendor: 'OpenAI',
     bin: 'codex',
+    dialect: 'codex',
     // Prints "Not logged in" and exits 1; no JSON mode.
     status: { command: 'codex login status' },
     logoutCommand: 'codex logout'
+  },
+  grok: {
+    label: 'Grok',
+    vendor: 'xAI',
+    bin: 'grok',
+    dialect: 'claude',
+    // Exits 0 either way; the JSON says (checked against grok 2.0.13).
+    status: { command: 'grok whoami --format json', field: 'isAuthenticated' },
+    logoutCommand: 'grok logout'
   }
 };
+
+/** Every CLI, in the order pickers list them (Claude Code first, the
+ *  default). */
+export const AGENT_PROVIDERS = Object.keys(PROVIDERS) as AgentProvider[];
+
+export const isAgentProvider = (value: unknown): value is AgentProvider =>
+  typeof value === 'string' && Object.hasOwn(PROVIDERS, value);
 
 /** Coerce a stored config value into a provider; anything unknown is claude
  *  (the default for configs written before the provider field existed). */
 export function resolveProvider(value?: string): AgentProvider {
-  return value === 'codex' ? 'codex' : 'claude';
+  return isAgentProvider(value) ? value : 'claude';
 }
+
+/** A board config's per-CLI sign-in flags, as the runner sends them
+ *  (`<cli>LoggedIn`). Older runners leave out the newer CLIs' flags. */
+export type CliSignedIn = Partial<Record<`${AgentProvider}LoggedIn`, boolean>>;
+
+export const cliSignedIn = (config: CliSignedIn, cli: AgentProvider): boolean =>
+  config[`${cli}LoggedIn`] === true;

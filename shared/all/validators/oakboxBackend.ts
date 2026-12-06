@@ -1,7 +1,7 @@
 import { z } from 'zod';
 
 import { ASK_IMAGE_TYPES } from '../domains/electron';
-import { aiCliSchema, aiSourceSchema } from './aiSource';
+import { AI_CLIS, aiCliSchema, aiSourceSchema } from './aiSource';
 import { ollamaTagSchema } from './runnerParts';
 
 // The settings Factiii and Oakbox share (.specs/vault.md "Shared settings"):
@@ -10,8 +10,8 @@ import { ollamaTagSchema } from './runnerParts';
 // for Oakbox's Backend, where it began.
 
 /** Where NEW items go (.specs/vault.md "The default location"): Factiii
- *  Cloud, the runner's Runner Cloud, or its Vault. A new account is on
- *  Cloud. Replaced the backend mode (FACTIII/RUNNER) on 2026-11-11. */
+ *  Factiii, the runner's Runner, or its Vault. A new account is on
+ *  Factiii. Replaced the backend mode (FACTIII/RUNNER) on 2026-11-11. */
 export const DATA_LOCATIONS = ['CLOUD', 'RUNNER', 'VAULT'] as const;
 
 export const dataLocationSchema = z.enum(DATA_LOCATIONS);
@@ -19,7 +19,7 @@ export const dataLocationSchema = z.enum(DATA_LOCATIONS);
 export type DataLocation = z.infer<typeof dataLocationSchema>;
 
 /** The backend mode, as an app from before the default location sends and
- *  reads it: FACTIII is a Cloud default, RUNNER a runner one. HYBRID
+ *  reads it: FACTIII is a Factiii default, RUNNER a runner one. HYBRID
  *  ("Both", older still) became Factiii with its computer. */
 export const legacyBackendModeSchema = z
   .enum(['FACTIII', 'RUNNER', 'HYBRID'])
@@ -31,8 +31,8 @@ export type LegacyBackendMode = 'FACTIII' | 'RUNNER';
 export const legacyBackendMode = (location: DataLocation): LegacyBackendMode =>
   location === 'CLOUD' ? 'FACTIII' : 'RUNNER';
 
-/** The default an older app's mode saves: FACTIII is Cloud; RUNNER keeps a
- *  runner default already saved (it cannot tell Runner Cloud from the
+/** The default an older app's mode saves: FACTIII is Factiii; RUNNER keeps a
+ *  runner default already saved (it cannot tell Runner from the
  *  Vault), else the Vault, which the old Runner mode is (Jon, 2026-11-11,
  *  q21). */
 export const locationFromLegacyMode = (
@@ -61,6 +61,12 @@ export const CODEX_ASK_MODELS = [
 ] as const;
 /** Codex's `model_reasoning_effort`: the levels every model above takes. */
 export const CODEX_ASK_EFFORTS = ['low', 'medium', 'high'] as const;
+/** `grok -m`: the models `grok models` lists (grok 2.0.13). */
+export const GROK_ASK_MODELS = ['grok-4.7'] as const;
+/** `grok --reasoning-effort`: none yet. Grok 4.7 has no effort levels and
+ *  ignores the flag (grok 2.0.13), so Grok's effort is always its own
+ *  (`grokAskSettingsSchema`) and its menu has no Thinking group. The
+ *  `grokEffort` column waits for a model that takes one. */
 
 export const claudeAskSettingsSchema = z
   .object({
@@ -76,13 +82,22 @@ export const codexAskSettingsSchema = z
   })
   .strict();
 
+export const grokAskSettingsSchema = z
+  .object({
+    model: z.enum(GROK_ASK_MODELS).nullable(),
+    effort: z.null()
+  })
+  .strict();
+
 /** One turn's settings, for the engine it runs on. */
 export type CliAskSettings =
   | z.infer<typeof claudeAskSettingsSchema>
-  | z.infer<typeof codexAskSettingsSchema>;
+  | z.infer<typeof codexAskSettingsSchema>
+  | z.infer<typeof grokAskSettingsSchema>;
 
-/** A runner's refusal of a `cliOnly` prompt: no Claude or Codex signed in.
- *  The client asks before using the runner's Ollama model instead. */
+/** A runner's refusal of a `cliOnly` prompt: no Claude, Codex or Grok
+ *  signed in. The client asks before using the runner's Ollama model
+ *  instead. Clients match the exact text, so it keeps its older wording. */
 export const AI_NO_CLI_SIGNED_IN =
   'No Claude or Codex is signed in on this runner.';
 
@@ -138,7 +153,8 @@ export const AI_MODEL_NO_VISION =
  *  which the client reads as none. `ollama` is for the model asked about
  *  (Backend's), else the one it would use. */
 export type AiPromptInfo = {
-  images: { claude: boolean; codex: boolean; ollama: boolean };
+  /** `grok` is absent from a runner from before Grok. */
+  images: { claude: boolean; codex: boolean; grok?: boolean; ollama: boolean };
 };
 
 export const aiPromptInfoPayloadSchema = z
@@ -153,7 +169,7 @@ export type AiPromptInfoPayload = z.infer<typeof aiPromptInfoPayloadSchema>;
 export const aiPromptPayloadSchema = z
   .object({
     prompt: z.string().trim().min(1).max(AI_PROMPT_MAX_CHARS),
-    engine: z.enum(['claude', 'codex', 'ollama']).optional(),
+    engine: z.enum([...AI_CLIS, 'ollama']).optional(),
     /** With no `engine`: a signed-in Claude or Codex only. With neither
      *  signed in the runner refuses with `AI_NO_CLI_SIGNED_IN` instead of
      *  answering with its Ollama model, so the client can ask the person
@@ -164,6 +180,7 @@ export const aiPromptPayloadSchema = z
     model: ollamaTagSchema.nullable().optional(),
     claude: claudeAskSettingsSchema.optional(),
     codex: codexAskSettingsSchema.optional(),
+    grok: grokAskSettingsSchema.optional(),
     /** Images the model reads with the prompt (a screenshot for the Dark
      *  Patterns suggestion). A runner from before it refuses the field
      *  (strict), so the client sends it only to a runner whose
@@ -194,6 +211,8 @@ export const oakboxBackendSetSchema = z.object({
   claudeEffort: z.enum(CLAUDE_ASK_EFFORTS).nullable().optional(),
   codexModel: z.enum(CODEX_ASK_MODELS).nullable().optional(),
   codexEffort: z.enum(CODEX_ASK_EFFORTS).nullable().optional(),
+  grokModel: z.enum(GROK_ASK_MODELS).nullable().optional(),
+  grokEffort: z.null().optional(),
   /** Factiii's AI features run on the runner by default, not on Trons.
    *  Absent from an app from before it: the saved one is kept. */
   aiOnRunner: z.boolean().optional(),

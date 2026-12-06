@@ -264,7 +264,7 @@ export function machineStorageLine(health: RunnerMachineHealth): string {
 
 /** What Free up space does, and what it never touches. */
 export const CLEANUP_SAFE_NOTE =
-  'It removes what the runner made and can make again, and clears tools’ caches with their own commands. It never touches your Vault or Runner Cloud, their search models, your secrets, the model in use, a board’s clone, workspace or worktrees, or anything else you keep.';
+  'It removes what the runner made and can make again, and clears tools’ caches with their own commands. It never touches your Vault or Runner, their search models, your secrets, the model in use, a board’s clone, workspace or worktrees, or anything else you keep.';
 
 type CleanupItem = RunnerCleanup['items'][number];
 

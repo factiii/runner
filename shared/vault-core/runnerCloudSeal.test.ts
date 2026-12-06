@@ -14,9 +14,9 @@ import {
 } from './runnerCloudSeal';
 import { SealCrash, type SealStep } from './sealMigration';
 
-// Runner Cloud's key (.specs/runner-vault.md "Runner Cloud encryption"): made
+// Runner's key (.specs/runner-vault.md "Runner encryption"): made
 // once, never replaced while one exists that cannot be read, and the move of a
-// plaintext Runner Cloud to sealed safe at every step. Every store here is a
+// plaintext Runner to sealed safe at every step. Every store here is a
 // fake; where the runner really keeps the key (a 0600 file, or the Keychain on
 // a Mac) is tested beside it (apps/runner/src/vault/runnerCloudKey.test.ts).
 
@@ -55,7 +55,7 @@ function fakeStore(where: RunnerKeyStore['where'] = 'keychain') {
   };
 }
 
-/** A Runner Cloud from before encryption: a database folder and one file. */
+/** A Runner from before encryption: a database folder and one file. */
 function plainCloud(name: string) {
   const root = path.join(tmp, name);
   fs.mkdirSync(path.join(root, 'db', 'base'), { recursive: true });
@@ -85,8 +85,8 @@ const sealOptions = (at?: (step: SealStep) => void) => ({
 
 const quiet = () => undefined;
 
-describe('Runner Cloud’s key', () => {
-  it('is made once for a new Runner Cloud, in the first store that keeps it', () => {
+describe('Runner’s key', () => {
+  it('is made once for a new Runner, in the first store that keeps it', () => {
     const keychain = fakeStore();
     const seal = new RunnerCloudSeal({
       root: path.join(tmp, 'new'),
@@ -176,13 +176,13 @@ describe('Runner Cloud’s key', () => {
       stores: [keychain.store],
       log: quiet
     });
-    assert.throws(() => seal.create(), /nowhere to keep Runner Cloud’s key/);
+    assert.throws(() => seal.create(), /nowhere to keep Runner’s key/);
     assert.equal(seal.sealed(), false);
   });
 });
 
 describe('a key an older runner kept in the Keychain', () => {
-  /** A Runner Cloud whose key file says the Keychain holds its key. */
+  /** A Runner whose key file says the Keychain holds its key. */
   function keychainCloud(name: string) {
     const keychain = fakeStore('keychain');
     const root = path.join(tmp, name);
@@ -267,7 +267,7 @@ describe('a key an older runner kept in the Keychain', () => {
   });
 });
 
-describe('a Runner Cloud from before encryption', () => {
+describe('a Runner from before encryption', () => {
   it('is encrypted in place: nothing in the clear, everything opens under the key', async () => {
     const { root, object } = plainCloud('migrate');
     const keychain = fakeStore();

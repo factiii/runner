@@ -1,5 +1,5 @@
 // How a screen recording is trimmed (.specs/screen-recording.md → Trim): on
-// the server for a Cloud recording, on the owner's runner for one kept there
+// the server for a Factiii recording, on the owner's runner for one kept there
 // (Where a recording is stored). Pure: the server's ffmpeg calls are in
 // apps/server/src/helpers/trimFfmpeg.ts and its job in helpers/trimUpload.ts,
 // the runner's in apps/runner/src/vault/recordingTrim.ts, so this is what the

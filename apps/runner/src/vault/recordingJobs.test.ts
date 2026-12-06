@@ -16,10 +16,10 @@ import { RunnerVault } from './service';
 
 // A long recording edited where its file is (.specs/screen-recording.md →
 // Long recordings): `recordingCopy` cuts a stored file into a new one, pulls
-// a Cloud file into a store, sends a stored one to Cloud in parts, and moves
-// one between the Vault and Runner Cloud. The old copy stays unless asked,
+// a Factiii file into a store, sends a stored one to Factiii in parts, and moves
+// one between the Vault and Runner. The old copy stays unless asked,
 // a failed step stores nothing, and the job shows in Activity with its
-// progress. ffmpeg and Cloud are fakes.
+// progress. ffmpeg and Factiii are fakes.
 
 const OWNER = { role: 'owner' as const, userId: '1', name: 'Owner' };
 const MEMBER = { role: 'member' as const, spaceSlugs: [], userId: '2', name: 'Member', vault: true };
@@ -159,12 +159,12 @@ describe('a long recording edited on the runner', () => {
     const left = await ids('vault');
     assert.ok(!left.includes(old.id));
     assert.ok(left.includes(done.file!.id));
-    // The Vault sends nothing to Cloud: no poster.
+    // The Vault sends nothing to Factiii: no poster.
     assert.equal(done.poster, null);
     assert.equal(jobs.recent()[0]?.vault, true);
   });
 
-  it('moves a file between the Vault and Runner Cloud with its words', async () => {
+  it('moves a file between the Vault and Runner with its words', async () => {
     const old = await save('vault', Buffer.from('MOVE ME'), 'moving words');
     const recordings = jobsWith();
     const { jobId } = await recordings.start(
@@ -178,7 +178,7 @@ describe('a long recording edited on the runner', () => {
     assert.ok(!(await ids('vault')).includes(old.id));
   });
 
-  it('pulls a Cloud file from its signed URL into a store, cut', async () => {
+  it('pulls a Factiii file from its signed URL into a store, cut', async () => {
     const take = Buffer.from('CLOUD TAKE BYTES');
     const recordings = jobsWith({ fetch: fakeCloud(take).fetcher });
     const { jobId } = await recordings.start(
@@ -196,7 +196,7 @@ describe('a long recording edited on the runner', () => {
     assert.deepEqual(await wordsOf('runner', done.file!.id), ['kept words']);
   });
 
-  it('stores nothing when the Cloud file does not arrive whole', async () => {
+  it('stores nothing when the Factiii file does not arrive whole', async () => {
     const before = await ids('vault');
     const recordings = jobsWith({ fetch: fakeCloud(Buffer.from('SHORT')).fetcher });
     const { jobId } = await recordings.start(
@@ -209,7 +209,7 @@ describe('a long recording edited on the runner', () => {
     assert.deepEqual(await ids('vault'), before);
   });
 
-  it('sends a stored file to Cloud in its parts, every part but the last whole', async () => {
+  it('sends a stored file to Factiii in its parts, every part but the last whole', async () => {
     const take = Buffer.alloc(11 * MIB, 7);
     const old = await save('runner', take);
     const cloud = fakeCloud(take);
@@ -225,11 +225,11 @@ describe('a long recording edited on the runner', () => {
       cloud.puts.map((put) => put.size),
       [5 * MIB, 5 * MIB, MIB]
     );
-    // The runner file stays until the app has saved the Cloud draft.
+    // The runner file stays until the app has saved the Factiii draft.
     assert.ok((await ids('runner')).includes(old.id));
   });
 
-  it('fails when Cloud keeps refusing a part', async () => {
+  it('fails when Factiii keeps refusing a part', async () => {
     const take = Buffer.from('PART TAKE');
     const old = await save('runner', take);
     const recordings = jobsWith({ fetch: fakeCloud(take, 1).fetcher });
@@ -242,7 +242,7 @@ describe('a long recording edited on the runner', () => {
     assert.match(done.error ?? '', /part 1/);
   });
 
-  it('refuses before a byte moves: a member, a trim with no ffmpeg, parts that do not fit, a trim sent to Cloud', async () => {
+  it('refuses before a byte moves: a member, a trim with no ffmpeg, parts that do not fit, a trim sent to Factiii', async () => {
     const old = await save('runner', Buffer.from('X'.repeat(10)));
     const from = { store: 'runner' as const, uploadId: old.id };
     await assert.rejects(jobsWith().start({ from, to: { store: 'runner' } }, MEMBER), /owner/);

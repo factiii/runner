@@ -15,8 +15,8 @@ import {
   sealVault
 } from './sealMigration';
 
-// Runner Cloud's key (.specs/runner-vault.md "Runner Cloud encryption"):
-// Runner Cloud is sealed with the same code as the Vault (sealedDb.ts, the
+// Runner's key (.specs/runner-vault.md "Runner encryption"):
+// Runner is sealed with the same code as the Vault (sealedDb.ts, the
 // object store's `sealKey`, sealMigration.ts), but under a key the runner
 // holds, so AI and the people the owner shares it with work while the owner
 // is away. Nobody types it: it is made on the first start that needs it and
@@ -29,13 +29,13 @@ import {
 // q22: no Keychain). This file is the sealing half: the key file, the check,
 // the move to sealed, and that one move of the key.
 //
-// Runner Cloud's key file (`parts/runner-storage/keys.json`) says which of
+// Runner's key file (`parts/runner-storage/keys.json`) says which of
 // them holds the key and carries a check (an HMAC under the key), never the
 // key: a key that does not match is refused rather than used, and a key that
 // cannot be read is never replaced by a new one, which would orphan every
 // file sealed under the old.
 //
-// What this protects: Runner Cloud's folder on its own (a backup of
+// What this protects: Runner's folder on its own (a backup of
 // `parts`, a copied disk folder). It does not protect against the runner's
 // own user, which holds the key so it can work unattended.
 
@@ -45,7 +45,7 @@ export type KeyLookup =
   | { state: 'missing' }
   | { state: 'error'; why: string };
 
-/** Where Runner Cloud's key is kept. `keychain` is only an older runner's,
+/** Where Runner's key is kept. `keychain` is only an older runner's,
  *  read to move its key to the file. */
 export type RunnerKeyStore = {
   where: 'keychain' | 'file';
@@ -55,11 +55,11 @@ export type RunnerKeyStore = {
   remove?(): void;
 };
 
-/** Runner Cloud's key file: a record of where its key is, not the key. */
+/** Runner's key file: a record of where its key is, not the key. */
 export type RunnerCloudKeyFile = {
   v: 1;
   kind: 'runner-held';
-  /** This Runner Cloud's own id (the journal's and the check's). */
+  /** This Runner's own id (the journal's and the check's). */
   vaultId: string;
   keyIn: RunnerKeyStore['where'];
   /** HMAC-SHA256 under the key, so a wrong key is told from the right one. */
@@ -91,14 +91,14 @@ function readRecord(file: string): RunnerCloudKeyFile | null {
   const parsed = JSON.parse(raw) as Partial<RunnerCloudKeyFile>;
   if (parsed.v !== 1 || parsed.kind !== 'runner-held') {
     throw new Error(
-      'Runner Cloud’s key file is from a newer runner. Update the runner.'
+      'Runner’s key file is from a newer runner. Update the runner.'
     );
   }
   return parsed as RunnerCloudKeyFile;
 }
 
 export type RunnerCloudSealOptions = {
-  /** Runner Cloud's folder, `parts/runner-storage`. */
+  /** Runner's folder, `parts/runner-storage`. */
   root: string;
   stores: RunnerKeyStore[];
   /** Stores only read, for a key file that names one (an older runner's
@@ -111,14 +111,14 @@ export type RunnerCloudSealOptions = {
 export type KeyMove = 'moved' | 'none' | { failed: string };
 
 /**
- * Runner Cloud's encryption: its key, made or found, and the one-time move
- * of a plaintext Runner Cloud to sealed.
+ * Runner's encryption: its key, made or found, and the one-time move
+ * of a plaintext Runner to sealed.
  *
- * - `sealed()`: its key file is there (a new Runner Cloud is sealed from its
+ * - `sealed()`: its key file is there (a new Runner is sealed from its
  *   first file; an old one once `seal` has run).
  * - `key()`: the key, read once from where the key file says and checked.
- * - `create()`: a new, empty Runner Cloud's key file, before its first write.
- * - `seal(...)`: a plaintext Runner Cloud encrypted in place, crash-safe
+ * - `create()`: a new, empty Runner's key file, before its first write.
+ * - `seal(...)`: a plaintext Runner encrypted in place, crash-safe
  *   (sealMigration.ts: written beside it, verified by decrypting, then
  *   swapped in at one commit point).
  */
@@ -137,7 +137,7 @@ export class RunnerCloudSeal {
     const recovered = recoverSeal(this.paths);
     if (recovered !== 'none')
       this.log(
-        `Encrypting Runner Cloud: ${recovered} after an interrupted run.`
+        `Encrypting Runner: ${recovered} after an interrupted run.`
       );
   }
 
@@ -145,7 +145,7 @@ export class RunnerCloudSeal {
     return fs.existsSync(this.paths.keys);
   }
 
-  /** A plaintext Runner Cloud from before encryption is on disk. */
+  /** A plaintext Runner from before encryption is on disk. */
   plain(): boolean {
     return (
       !this.sealed() &&
@@ -205,7 +205,7 @@ export class RunnerCloudSeal {
       }
     }
     throw new Error(
-      `This runner has nowhere to keep Runner Cloud’s key (${problems.join('; ')}).`
+      `This runner has nowhere to keep Runner’s key (${problems.join('; ')}).`
     );
   }
 
@@ -224,7 +224,7 @@ export class RunnerCloudSeal {
     };
   }
 
-  /** A new Runner Cloud: its key file, so its first write is sealed. */
+  /** A new Runner: its key file, so its first write is sealed. */
   create(): void {
     if (this.sealed()) return;
     const { key, keyIn } = this.obtain();
@@ -281,16 +281,16 @@ export class RunnerCloudSeal {
       // The key file points at the file now; a copy left behind is only
       // untidy, so say so and carry on.
       this.log(
-        `Runner Cloud's key is in the ${to.where}, but the old copy in the ${from.where} could not be removed (${err instanceof Error ? err.message : String(err)}).`
+        `Runner's key is in the ${to.where}, but the old copy in the ${from.where} could not be removed (${err instanceof Error ? err.message : String(err)}).`
       );
     }
     this.log(
-      `Runner Cloud's key moved from the ${from.where} to the ${to.where}.`
+      `Runner's key moved from the ${from.where} to the ${to.where}.`
     );
     return 'moved';
   }
 
-  /** Encrypt a plaintext Runner Cloud in place. */
+  /** Encrypt a plaintext Runner in place. */
   async seal(
     options: Pick<SealOptions, 'dumpPlain' | 'verifyDump' | 'at'>
   ): Promise<void> {
@@ -302,6 +302,6 @@ export class RunnerCloudSeal {
       keyring: this.record(key, keyIn)
     });
     this.cached = key;
-    this.log('Runner Cloud is encrypted.');
+    this.log('Runner is encrypted.');
   }
 }

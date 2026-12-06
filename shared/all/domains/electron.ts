@@ -94,7 +94,11 @@ export type BoardUpdatePayload =
 
 /** CLI agent a space runs for AI work (ask, cards, deploy, one-shots).
  *  Per-space config: the runner's default board seeds it, boards override. */
-export type AgentProvider = 'claude' | 'codex';
+export type AgentProvider = 'claude' | 'codex' | 'grok';
+
+/** The CLIs that sign in by device code, polling their maker themselves
+ *  (board-agent-core/device-login.ts). Claude's sign-in pastes a code back. */
+export type DeviceLoginCli = Exclude<AgentProvider, 'claude'>;
 
 /** 'claude' here means the AI pipeline mode (runs the space's configured
  *  provider), as opposed to the user-driven 'bare' terminal mode. */
@@ -918,7 +922,7 @@ export type DesktopSetupView = {
 
 /** The AI CLI "Connect your AI" installs and signs in (toolchain.ts
  *  SetupAi). */
-export type DesktopSetupAi = 'claude' | 'codex';
+export type DesktopSetupAi = AgentProvider;
 
 /** One line of Software > Recommended setup (desktop setup/recommend.ts):
  *  what is not as it should be on this Mac, and the fix, or the steps when
@@ -955,8 +959,7 @@ export type DesktopSetupActionId =
   | 'place-here-anyway'
   | 'place-account'
   | 'account-password-saved'
-  | 'ai-claude'
-  | 'ai-codex';
+  | `ai-${DesktopSetupAi}`;
 
 /** The runner's launchd job as Factiii Desktop last read it
  *  (`launchctl print gui/<uid>/<label>`, desktop helpers/launchd.ts). */
@@ -1322,7 +1325,7 @@ export type RunnerCliSignin = {
   } | null;
 };
 
-export type RunnerCliSignins = Record<'claude' | 'codex', RunnerCliSignin>;
+export type RunnerCliSignins = Record<AgentProvider, RunnerCliSignin>;
 
 /** What `localAiSearch` answers: a query's models, or one model's tags. */
 export type RunnerLocalAiSearch =
@@ -1482,6 +1485,8 @@ export type ConfigResponse = {
   // True when the runner's Codex CLI is signed in (auth.json in its CLI
   // home), likewise per runner. Older runners omit this.
   codexLoggedIn: boolean;
+  // The same for the Grok CLI. Older runners omit it.
+  grokLoggedIn?: boolean;
   hasGithubToken: boolean;
   githubTokenHint: string;
   // The repo is a public one added by URL, cloned with no token. Older
@@ -1537,7 +1542,7 @@ export type SetConfigPayload = {
 /** What a new terminal on a board starts: a CLI the runner is signed in to,
  *  the board's own command, or a plain shell. Only a default for NEW
  *  terminals: a running one keeps what it started with. */
-export type TerminalDefault = 'claude' | 'codex' | 'command' | 'shell';
+export type TerminalDefault = AgentProvider | 'command' | 'shell';
 
 /** A runner Git connection as a board's picker shows it. */
 export type GitConnectionChoice = {
@@ -1765,9 +1770,9 @@ export type RunnerVaultBackupItem = {
 
 /** The two stores on a runner (.specs/runner-vault.md "Two stores"), each its
  *  own database and files folder behind the same actions. `vault`: private,
- *  read by Local AI (Ollama) only. `runner`: Runner Cloud, which Claude and
+ *  read by Local AI (Ollama) only. `runner`: Runner, which Claude and
  *  Codex may read too. A payload with no `store` means the Vault, so an app
- *  from before Runner Cloud keeps working. */
+ *  from before Runner keeps working. */
 export type RunnerStoreName = 'vault' | 'runner';
 
 /** One file in a runner's Vault (.specs/runner-vault.md "Database"): its
@@ -1794,7 +1799,7 @@ export type RunnerVaultFile = {
    *  opens with `vaultNotes`, never as a download. */
   note?: true;
   /** Which of the runner's stores holds it. Absent from a runner from before
-   *  Runner Cloud: its Vault. */
+   *  Runner: its Vault. */
   store?: RunnerStoreName;
   /** Synced from the owner's OneDrive: its bytes are there, not on the
    *  runner, so it is not moved or deleted from here. */
@@ -1807,7 +1812,7 @@ export type RunnerVaultFile = {
 
 /** Where a `recordingCopy` job is. `file` is the new file once stored;
  *  `poster` a JPEG frame of it for `uploads.createRunnerRecording`, when it
- *  landed in Runner Cloud and the runner has ffmpeg. A runner restarted
+ *  landed in Runner and the runner has ffmpeg. A runner restarted
  *  since answers `failed`. */
 export type RunnerRecordingCopyStatus = {
   status: 'running' | 'done' | 'failed';
@@ -1818,7 +1823,7 @@ export type RunnerRecordingCopyStatus = {
   error: string | null;
 };
 
-/** A OneDrive folder the runner syncs into Runner Cloud. */
+/** A OneDrive folder the runner syncs into Runner. */
 export type RunnerOneDriveFolder = {
   /** Its OneDrive item id. */
   id: string;
@@ -1827,7 +1832,7 @@ export type RunnerOneDriveFolder = {
   error: string | null;
   /** ISO time of its last complete sync. */
   lastSyncedAt: string | null;
-  /** Its files in Runner Cloud. */
+  /** Its files in Runner. */
   files: number;
   /** Of those, still waiting to be read, and ones that could not be. Absent
    *  from a runner older than the sync banner. */
@@ -1874,23 +1879,23 @@ export type RunnerVaultHit = RunnerVaultFile & { distance: number | null };
 export type RunnerVaultSearchMode = 'words' | 'meaning' | 'names' | 'absent';
 
 /** What Oakbox Ask may run on a runner (.specs/runner-vault-ask.md "Ask with a
- *  runner's model"). Claude and Codex run on the owner's sign-in. */
-export type RunnerAskEngine = 'ollama' | 'claude' | 'codex';
+ *  runner's model"). Claude, Codex and Grok run on the owner's sign-in. */
+export type RunnerAskEngine = 'ollama' | AgentProvider;
 
 /** The models a runner offers the caller for Ask. */
 export type RunnerAskModels = {
   /** The Ollama models on the runner: `id` is Ollama's tag, `title` the
    *  Local AI table's name for it, else the tag. */
   ollama: { id: string; title: string }[];
-  /** Claude, then Codex, where the runner has the CLI. Always empty for a
-   *  shared-vault peer. */
+  /** Claude, then Codex, then Grok, where the runner has the CLI. Always
+   *  empty for a shared-vault peer. */
   cli: Exclude<RunnerAskEngine, 'ollama'>[];
   /** Of `cli`, the ones not signed in, so Ask's menu says so. Absent from an
    *  older runner: every CLI it lists reads as signed in. */
   signedOut?: Exclude<RunnerAskEngine, 'ollama'>[];
-  /** The runner has Runner Cloud, the only store Claude and Codex read
+  /** The runner has Runner, the only store Claude and Codex read
    *  (the Vault is Local AI only). False: they have nothing to read yet.
-   *  Absent from a runner from before Runner Cloud, where they read its
+   *  Absent from a runner from before Runner, where they read its
    *  Vault. */
   runnerStorage?: boolean;
 };
@@ -1983,7 +1988,7 @@ export type RunnerAskChat = {
    *  Absent from a runner from before the stop. */
   stopped?: boolean;
   /** The store the chat is kept in and asks about. Absent from a runner
-   *  from before Runner Cloud: its Vault. */
+   *  from before Runner: its Vault. */
   store?: RunnerStoreName;
   /** The folder a folder chat reads (.specs/runner-chat-files.md); null or
    *  absent for a chat over the whole store. */
@@ -2021,12 +2026,12 @@ export type RunnerVaultStatus = {
   role: 'owner' | 'member';
   files: number;
   bytes: number;
-  /** Owner only: the accounts the owner let into Runner Cloud (the Vault
+  /** Owner only: the accounts the owner let into Runner (the Vault
    *  is never shared, .specs/vault.md rule 2). */
   members: string[];
   /** Absent from a runner from before the embedder. */
   ingest?: RunnerVaultIngest;
-  /** Runner Cloud beside the Vault, on a status read with no `store`:
+  /** Runner beside the Vault, on a status read with no `store`:
    *  null while the runner has none yet. Absent from a runner from before
    *  it. */
   runnerStorage?: { files: number; bytes: number } | null;
@@ -2357,7 +2362,7 @@ export type BoardConversationSummary = {
   updatedAt: number;
 };
 
-/** A runner store's backups (the Vault's or Runner Cloud's) as the owner's
+/** A runner store's backups (the Vault's or Runner's) as the owner's
  *  panels show them. */
 export type RunnerVaultSnapshots = {
   /** The folder in use, and the default it returns to. */
@@ -2372,7 +2377,7 @@ export type RunnerVaultSnapshots = {
   /** This store's id; a backup with another came from another computer's
    *  store and needs that store's key. Absent from an older runner. */
   storeId?: string | null;
-  /** Runner Cloud's key (base64), only when asked (`withKey`), for the
+  /** Runner's key (base64), only when asked (`withKey`), for the
    *  owner's device to keep. */
   key?: string;
   /** What the last restore added (a restore merges). */
@@ -3239,6 +3244,21 @@ export type BoardAgentActionMap = {
   codexLoginStart: { payload: void; result: { url: string; code: string } };
   codexLoginCancel: { payload: void; result: { success: boolean } };
   codexLogout: { payload: void; result: { success: boolean } };
+  // The same for any device sign-in CLI (Codex, Grok): the codex* actions
+  // above are these with cli 'codex', kept for apps that predate them. The
+  // outcome arrives on the `device-auth` event.
+  deviceLoginStart: {
+    payload: { cli: DeviceLoginCli };
+    result: { url: string; code: string };
+  };
+  deviceLoginCancel: {
+    payload: { cli: DeviceLoginCli };
+    result: { success: boolean };
+  };
+  cliLogout: {
+    payload: { cli: AgentProvider };
+    result: { success: boolean };
+  };
   // The sign-ins above with no board (an empty spaceSlug): Oakbox > Account >
   // Backend's, owner only and never on the relay. The same CLI homes as a
   // board's (agent-homes.ts), so one sign-in serves both. A runner-wide link
@@ -4094,7 +4114,7 @@ export type BoardAgentActionMap = {
   };
   /** OneDrive on the runner (.specs/runner-vault.md "OneDrive on the
    *  runner"), owner only, never on the relay: sign in, pick folders, sync
-   *  them into Runner Cloud. Every op answers the whole state. */
+   *  them into Runner. Every op answers the whole state. */
   vaultOneDrive: {
     payload:
       | { op: 'status' | 'connectPoll' | 'disconnect' | 'stop' }
@@ -4116,8 +4136,8 @@ export type BoardAgentActionMap = {
   };
   /** A long recording's edit where its file already is
    *  (.specs/screen-recording.md → Long recordings), owner only: the take is
-   *  read from a store or a signed Cloud URL, cut if `trim` says so, and
-   *  written into a store as a new file or sent to Cloud in presigned parts.
+   *  read from a store or a signed Factiii URL, cut if `trim` says so, and
+   *  written into a store as a new file or sent to Factiii in presigned parts.
    *  Answers at once; `recordingCopyStatus` follows the job, which shows in
    *  Activity. The old copy stays unless `deleteSource`. */
   recordingCopy: {
@@ -4192,13 +4212,13 @@ export type BoardAgentActionMap = {
     result: RunnerVaultKeyStatus;
   };
   /** "I forgot my Vault key": the Vault's data and key file erased, an empty
-   *  unencrypted Vault left to set up again; Runner Cloud untouched. Owner
+   *  unencrypted Vault left to set up again; Runner untouched. Owner
    *  only, never on the relay, with VAULT_ERASE_PHRASE typed. */
   vaultErase: {
     payload: { confirm: string };
     result: RunnerVaultKeyStatus;
   };
-  /** The nightly backups of the Vault and of Runner Cloud on the runner
+  /** The nightly backups of the Vault and of Runner on the runner
    *  (.specs/oakbox-stores.md → Backups for the runner stores): ciphertext
    *  only, never a key. `store` defaults to the Vault. Owner only, never on
    *  the relay. */
@@ -4282,7 +4302,7 @@ export type BoardAgentActionMap = {
     payload: AiPromptPayload;
     result: {
       text: string;
-      engine: 'claude' | 'codex' | 'ollama';
+      engine: AgentProvider | 'ollama';
       model?: string | null;
     };
   };
@@ -4562,6 +4582,13 @@ export type BoardAgentEventMap = {
   // Pushed by the host when the one-click Codex device-auth finishes (the CLI
   // polls OpenAI itself; the client only shows the URL + code).
   'codex-auth': { status: 'complete' | 'error'; message?: string };
+  // The same for every device sign-in (Codex, Grok); `code` is empty for
+  // Grok, which shows only a URL.
+  'device-auth': {
+    cli: DeviceLoginCli;
+    status: 'complete' | 'error';
+    message?: string;
+  };
   // Creator session settled (drafted or failed) - a reopened modal refetches
   // deployCreatorState on this signal.
   'deploy-creator': { phase: 'review' | 'error'; error?: string };

@@ -7,13 +7,6 @@ import type {
   RunnerOneDriveState
 } from '@shared/all/domains/electron';
 import {
-  type OneDriveTokens,
-  OneDriveSignedOutError,
-  pollDeviceCode,
-  refreshOneDriveTokens,
-  startDeviceCode
-} from '@shared/all/helpers/oneDriveDeviceCode';
-import {
   DeltaExpiredError,
   type DriveItem,
   type FolderChanges,
@@ -23,21 +16,23 @@ import { ONEDRIVE_ROOT_NAME, oneDriveInsideSynced } from '@shared/all/helpers/va
 import {
   RUNNER_FILE_NOT_HERE,
   RUNNER_ONEDRIVE_BUSY,
+  RUNNER_ONEDRIVE_CONNECT_ON_FACTIII,
   RUNNER_ONEDRIVE_NOT_CONNECTED,
   RUNNER_ONEDRIVE_RECONNECT,
   vaultOneDriveSchema
 } from '@shared/all/validators';
-import { atomicWrite, BLOB_KIND, openBlob, sealBlob } from '@shared/vault-core/crypto';
 import { RUNNER_STORAGE_TICKET_SCHEME } from '@shared/vault-core/objectStore';
 
 import type { VaultDb } from './db';
 
 // OneDrive on the runner (.specs/runner-vault.md "OneDrive on the runner"):
-// the fifth files/index pair, OneDrive files with Runner Cloud's index. The
-// runner signs in to Microsoft itself (a device code, read-only), walks the
-// folders its owner picks and writes each file as a PENDING row of Runner
-// Cloud, which the store's own ingest then reads and embeds. The bytes stay
-// in OneDrive: nothing is copied here, and nothing reaches Factiii.
+// the fifth files/index pair, OneDrive files with Runner's index. The
+// owner connects OneDrive on Factiii; the runner is lent a read-only access
+// token for an hour at a time (onedriveEmbed.runnerToken) and keeps no
+// sign-in of its own. It walks the folders its owner picks and writes each
+// file as a PENDING row of Runner, which the store's own ingest then reads
+// and embeds. The bytes stay in OneDrive: nothing is copied here, and no
+// file or its text reaches Factiii.
 //
 // The server's sync (apps/server/src/helpers/vaultIngest.ts) is the model:
 // the same Graph client, the same change-feed bookmark, the same rules for a
@@ -58,7 +53,10 @@ const graph = makeOneDriveGraph((message) => new Error(message));
 
 class StoppedError extends Error {}
 
-type Saved = { clientId: string; refreshToken: string | null };
+/** onedriveEmbed.runnerToken's answer (apps/server/src/helpers/onedriveVault.ts). */
+export type RunnerOneDriveToken =
+  | { status: 'connected'; accessToken: string; expiresAt: number }
+  | { status: 'none' | 'reconnect' };
 
 type FolderRow = {
   id: number;
@@ -95,26 +93,18 @@ export type RunnerOneDriveOptions = {
   db: VaultDb;
   /** The runner's owner: every synced file is theirs. */
   ownerId: number;
-  /** Where the sign-in is kept, sealed. */
-  tokenFile: string;
-  /** Runner Cloud's key (runnerCloudSeal.ts), which seals the sign-in. */
-  key: () => Buffer;
+  /** Asks Factiii for an access token. */
+  fetchToken: () => Promise<RunnerOneDriveToken>;
+  /** Where an older runner kept its own sign-in: deleted at start. */
+  legacyTokenFile?: string;
   /** Files were written PENDING: the store's ingest reads them. */
   kick: () => void;
   now?: () => number;
 };
 
 export class RunnerOneDrive {
-  private saved: Saved | null | undefined;
-  private access: OneDriveTokens | null = null;
-  private pending: {
-    clientId: string;
-    deviceCode: string;
-    userCode: string;
-    verificationUri: string;
-    expiresAt: number;
-  } | null = null;
-  private signInError: string | null = null;
+  /** Factiii's last answer; null until asked. */
+  private access: RunnerOneDriveToken | null = null;
   private run: {
     folderId: string;
     folderName: string;
@@ -128,7 +118,11 @@ export class RunnerOneDrive {
   private lastAuto = 0;
   private tidied = false;
 
-  constructor(private readonly options: RunnerOneDriveOptions) {}
+  constructor(private readonly options: RunnerOneDriveOptions) {
+    // A runner no longer keeps a OneDrive sign-in (.specs/runner-vault.md
+    // "OneDrive on the runner"): one left by an older version goes.
+    if (options.legacyTokenFile) fs.rmSync(options.legacyTokenFile, { force: true });
+  }
 
   private get db() {
     return this.options.db;
@@ -137,53 +131,25 @@ export class RunnerOneDrive {
     return (this.options.now ?? Date.now)();
   }
 
-  // ── The sign-in, sealed under Runner Cloud's key ──
+  // ── The token, lent by Factiii ──
 
-  private read(): Saved | null {
-    if (this.saved !== undefined) return this.saved;
-    try {
-      const plain = openBlob(this.options.key(), BLOB_KIND.secret, fs.readFileSync(this.options.tokenFile));
-      this.saved = JSON.parse(plain.toString('utf-8')) as Saved;
-    } catch {
-      this.saved = null;
+  /** Factiii's answer, asked again when the hour is nearly up. A failed ask
+   *  (offline, server down) throws and leaves the last answer. */
+  private async ask(): Promise<RunnerOneDriveToken> {
+    const held = this.access;
+    if (held?.status === 'connected' && held.expiresAt - REFRESH_BUFFER_MS > this.now()) {
+      return held;
     }
-    return this.saved;
+    this.access = await this.options.fetchToken();
+    return this.access;
   }
 
-  private save(saved: Saved | null): void {
-    this.saved = saved;
-    if (!saved) {
-      fs.rmSync(this.options.tokenFile, { force: true });
-      return;
-    }
-    atomicWrite(
-      this.options.tokenFile,
-      sealBlob(this.options.key(), BLOB_KIND.secret, Buffer.from(JSON.stringify(saved)))
-    );
-    fs.chmodSync(this.options.tokenFile, 0o600);
-  }
-
-  /** An access token, refreshed when it is about to lapse. Microsoft rotates
-   *  the refresh token on each use, so the new one is saved at once. */
   private async token(): Promise<string> {
-    const saved = this.read();
-    if (!saved) throw new Error(RUNNER_ONEDRIVE_NOT_CONNECTED);
-    if (!saved.refreshToken) throw new Error(RUNNER_ONEDRIVE_RECONNECT);
-    if (this.access && this.access.expiresAt - REFRESH_BUFFER_MS > this.now()) {
-      return this.access.accessToken;
+    const answer = await this.ask();
+    if (answer.status !== 'connected') {
+      throw new Error(answer.status === 'none' ? RUNNER_ONEDRIVE_NOT_CONNECTED : RUNNER_ONEDRIVE_RECONNECT);
     }
-    try {
-      this.access = await refreshOneDriveTokens(saved.clientId, saved.refreshToken);
-    } catch (err) {
-      if (!(err instanceof OneDriveSignedOutError)) throw err;
-      // Refused for good: dropped, so nothing asks Microsoft again until the
-      // owner signs in.
-      this.access = null;
-      this.save({ clientId: saved.clientId, refreshToken: null });
-      throw new Error(RUNNER_ONEDRIVE_RECONNECT);
-    }
-    this.save({ clientId: saved.clientId, refreshToken: this.access.refreshToken });
-    return this.access.accessToken;
+    return answer.accessToken;
   }
 
   // ── The action ──
@@ -194,27 +160,15 @@ export class RunnerOneDrive {
       case 'status':
         void this.autoSync();
         return this.state();
-      case 'connectStart': {
-        const start = await startDeviceCode(input.clientId);
-        this.signInError = null;
-        this.pending = {
-          clientId: input.clientId,
-          deviceCode: start.deviceCode,
-          userCode: start.userCode,
-          verificationUri: start.verificationUri,
-          expiresAt: this.now() + start.expiresIn * 1000
-        };
-        return this.state();
-      }
+      // An app older than this runner still offers the device code.
+      case 'connectStart':
       case 'connectPoll':
-        await this.poll();
-        return this.state();
+        throw new Error(RUNNER_ONEDRIVE_CONNECT_ON_FACTIII);
       case 'disconnect':
-        // The sign-in goes; what was synced stays searchable, as on Cloud.
+        // The app disconnects on Factiii first; this drops the token held.
+        // What was synced stays searchable, as on Factiii.
         if (this.run) this.run.stop = true;
-        this.pending = null;
         this.access = null;
-        this.save(null);
         return this.state();
       case 'browse': {
         const children = await graph.listFolderChildren(await this.token(), input.parentId ?? null);
@@ -236,27 +190,6 @@ export class RunnerOneDrive {
         if (this.run) this.run.stop = true;
         return this.state();
     }
-  }
-
-  private async poll(): Promise<void> {
-    const pending = this.pending;
-    if (!pending) return;
-    if (pending.expiresAt <= this.now()) {
-      this.pending = null;
-      this.signInError = 'The code expired. Start again.';
-      return;
-    }
-    const answer = await pollDeviceCode(pending.clientId, pending.deviceCode);
-    if (answer.status === 'pending') return;
-    this.pending = null;
-    if (answer.status === 'complete') {
-      this.access = answer.tokens;
-      this.save({ clientId: pending.clientId, refreshToken: answer.tokens.refreshToken });
-      return;
-    }
-    if (answer.status === 'expired') this.signInError = 'The code expired. Start again.';
-    else if (answer.status === 'declined') this.signInError = 'The sign-in was declined at Microsoft.';
-    else this.signInError = answer.message;
   }
 
   private async folders(): Promise<FolderRow[]> {
@@ -284,21 +217,18 @@ export class RunnerOneDrive {
   }
 
   private async state(): Promise<RunnerOneDriveState> {
-    const saved = this.read();
-    // With no sign-in ever made there is nothing to list, and no reason to
-    // start the store's database.
-    const folders = saved || this.run ? await this.folders() : [];
+    // Factiii out of reach reads as the last answer, so a blip does not
+    // show the card signed out.
+    const answer = await this.ask().catch(() => this.access);
+    // Never connected: nothing to list, and no reason to start the store's
+    // database.
+    const folders = (answer && answer.status !== 'none') || this.run ? await this.folders() : [];
     return {
-      connected: Boolean(saved?.refreshToken),
-      needsReconnect: Boolean(saved && !saved.refreshToken),
-      signIn: this.pending
-        ? {
-            userCode: this.pending.userCode,
-            verificationUri: this.pending.verificationUri,
-            expiresAt: new Date(this.pending.expiresAt).toISOString()
-          }
-        : null,
-      signInError: this.signInError,
+      connected: answer?.status === 'connected',
+      needsReconnect: answer?.status === 'reconnect',
+      // The device code is gone; older apps still read these.
+      signIn: null,
+      signInError: null,
       folders: folders.map((f) => ({
         id: f.externalId,
         name: f.name,
@@ -376,10 +306,13 @@ export class RunnerOneDrive {
    *  bookmark. At most once per ONEDRIVE_AUTO_SYNC_GAP_MS; never queued
    *  behind a sync that is running. */
   async autoSync(): Promise<void> {
-    if (this.run || !this.read()?.refreshToken) return;
+    if (this.run) return;
     if (this.now() - this.lastAuto < ONEDRIVE_AUTO_SYNC_GAP_MS) return;
     this.lastAuto = this.now();
     try {
+      // Not connected on Factiii: nothing to check, and the store's
+      // database is not started for it.
+      if ((await this.ask()).status !== 'connected') return;
       for (const folder of await this.folders()) {
         if (!folder.lastSyncedAt || this.run) continue;
         await this.sync(folder, false);
@@ -512,7 +445,7 @@ export class RunnerOneDrive {
         await this.add(folder.id, file, name, key, sha256, item);
       }
 
-      // Gone from OneDrive, so gone from Runner Cloud. A full walk's list is
+      // Gone from OneDrive, so gone from Runner. A full walk's list is
       // minutes old, so each row is asked about first; only a 404 removes it.
       const leaving: string[] = [];
       for (const row of gone) {
@@ -600,7 +533,7 @@ export class RunnerOneDrive {
     ]);
   }
 
-  /** Take files out of Runner Cloud: each one's private post, then its row.
+  /** Take files out of Runner: each one's private post, then its row.
    *  Nothing in OneDrive is touched, and there are no bytes here to delete. */
   private async drop(uploadIds: string[]): Promise<void> {
     if (uploadIds.length === 0) return;

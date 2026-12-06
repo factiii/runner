@@ -81,7 +81,7 @@ export const RUNNER_FEATURES = [
    *  message held from another person's session. */
   'sessionHolders',
   /** `vaultOneDrive`: the runner signs in to OneDrive and syncs folders into
-   *  Runner Cloud. */
+   *  Runner. */
   'runnerOneDrive',
   /** Files on the Runners page (.specs/runner-chat-files.md): `folder` on
    *  `vaultFiles`, `vaultSearch` and `vaultAsk` (a folder chat), and

@@ -375,6 +375,33 @@ function processStreamEvent(
   return true;
 }
 
+// ── Grok's own events ──
+// Grok Build's stream-json is claude's (system/assistant/result) except for
+// two event types of its own, checked against grok 2.0.13: thinking arrives
+// as `{type:'thinking',subtype:'delta',text}` and each tool as
+// `{type:'tool_call',subtype:'started'|'completed',tool_call:{<name>ToolCall:{args}}}`.
+function processGrokEvent(
+  raw: { type?: string; subtype?: string; text?: string; tool_call?: unknown },
+  cb: ClaudeStreamCallbacks
+): boolean {
+  if (raw.type === 'thinking') {
+    if (raw.subtype === 'delta' && raw.text) {
+      cb.onLog?.({ type: 'thinking', content: raw.text });
+    }
+    return true;
+  }
+  if (raw.type !== 'tool_call') return false;
+  if (raw.subtype !== 'started' || !raw.tool_call) return true;
+  const [key, call] = Object.entries(raw.tool_call)[0] ?? [];
+  if (!key?.endsWith('ToolCall')) return true;
+  const short = key.slice(0, -'ToolCall'.length);
+  const name =
+    short === 'shell' ? 'Bash' : short.charAt(0).toUpperCase() + short.slice(1);
+  const input = ((call as { args?: Input } | undefined)?.args ?? {}) as Input;
+  cb.onLog?.({ type: 'tool', content: formatToolUse(name, input) });
+  return true;
+}
+
 // ── Public API ──
 
 export function pipeClaudeStream(
@@ -410,6 +437,7 @@ export function pipeClaudeStream(
       try {
         const raw = JSON.parse(trimmed);
         if (processStreamEvent(raw, state, callbacks)) continue;
+        if (processGrokEvent(raw, callbacks)) continue;
         processLine(trimmed, state, callbacks);
       } catch (err) {
         console.error(

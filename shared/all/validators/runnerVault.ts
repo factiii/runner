@@ -5,9 +5,11 @@ import {
   MAX_VAULT_FILE_BYTES,
   VAULT_SEARCH_MIN_CHARS
 } from '../domains/oakbox';
+import { AI_CLIS } from './aiSource';
 import {
   claudeAskSettingsSchema,
-  codexAskSettingsSchema
+  codexAskSettingsSchema,
+  grokAskSettingsSchema
 } from './oakboxBackend';
 
 // A runner Vault's actions (.specs/runner-vault.md "Actions"): checked on the
@@ -28,9 +30,9 @@ const MAX_NAME_CHARS = 1024;
 const uploadId = z.string().uuid();
 
 /** Which of a runner's two stores an action acts on (.specs/runner-vault.md
- *  "Two stores"): the Vault (Local AI only) or Runner Cloud (outside AI
+ *  "Two stores"): the Vault (Local AI only) or Runner (outside AI
  *  allowed). Every action's payload may carry it; none is the Vault, so an
- *  app from before Runner Cloud keeps working. */
+ *  app from before Runner keeps working. */
 export const RUNNER_STORES = ['vault', 'runner'] as const;
 export const runnerStoreSchema = z.enum(RUNNER_STORES);
 
@@ -39,7 +41,7 @@ export const runnerStoreSchema = z.enum(RUNNER_STORES);
  *  the turn's MCP server. One string the app matches (`isVaultOllamaOnly`),
  *  as `AI_NO_CLI_SIGNED_IN` is. */
 export const VAULT_OLLAMA_ONLY =
-  'Your Vault is read by Local AI on this runner only, never by Claude or Codex. They read Runner Cloud. Pick a Local AI model to ask about your Vault.';
+  'Your Vault is read by Local AI on this runner only, never by Claude or Codex. They read Runner. Pick a Local AI model to ask about your Vault.';
 
 /** Is this error the runner's Vault refusal? */
 export const isVaultOllamaOnly = (
@@ -53,18 +55,18 @@ export const isVaultOllamaOnly = (
 export const VAULT_NEVER_SHARED =
   'This Vault is not shared with you: a Vault is never shared, only its owner opens it.';
 /** A store asked for a file it does not hold (the runner's service.ts
- *  NOT_HERE): the app matches it to tell "not in Runner Cloud" from a
+ *  NOT_HERE): the app matches it to tell "not in Runner" from a
  *  failure (runnerFileCall). */
 export const RUNNER_FILE_NOT_HERE = 'That file is not in this vault.';
-/** Claude or Codex asked on a runner with no Runner Cloud yet. */
+/** Claude or Codex asked on a runner with no Runner yet. */
 export const NO_RUNNER_STORAGE =
-  'This runner has no Runner Cloud yet, so Claude and Codex have nothing to read. Add files to Runner Cloud first.';
-/** Runner Cloud's key cannot be read (vault-core's runnerCloudSeal.ts). */
+  'This runner has no Runner yet, so Claude and Codex have nothing to read. Add files to Runner first.';
+/** Runner's key cannot be read (vault-core's runnerCloudSeal.ts). */
 export const RUNNER_CLOUD_KEY_MISSING =
-  'This runner cannot read the key its Runner Cloud is encrypted with, so Runner Cloud is closed. Nothing was deleted.';
-/** Runner Cloud from before encryption, being encrypted in place. */
+  'This runner cannot read the key its Runner is encrypted with, so Runner is closed. Nothing was deleted.';
+/** Runner from before encryption, being encrypted in place. */
 export const RUNNER_CLOUD_SEALING =
-  'This runner is encrypting its Runner Cloud. Try again in a minute.';
+  'This runner is encrypting its Runner. Try again in a minute.';
 /** A file the runner's disk has no room for (vaultUploadStart checks the
  *  free space before a byte is sent). */
 export const RUNNER_DISK_FULL =
@@ -217,12 +219,12 @@ export const vaultRpcSchema = z.object({
   input: z.unknown().optional()
 });
 
-/** A Cloud address the runner fetches or sends to: signed, so https only. */
+/** A Factiii address the runner fetches or sends to: signed, so https only. */
 const signedUrl = z.string().url().max(4096).startsWith('https://');
 
 /** A long recording's edit where it is (recordingCopy,
  *  .specs/screen-recording.md → Long recordings). A trim is cut only into a
- *  store (a Cloud upload is cut on the server), and the old file is deleted
+ *  store (a Factiii upload is cut on the server), and the old file is deleted
  *  only once the new one is stored there. */
 export const recordingCopySchema = z
   .object({
@@ -250,7 +252,7 @@ export const recordingCopySchema = z
     deleteSource: z.boolean().optional()
   })
   .refine((copy) => 'store' in copy.to || (!copy.trim && !copy.transcript && !copy.deleteSource), {
-    message: 'A recording sent to Cloud is cut there, and its old file kept until Cloud has it.'
+    message: 'A recording sent to Factiii is cut there, and its old file kept until Factiii has it.'
   })
   .refine((copy) => !copy.deleteSource || 'store' in copy.from, { message: 'Only a stored file is deleted.' });
 
@@ -271,13 +273,14 @@ const oneDriveItemId = z
 
 /**
  * OneDrive on the runner (vaultOneDrive, .specs/runner-vault.md "OneDrive on
- * the runner"): the runner signs in to Microsoft itself and syncs the folders
- * its owner picks into Runner Cloud. Owner only, never on the relay.
+ * the runner"): the runner borrows the owner's Factiii connection, read-only,
+ * and syncs the folders its owner picks into Runner. Owner only, never on the
+ * relay.
  */
 export const vaultOneDriveSchema = z.discriminatedUnion('op', [
   z.object({ op: z.literal('status') }),
-  // The public client id comes from Factiii (`oakboxBackend.oneDriveClientId`);
-  // it is not a secret.
+  // connectStart and connectPoll: the device code of runners before
+  // 2026-12-05. Still parsed, so an older app is told to update.
   z.object({
     op: z.literal('connectStart'),
     clientId: z.string().regex(/^[0-9a-fA-F-]{36}$/)
@@ -290,14 +293,18 @@ export const vaultOneDriveSchema = z.discriminatedUnion('op', [
   z.object({ op: z.literal('stop') })
 ]);
 
-/** What the runner answers before a sign-in, and after Microsoft refused one. */
+/** OneDrive is connected on Factiii, and the runner borrows that connection
+ *  (.specs/runner-vault.md "OneDrive on the runner"). */
 export const RUNNER_ONEDRIVE_NOT_CONNECTED =
-  'OneDrive is not connected on this runner.';
+  'OneDrive is not connected. Connect it on this card.';
 export const RUNNER_ONEDRIVE_RECONNECT =
-  'Microsoft no longer accepts this runner\u2019s OneDrive sign-in. Sign in again.';
+  'Microsoft no longer accepts your OneDrive sign-in. Connect it again.';
+/** An older app asked for the device code, which runners no longer use. */
+export const RUNNER_ONEDRIVE_CONNECT_ON_FACTIII =
+  'Update the app to connect OneDrive: it now connects once, on your account.';
 /** Asked of the Vault, whose files never leave the runner. */
 export const RUNNER_ONEDRIVE_NO_VAULT =
-  'OneDrive syncs into Runner Cloud, never the Vault.';
+  'OneDrive syncs into Runner, never the Vault.';
 export const RUNNER_ONEDRIVE_BUSY = 'A OneDrive sync is already running.';
 /** A synced file is deleted in OneDrive, or by removing its folder. */
 export const RUNNER_ONEDRIVE_NO_MOVE =
@@ -354,7 +361,7 @@ export type RunnerCategoryTree = z.infer<typeof runnerCategoryTreeSchema>;
  *  model"). `model` is an Ollama tag. */
 export const vaultAskSchema = z
   .object({
-    engine: z.enum(['ollama', 'claude', 'codex']),
+    engine: z.enum(['ollama', ...AI_CLIS]),
     model: ollamaModel.optional(),
     question: z.string().trim().min(1).max(MAX_ASK_CHARS),
     history: z
@@ -370,9 +377,15 @@ export const vaultAskSchema = z
     // Files added to the question in Ask, by their id in this Vault: read
     // first, whatever the search finds.
     fileIds: z.array(z.string().uuid()).max(MAX_ASK_FILE_IDS).optional(),
-    // Claude's or Codex's model and effort, from Account > Backend: the
-    // engine's own lists only (oakboxBackend.ts).
-    cli: z.union([claudeAskSettingsSchema, codexAskSettingsSchema]).optional(),
+    // Claude's, Codex's or Grok's model and effort, from Account > Backend:
+    // the engine's own lists only (oakboxBackend.ts).
+    cli: z
+      .union([
+        claudeAskSettingsSchema,
+        codexAskSettingsSchema,
+        grokAskSettingsSchema
+      ])
+      .optional(),
     // AI Research's id from Factiii's tree: the tag a note the model keeps
     // this turn carries.
     aiResearchId: factiiiId.nullable().optional(),
@@ -392,7 +405,9 @@ export const vaultAskSchema = z
       (ask.engine === 'claude' &&
         claudeAskSettingsSchema.safeParse(ask.cli).success) ||
       (ask.engine === 'codex' &&
-        codexAskSettingsSchema.safeParse(ask.cli).success),
+        codexAskSettingsSchema.safeParse(ask.cli).success) ||
+      (ask.engine === 'grok' &&
+        grokAskSettingsSchema.safeParse(ask.cli).success),
     'Those settings are not for this model.'
   );
 
@@ -425,7 +440,7 @@ export const vaultChatSchema = z.object({ chatId: z.string().uuid() });
  *  file carries unless the model says it is not research. */
 export const vaultCategorizeStartSchema = z
   .object({
-    engine: z.enum(['ollama', 'claude', 'codex']),
+    engine: z.enum(['ollama', ...AI_CLIS]),
     model: ollamaModel.optional(),
     tree: runnerCategoryTreeSchema,
     aiResearchId: factiiiId.nullable()

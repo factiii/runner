@@ -84,7 +84,7 @@ export function parseRunnerGrants(raw: unknown): RunnerGrants {
 }
 
 /** The runner's half of a public profile board (.specs/profile-board.md
- *  "Public profile board"): Runner Cloud's share list holds this id, which no
+ *  "Public profile board"): Runner's share list holds this id, which no
  *  account has, when the owner let the public read it. The server's half is
  *  the board's public switch; either alone opens nothing. */
 export const PUBLIC_VAULT_MEMBER = '0';
@@ -302,7 +302,7 @@ export const OWNER_ONLY_ACTIONS: ReadonlySet<BoardAgentAction> =
     'vaultBackupList',
     'vaultBackupReadChunk',
     'vaultBackupDelete',
-    // Who is let into Runner Cloud is the owner's to choose; the Vault is
+    // Who is let into Runner is the owner's to choose; the Vault is
     // never shared (shared/vault-core/access.ts).
     'vaultShareSet',
     // Oakbox > Account > Backend's models (LOCAL_AI_ACTIONS): answered before
@@ -357,7 +357,7 @@ export const OWNER_ONLY_ACTIONS: ReadonlySet<BoardAgentAction> =
     'vaultAskChange',
     'vaultAudit',
     // OneDrive on the runner (VAULT_ACTIONS): the owner's Microsoft sign-in
-    // and which of their folders Runner Cloud reads.
+    // and which of their folders Runner reads.
     'vaultOneDrive',
     // The Vault's key (VAULT_ACTIONS, .specs/vault.md "Encryption and the
     // Vault key"): the owner's alone.
@@ -377,7 +377,7 @@ export const OWNER_ONLY_ACTIONS: ReadonlySet<BoardAgentAction> =
   ]);
 
 /** The runner's Vault (.specs/runner-vault.md "Actions"). The daemon answers
- *  these before any board, for the owner, and in Runner Cloud for the
+ *  these before any board, for the owner, and in Runner for the
  *  members the owner let in (never in the Vault), and never on a relayed
  *  link: vault files travel device to runner only. */
 export const VAULT_ACTIONS: ReadonlySet<BoardAgentAction> =
@@ -415,7 +415,7 @@ export const VAULT_ACTIONS: ReadonlySet<BoardAgentAction> =
     'vaultFilePost',
     'vaultNotes',
     'vaultNoteDelete',
-    // Move to… between the Vault and Runner Cloud: a copy, then the
+    // Move to… between the Vault and Runner: a copy, then the
     // original deleted. Never on the relay. The owner's alone.
     'vaultMove',
     // A long recording's cut or move, on the runner: its bytes and words.
@@ -515,7 +515,10 @@ export const RUNNER_SIGNIN_ACTIONS: ReadonlySet<BoardAgentAction> =
     'claudeLogout',
     'codexLoginStart',
     'codexLoginCancel',
-    'codexLogout'
+    'codexLogout',
+    'deviceLoginStart',
+    'deviceLoginCancel',
+    'cliLogout'
   ]);
 
 /** The lowest level that may run `action`, or 'owner' for the owner's own. */
@@ -560,7 +563,7 @@ export type VouchedScope =
        *  again on the runner (shared/vault-core/access.ts). */
       vault?: boolean;
       /** The owner's profile board is public, and the runner reported the
-       *  public as let into Runner Cloud: read only (vault-core/access.ts). */
+       *  public as let into Runner: read only (vault-core/access.ts). */
       vaultPublic?: boolean;
       /** The server found them in a secure chat with the owner, whose Vault
        *  address names this runner: mail delivery only (MAIL_ACTIONS). */
@@ -737,7 +740,11 @@ export function relaySecretsRefusal(
   // A sign-in code (Claude's pasted code, Codex's device code) travels only
   // on a direct link, with a board or without (RUNNER_SIGNIN_ACTIONS;
   // .specs/runner-security-review.md finding 1).
-  if (action === 'claudeLoginCode' || action === 'codexLoginStart') {
+  if (
+    action === 'claudeLoginCode' ||
+    action === 'codexLoginStart' ||
+    action === 'deviceLoginStart'
+  ) {
     return RELAY_SIGNIN_REFUSAL;
   }
   // GitHub's device sign-in hands back a user code: whoever reads it off the

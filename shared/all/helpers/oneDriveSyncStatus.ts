@@ -3,7 +3,7 @@ import type { RunnerOneDriveState } from '../domains/electron';
 // What a OneDrive sync is doing, in words people understand
 // (.specs/oakbox-stores.md → Sync banner), for the banner Oakbox shows on
 // every screen and for each synced folder's line. One shape for both stores:
-// Runner Cloud's `vaultOneDrive` state and Cloud's import progress are each
+// Runner's `vaultOneDrive` state and Factiii's import progress are each
 // read into a `SyncView` here, and the lines are written from that.
 
 export type SyncView =
@@ -28,7 +28,7 @@ export type SyncSummary = {
   added: number;
   changed: number;
   removed: number;
-  /** Cloud cannot tell new from changed: it counts both here instead. */
+  /** Factiii cannot tell new from changed: it counts both here instead. */
   updated?: number;
 };
 
@@ -98,7 +98,7 @@ export const syncDoneLine = (summary: SyncSummary): string => {
   ].join(' · ');
 };
 
-/** Runner Cloud's state as a view. A runner from before the banner sends no
+/** Runner's state as a view. A runner from before the banner sends no
  *  stage or counts: a running sync then reads as listing, and no folder as
  *  reading. A check of the change feed shows nothing until it finds work. */
 export const runnerSyncView = (state: RunnerOneDriveState): SyncView => {
@@ -137,7 +137,7 @@ export const runnerSyncSummary = (state: RunnerOneDriveState): SyncSummary => ({
   removed: state.lastRun?.removed ?? 0
 });
 
-/** Cloud's import progress (`onedriveEmbed.progress`), the fields the banner
+/** Factiii's import progress (`onedriveEmbed.progress`), the fields the banner
  *  reads. */
 export type CloudSyncProgress = {
   running: boolean;

@@ -11,6 +11,7 @@ const RUNNER_PART_IDS = [
   'terminals',
   'claude',
   'codex',
+  'grok',
   'secrets',
   'simulator',
   'local-ai',

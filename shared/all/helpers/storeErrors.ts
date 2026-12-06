@@ -17,7 +17,7 @@ import {
 // crosses the link), so an app never guesses from a code it was not sent.
 
 /** What the app can offer beside the words: open the Vault's unlock,
- *  Account > Backend to set up private AI, or keep the file on Cloud
+ *  Account > Backend to set up private AI, or keep the file on Factiii
  *  instead (a recording's store picker). */
 export type StoreErrorAction = 'unlockVault' | 'setUpPrivateAi' | 'useCloud';
 
@@ -32,7 +32,7 @@ const STORE_ERRORS: { said: string; error: StoreError }[] = [
     said: VAULT_LOCKED,
     error: {
       title: 'Your Vault is locked',
-      text: 'Unlock it with your Vault key to open, add or move what is in it. Runner Cloud and the Cloud stay open.',
+      text: 'Unlock it with your Vault key to open, add or move what is in it. Runner and Factiii stay open.',
       action: 'unlockVault'
     }
   },
@@ -40,43 +40,43 @@ const STORE_ERRORS: { said: string; error: StoreError }[] = [
     said: VAULT_OLLAMA_ONLY,
     error: {
       title: 'Only private AI reads your Vault',
-      text: 'Claude and Codex read Runner Cloud, never your Vault. Pick a Local AI model on your computer, or set one up.',
+      text: 'Claude and Codex read Runner, never your Vault. Pick a Local AI model on your computer, or set one up.',
       action: 'setUpPrivateAi'
     }
   },
   {
     said: NO_RUNNER_STORAGE,
     error: {
-      title: 'Runner Cloud is empty',
-      text: 'Claude and Codex read Runner Cloud only, and nothing is there yet. Add files to Runner Cloud, or move some there with Move to….'
+      title: 'Runner is empty',
+      text: 'Claude and Codex read Runner only, and nothing is there yet. Add files to Runner, or move some there with Move to….'
     }
   },
   {
     said: VAULT_NEVER_SHARED,
     error: {
       title: 'A Vault is never shared',
-      text: 'Only its owner opens a Vault. Ask them to put what you need in Runner Cloud, which they can share with you.'
+      text: 'Only its owner opens a Vault. Ask them to put what you need in Runner, which they can share with you.'
     }
   },
   {
     said: RUNNER_CLOUD_KEY_MISSING,
     error: {
-      title: 'Runner Cloud is closed',
-      text: 'Your computer cannot read the key Runner Cloud is encrypted with, so it keeps it closed. Nothing was deleted. Check the runner on that computer.'
+      title: 'Runner is closed',
+      text: 'Your computer cannot read the key Runner is encrypted with, so it keeps it closed. Nothing was deleted. Check the runner on that computer.'
     }
   },
   {
     said: RUNNER_CLOUD_SEALING,
     error: {
-      title: 'Encrypting Runner Cloud',
-      text: 'Your computer is encrypting Runner Cloud. Try again in a minute.'
+      title: 'Encrypting Runner',
+      text: 'Your computer is encrypting Runner. Try again in a minute.'
     }
   },
   {
     said: RUNNER_DISK_FULL,
     error: {
       title: 'Your computer is out of room',
-      text: 'Its disk has no space for this file. Free up space there, or keep it on Cloud instead.',
+      text: 'Its disk has no space for this file. Free up space there, or keep it on Factiii instead.',
       action: 'useCloud'
     }
   },
@@ -84,7 +84,7 @@ const STORE_ERRORS: { said: string; error: StoreError }[] = [
     said: RUNNER_NO_FFMPEG,
     error: {
       title: 'Your computer cannot trim it',
-      text: 'Trimming a recording kept on your computer needs ffmpeg there (brew install ffmpeg). Post it untrimmed, or keep it on Cloud, which trims it.',
+      text: 'Trimming a recording kept on your computer needs ffmpeg there (brew install ffmpeg). Post it untrimmed, or keep it on Factiii, which trims it.',
       action: 'useCloud'
     }
   },

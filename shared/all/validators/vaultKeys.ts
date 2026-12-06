@@ -69,7 +69,7 @@ export const vaultKeyChangeStartSchema = z.object({
 export const VAULT_ERASE_PHRASE = 'ERASE';
 
 /** Erase the Vault (the owner forgot its key): its data and key file go,
- *  Runner Cloud stays. */
+ *  Runner stays. */
 export const vaultEraseSchema = z.object({
   confirm: z.literal(VAULT_ERASE_PHRASE)
 });
@@ -88,13 +88,13 @@ export const VAULT_SNAPSHOT_RETENTION_DAYS = [7, 30, 90] as const;
 export const VAULT_SNAPSHOT_DEFAULT_RETENTION = 30;
 
 /** Which store's backups an action means: the Vault (the default, so an app
- *  from before Runner Cloud's backups keeps working) or Runner Cloud. */
+ *  from before Runner's backups keeps working) or Runner. */
 export const vaultSnapshotStoreSchema = z.object({
   store: z.enum(['vault', 'runner']).default('vault')
 });
 
 export const vaultSnapshotsSchema = vaultSnapshotStoreSchema.extend({
-  /** Runner Cloud only: also answer its key, for the owner's device to keep
+  /** Runner only: also answer its key, for the owner's device to keep
    *  (a backup never carries it). */
   withKey: z.boolean().optional()
 });

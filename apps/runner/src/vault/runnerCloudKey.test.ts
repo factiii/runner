@@ -15,7 +15,7 @@ import {
   RUNNER_CLOUD_KEY_FILE
 } from './runnerCloudKey';
 
-// Where Runner Cloud's key is kept (.specs/runner-vault.md "Runner Cloud
+// Where Runner's key is kept (.specs/runner-vault.md "Runner
 // encryption"): a 0600 file on every OS; a key an older runner kept in the
 // Keychain on a Mac is moved to the file once. Making, checking and sealing
 // with it are vault-core's, tested there
@@ -55,7 +55,7 @@ function fakeStore(where: RunnerKeyStore['where'] = 'keychain') {
 
 const quiet = () => undefined;
 
-describe('where Runner Cloud’s key is kept', () => {
+describe('where Runner’s key is kept', () => {
   it('keeps it in a 0600 file, and tells a missing file from a bad one', () => {
     const file = path.join(tmp, 'keyfile', RUNNER_CLOUD_KEY_FILE);
     const store = fileKeyStore(file);
@@ -102,7 +102,7 @@ describe('a key an older runner kept in the Keychain', () => {
   });
 });
 
-describe('Runner Cloud’s key in the runner’s stores', () => {
+describe('Runner’s key in the runner’s stores', () => {
   it('falls back to the file when the Keychain will not answer, and never writes over it', () => {
     const keychain = fakeStore();
     keychain.breakIt(true);

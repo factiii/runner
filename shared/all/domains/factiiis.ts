@@ -201,6 +201,25 @@ export const formatReviewAverage = (reviews: { number: number | null }[]) => {
   return `${mean.toFixed(1)} ★ (${stars.length})`;
 };
 
+/** Who may tag with a factiii (Factiii.tagScope, .specs/factiiis.md → Who
+ *  can tag), widest first: each level lets in everyone after it. `who`
+ *  finishes "Only this space's …". A factiii with no space reads any level but
+ *  ANYONE as its maker only. */
+export const FACTIII_TAG_SCOPES = [
+  { value: 'ANYONE', label: 'Anyone', who: 'everyone' },
+  { value: 'MEMBERS', label: 'Members', who: 'members' },
+  { value: 'BOARD_TEAM', label: 'Board team', who: 'board team' },
+  { value: 'MODERATORS', label: 'Moderators', who: 'moderators' },
+  { value: 'OWNERS', label: 'Owners', who: 'owners' }
+] as const;
+export type FactiiiTagScope = (typeof FACTIII_TAG_SCOPES)[number]['value'];
+
+/** The setting's one-line summary: "Anyone", "Owners", or "Only you". */
+export const tagScopeSummary = (scope: FactiiiTagScope, hasSpace: boolean) =>
+  scope !== 'ANYONE' && !hasSpace
+    ? 'Only you'
+    : FACTIII_TAG_SCOPES.find((option) => option.value === scope)!.label;
+
 export enum FactiiiStatus {
   PENDING = 'PENDING',
   APPROVED = 'APPROVED',

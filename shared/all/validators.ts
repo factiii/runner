@@ -118,6 +118,16 @@ export const createSourceSchema = z.object({
   )
 });
 
+// factiiis.add / factiiis.update: who may tag with the factiii
+// (.specs/factiiis.md → Who can tag; the labels are FACTIII_TAG_SCOPES).
+export const factiiiTagScopeSchema = z.enum([
+  'ANYONE',
+  'MEMBERS',
+  'BOARD_TEAM',
+  'MODERATORS',
+  'OWNERS'
+]);
+
 export const contactFormSchema = z
   .object({
     name: z.string().min(1).max(100),
@@ -324,7 +334,7 @@ export const completeRecordingUploadSchema = z.object({
 // A screen recording kept on the owner's runner (.specs/screen-recording.md
 // → Where a recording is stored): the file is already in that store, sent
 // over the direct link; the server keeps a reference and a small poster frame
-// on Cloud. `fileId` is the file's id in the runner's store.
+// on Factiii. `fileId` is the file's id in the runner's store.
 export const createRunnerRecordingSchema = z.object({
   runnerId: z.number().int().positive(),
   store: z.enum(['runner', 'vault']),
@@ -983,6 +993,11 @@ export const crossPostSubmitSchema = z.object({
 });
 
 // crosspost.retry. TikTok needs its choices again for each upload.
+/** Clear a failed cross-post off the Failed tab, or every one without an id. */
+export const crossPostDismissSchema = z.object({
+  crossPostId: z.number().int().positive().optional()
+});
+
 export const crossPostRetrySchema = z.object({
   crossPostId: z.number().int().positive(),
   tiktok: tiktokPostChoicesSchema.optional()
@@ -1348,3 +1363,4 @@ export * from './validators/mcpApprovals';
 export * from './validators/reportSites';
 export * from './validators/secureChat';
 export * from './validators/spaceMembers';
+export * from './validators/business';

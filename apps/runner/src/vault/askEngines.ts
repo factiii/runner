@@ -10,11 +10,16 @@ import {
 import { type ExecTarget, hostTarget } from '@shared/all/helpers/board-agent-core/exec';
 import type { AskImage } from '@shared/all/domains/electron';
 import { killTree } from '@shared/all/helpers/board-agent-core/host-env';
-import { PROVIDERS } from '@shared/all/helpers/board-agent-core/providers';
+import {
+  AGENT_PROVIDERS,
+  type AgentProvider,
+  PROVIDERS
+} from '@shared/all/helpers/board-agent-core/providers';
 import {
   claudeAskSettingsSchema,
   type CliAskSettings,
-  codexAskSettingsSchema
+  codexAskSettingsSchema,
+  grokAskSettingsSchema
 } from '@shared/all/validators';
 
 import { ollamaModelsDir } from '../localAiModel';
@@ -26,9 +31,9 @@ import { VAULT_MCP_NAME, type VaultMcp, vaultMcpAllowedTools } from './askMcp';
 
 // The real models behind Ask on a runner (vault/ask.ts): Ollama over its local
 // HTTP API, with the turn's research tools (askTools.ts) as function tools
-// where the model takes tools, and Claude and Codex through `spawnAgent`, the
-// call card AI makes, with the same tools served by the turn's Vault MCP
-// server (askMcp.ts) as their only ones.
+// where the model takes tools, and Claude, Codex and Grok through
+// `spawnAgent`, the call card AI makes, with the same tools served by the
+// turn's Vault MCP server (askMcp.ts) as their only ones.
 
 const OLLAMA_REGISTRY = 'registry.ollama.ai';
 const OLLAMA_DEFAULT_HOST = 'http://127.0.0.1:11434';
@@ -291,10 +296,9 @@ export async function ollamaChat(
   }
 }
 
-/** Claude's built-in tools, none of which Ask may use. Ask also runs with
- *  `--tools ""`, so none of them exists; this list is the second lock, and
- *  Categorize's only one (categorizeEngine.ts), with no tools allowed at
- *  all. */
+/** Claude's built-in tools, none of which Ask may use. Ask, AI features and
+ *  Categorize (categorizeEngine.ts) also run with `--tools ""`, so none of
+ *  them exists; this list is the second lock. */
 export const CLI_DISALLOWED_TOOLS =
   'Bash,Read,Edit,Write,Glob,Grep,WebFetch,WebSearch,NotebookEdit,Task,TodoWrite';
 
@@ -315,51 +319,115 @@ const CODEX_FEATURES_OFF = [
   'multi_agent'
 ];
 
-/** Where Codex finds the turn's MCP token: an env var, so it is never on the
- *  command line. */
+/** Where Codex and Grok find the turn's MCP token: an env var, so it is
+ *  never on the command line or in a file. */
 const CODEX_TOKEN_ENV = 'FACTIII_VAULT_MCP_TOKEN';
+
+/** Grok's permission names for its built-ins (`--disallowedTools` is its
+ *  `--deny`), none of which Ask may use. A second lock, as
+ *  CLI_DISALLOWED_TOOLS is Claude's: `tools: ""` already leaves Grok none
+ *  (grokNoBuiltInTools in agent.ts). Grok refuses a name it does not have,
+ *  so Claude's list does not fit it. */
+export const GROK_DISALLOWED_TOOLS = 'Bash,Read,Edit,Write,Glob,Grep,WebFetch,WebSearch';
+
+/** Grok's switches for a locked run, as env vars (they outrank its config
+ *  files; checked against grok 2.0.13): no MCP servers or hooks read from
+ *  Claude's or Cursor's config. */
+const GROK_LOCKED_ENV: Record<string, string> = {
+  GROK_CLAUDE_MCPS_ENABLED: '0',
+  GROK_CURSOR_MCPS_ENABLED: '0',
+  GROK_CLAUDE_HOOKS_ENABLED: '0',
+  GROK_CURSOR_HOOKS_ENABLED: '0'
+};
+
+/** What keeps a CLI run with no tools to the model alone, per engine:
+ *  Claude's and Grok's built-ins disallowed, each by its own names; Claude
+ *  with no MCP server (an empty `--strict-mcp-config`); Grok with none read
+ *  from Claude's or Cursor's config. Grok has no `--mcp-config`: its own
+ *  servers and account connectors stay loaded, but with `tools: ""` it has
+ *  no tool that reaches them. Codex reads none of these. */
+export function cliNoToolsOptions(
+  engine: AgentProvider
+): Pick<SpawnAgentOptions, 'disallowedTools' | 'mcpConfig' | 'env'> {
+  if (engine === 'grok') {
+    return { disallowedTools: GROK_DISALLOWED_TOOLS, env: GROK_LOCKED_ENV };
+  }
+  return {
+    disallowedTools: CLI_DISALLOWED_TOOLS,
+    mcpConfig: JSON.stringify({ mcpServers: {} })
+  };
+}
+
+/** Grok's per-run MCP servers: a `.grok/config.toml` in the run's folder,
+ *  which it reads as the folder's own (it has no `--mcp-config`). The token
+ *  stays in the env (`bearer_token_env_var`). `JSON.stringify` writes a
+ *  string TOML reads the same. */
+export function grokVaultMcpToml(url: string): string {
+  return [
+    `[mcp_servers.${VAULT_MCP_NAME}]`,
+    `url = ${JSON.stringify(url)}`,
+    `bearer_token_env_var = ${JSON.stringify(CODEX_TOKEN_ENV)}`,
+    ''
+  ].join('\n');
+}
+
+const ASK_SETTINGS_SCHEMAS = {
+  claude: claudeAskSettingsSchema,
+  codex: codexAskSettingsSchema,
+  grok: grokAskSettingsSchema
+};
 
 /**
  * What one turn's model and effort (Account > Backend) add to the CLI's run:
- * `--model` and `--effort` for Claude; Codex's `model` override and its
- * reasoning effort (agent.ts maps `effort` to `model_reasoning_effort`).
- * Read against the engine's own list again, so a setting that is not one of
- * them, or one for the other engine, adds nothing: never free text on a
- * command line. Nothing set is the CLI's own default.
+ * `--model` and `--effort` for Claude and Grok (Grok's `--effort` is its
+ * `--reasoning-effort`); Codex's `model` override and its reasoning effort
+ * (agent.ts maps `effort` to `model_reasoning_effort`). Read against the
+ * engine's own list again, so a setting that is not one of them, or one for
+ * another engine, adds nothing: never free text on a command line. Nothing
+ * set is the CLI's own default.
  */
 export function cliRunSettings(
-  engine: 'claude' | 'codex',
+  engine: AgentProvider,
   settings: CliAskSettings | undefined
 ): Pick<SpawnAgentOptions, 'model' | 'effort'> & { codexConfig: string[] } {
-  const schema = engine === 'claude' ? claudeAskSettingsSchema : codexAskSettingsSchema;
-  const parsed = schema.safeParse(settings);
+  const parsed = ASK_SETTINGS_SCHEMAS[engine].safeParse(settings);
   if (!parsed.success) return { codexConfig: [] };
   const { model, effort } = parsed.data;
   return {
-    ...(engine === 'claude' && model ? { model } : {}),
+    ...(engine !== 'codex' && model ? { model } : {}),
     ...(effort ? { effort } : {}),
     codexConfig: engine === 'codex' && model ? [`model="${model}"`] : []
   };
 }
 
 /**
- * Ask Claude or Codex in their non-interactive modes, as card AI does
+ * Ask Claude, Codex or Grok in their non-interactive modes, as card AI does
  * (`spawnAgent`: `claude -p --output-format stream-json`, `codex exec
- * --json`), in an empty folder, with the turn's Vault MCP server as their
- * only tools. Claude: `dontAsk`, which runs the tools `--allowedTools` names
- * (the Vault's) and denies every other one, never prompting; `--tools ""`,
- * so it has no built-in tool to ask for; its built-ins disallowed too; no
- * other MCP server. (`plan` mode blocked the Vault's tools as well, so Ask
- * could not search.) Codex: `--sandbox read-only`, approvals `never`, the
- * Vault's tools approved and the only ones enabled, its shell and other
- * tools off (CODEX_FEATURES_OFF), no web search. No bypass flag either way.
- * Claude streams its pieces; Codex prints its answer once. `settings` are
- * the turn's model and effort (`cliRunSettings`). `signal` kills the CLI and
- * everything it started (`killTree`).
+ * --json`, `grok -p --output-format stream-json`), in an empty folder, with
+ * the turn's Vault MCP server as their only tools. Claude: `dontAsk`, which
+ * runs the tools `--allowedTools` names (the Vault's) and denies every other
+ * one, never prompting; `--tools ""`, so it has no built-in tool to ask for;
+ * its built-ins disallowed too; no other MCP server. (`plan` mode blocked the
+ * Vault's tools as well, so Ask could not search.) Codex: `--sandbox
+ * read-only`, approvals `never`, the Vault's tools approved and the only ones
+ * enabled, its shell and other tools off (CODEX_FEATURES_OFF), no web search.
+ * Grok: `dontAsk` with the Vault's tools allowed, as Claude; its only tool is
+ * `use_tool`, its MCP caller (grokNoBuiltInTools in agent.ts), so no shell,
+ * files, web, subagents, memory, tool search or MCP resource reads; the Vault
+ * server comes from a `.grok/config.toml` in the run's folder, which
+ * `GROK_FOLDER_TRUST=0` lets it read without marking the folder trusted in
+ * its own store. Grok has no way to leave out its other servers (its account's
+ * connectors, the factiii plugin's): `use_tool` reaches them by name, and
+ * `dontAsk` refuses each such call, which ends the run (checked against grok
+ * 2.0.13). No bypass flag on any. Claude streams its pieces, Grok each
+ * message whole (its partial messages repeat in the final one); Codex prints
+ * its answer once. `settings` are the turn's model and effort
+ * (`cliRunSettings`). `signal` kills the CLI and everything it started
+ * (`killTree`).
  */
 export async function cliAnswer(
   target: ExecTarget,
-  engine: 'claude' | 'codex',
+  engine: AgentProvider,
   prompt: string,
   vault: VaultMcp,
   onText: (text: string) => void,
@@ -377,25 +445,34 @@ export async function cliAnswer(
   const { codexConfig, ...run } = cliRunSettings(engine, settings);
   signal?.throwIfAborted();
   const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'factiii-ask-'));
+  const grok = engine === 'grok';
   try {
+    if (grok) {
+      fs.mkdirSync(path.join(cwd, '.grok'));
+      fs.writeFileSync(path.join(cwd, '.grok', 'config.toml'), grokVaultMcpToml(vault.url));
+    }
     const { proc, result } = await spawnAgent(engine, target, {
       cwd,
       prompt,
       allowedTools: vaultMcpAllowedTools(vault.tools),
-      disallowedTools: CLI_DISALLOWED_TOOLS,
+      disallowedTools: grok ? GROK_DISALLOWED_TOOLS : CLI_DISALLOWED_TOOLS,
       tools: '',
       permissionMode: 'dontAsk',
-      includePartialMessages: true,
+      includePartialMessages: !grok,
       ...run,
-      mcpConfig: JSON.stringify({
-        mcpServers: {
-          [VAULT_MCP_NAME]: {
-            type: 'http',
-            url: vault.url,
-            headers: { Authorization: `Bearer ${vault.token}` }
-          }
-        }
-      }),
+      ...(grok
+        ? {}
+        : {
+            mcpConfig: JSON.stringify({
+              mcpServers: {
+                [VAULT_MCP_NAME]: {
+                  type: 'http',
+                  url: vault.url,
+                  headers: { Authorization: `Bearer ${vault.token}` }
+                }
+              }
+            })
+          }),
       codexConfig: [
         `mcp_servers.${VAULT_MCP_NAME}.url="${vault.url}"`,
         `mcp_servers.${VAULT_MCP_NAME}.bearer_token_env_var="${CODEX_TOKEN_ENV}"`,
@@ -408,10 +485,13 @@ export async function cliAnswer(
         ...CODEX_FEATURES_OFF.map((feature) => `features.${feature}=false`),
         ...codexConfig
       ],
-      env: { [CODEX_TOKEN_ENV]: vault.token },
+      env: {
+        [CODEX_TOKEN_ENV]: vault.token,
+        ...(grok ? { ...GROK_LOCKED_ENV, GROK_FOLDER_TRUST: '0' } : {})
+      },
       callbacks: {
         onLog: (entry) => {
-          if (entry.type === 'text-append') onText(entry.content);
+          if (entry.type === (grok ? 'text' : 'text-append')) onText(entry.content);
         }
       }
     });
@@ -430,15 +510,17 @@ export async function cliAnswer(
 }
 
 /**
- * Claude or Codex with no tools at all, for a Factiii AI feature run on the
- * runner (aiPrompt.ts): the prompt in, the answer's text out. The same
+ * Claude, Codex or Grok with no tools at all, for a Factiii AI feature run on
+ * the runner (aiPrompt.ts): the prompt in, the answer's text out. The same
  * locks as Ask's, with nothing allowed: Claude in `dontAsk` with `--tools ""`
  * and its built-ins disallowed, no MCP server; Codex with approvals `never`,
- * its own tools off, no web search and no MCP server. An empty folder, removed
- * after. `settings` are Account > Backend's model and effort.
+ * its own tools off, no web search and no MCP server; Grok in `dontAsk` with
+ * no tool at all, not even its MCP caller (`cliNoToolsOptions`). An empty
+ * folder, removed after. `settings` are Account > Backend's model and effort.
  *
  * `images` (a screenshot): Claude takes them inline as image blocks on its
- * stream-json stdin, so no file is written; Codex only takes files
+ * stream-json stdin and Grok on its command line (`--prompt-json`), so no
+ * file is written; Codex only takes files
  * (`--image`), written into that same private folder (mkdtemp, owner-only)
  * rather than the runner's shared drops folder, and removed with it.
  *
@@ -447,7 +529,7 @@ export async function cliAnswer(
  */
 export async function cliPlainAnswer(
   target: ExecTarget,
-  engine: 'claude' | 'codex',
+  engine: AgentProvider,
   prompt: string,
   settings?: CliAskSettings,
   signal?: AbortSignal,
@@ -474,20 +556,19 @@ export async function cliPlainAnswer(
       prompt,
       ...(images?.length ? { images } : {}),
       allowedTools: '',
-      disallowedTools: CLI_DISALLOWED_TOOLS,
       tools: '',
       permissionMode: 'dontAsk',
       ...run,
       // None of the machine's own MCP servers either.
-      mcpConfig: JSON.stringify({ mcpServers: {} }),
+      ...cliNoToolsOptions(engine),
       codexConfig: [
         'approval_policy="never"',
         'web_search="disabled"',
         ...CODEX_FEATURES_OFF.map((feature) => `features.${feature}=false`),
         ...codexConfig
       ],
-      // Claude names the model it runs (an alias resolved); Codex says
-      // nothing of it, so its own setting is all that is known.
+      // Claude and Grok name the model they run (an alias resolved); Codex
+      // says nothing of it, so its own setting is all that is known.
       callbacks: {
         onModel: (name) => {
           model = name;
@@ -529,11 +610,8 @@ export function machineAskEngines(): AskEngines & AiPromptEngines {
       return ollamaTakesTools(ollamaBaseUrl(), model);
     },
     clis: async () => {
-      const [claude, codex] = await Promise.all([
-        has(PROVIDERS.claude.bin),
-        has(PROVIDERS.codex.bin)
-      ]);
-      return [...(claude ? (['claude'] as const) : []), ...(codex ? (['codex'] as const) : [])];
+      const installed = await Promise.all(AGENT_PROVIDERS.map((cli) => has(PROVIDERS[cli].bin)));
+      return AGENT_PROVIDERS.filter((_, i) => installed[i]);
     },
     signedIn: (cli) => isSignedIn(target, cli),
     ollama: async (model, messages, onText, tools, signal) => {

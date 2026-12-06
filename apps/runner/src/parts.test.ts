@@ -398,12 +398,12 @@ describe('modules', () => {
     assert.deepEqual(findPart('vault').covers, ['vault-storage', 'vault-search']);
   });
 
-  it('groups Bare, Coding, Runner Cloud and Vault for Oakbox and Local AI, in order', () => {
+  it('groups Bare, Coding, Runner and Vault for Oakbox and Local AI, in order', () => {
     assert.deepEqual(
       modulesFor('darwin').map(({ def, parts }) => [def.id, parts.map((p) => p.id)]),
       [
         ['bare', ['connector']],
-        ['coding', ['terminals', 'claude', 'codex', 'secrets', 'simulator']],
+        ['coding', ['terminals', 'claude', 'codex', 'grok', 'secrets', 'simulator']],
         ['private-vault', ['vault-storage', 'vault-search']],
         ['local-ai', ['local-ai', 'local-ai-model']]
       ]

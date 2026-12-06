@@ -116,7 +116,7 @@ export type PrismaVaultDbOptions<T extends PrismaVaultTypes> = {
   /** A folder emptied for good: drop its skip marks, if this backend keeps any. */
   folderEmptied(userId: number, path: string): Promise<void>;
   /**
-   * A backend with a trash (the server's Cloud Storage,
+   * A backend with a trash (the server's Factiii Storage,
    * apps/server/src/helpers/vaultTrash.ts) records these files in it before
    * their rows go, and returns the keys whose bytes it is keeping. Called with
    * the files whose posts are not public: a public file's bytes go at once.
@@ -149,7 +149,7 @@ const pagesOf = <V>(items: V[]): V[][] =>
 export const VAULT_POST_STATUSES = ['PRIVATE', 'PUBLISHED'] as const;
 
 // The file's post, which is where its tags and text live. An Upload carries
-// none of its own. Private, or published by its owner: publishing a Cloud file
+// none of its own. Private, or published by its owner: publishing a Factiii file
 // keeps it in the vault.
 const vaultPostOf = (owners: number[]) => ({
   userId: ownedBy(owners),

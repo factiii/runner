@@ -22,7 +22,7 @@ import type { JobHistory } from './history';
 // error is dropped. A type that only ever runs over the Vault is a Vault job
 // even when the caller forgot to say so.
 
-/** Types whose work only ever reads the Vault (or Runner Cloud). */
+/** Types whose work only ever reads the Vault (or Runner). */
 const VAULT_JOB_TYPES: ReadonlySet<RunnerJobType> = new Set<RunnerJobType>([
   'research',
   'tagging',

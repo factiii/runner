@@ -125,7 +125,7 @@ async function turn(scope: VouchedScope, over: Partial<AskToolsContext> = {}) {
 
 before(async () => {
   db = await openVaultDb({ dataDir: 'memory://', engineDir: ENGINE });
-  // Runner Cloud: the store a member is let into (the Vault is never
+  // Runner: the store a member is let into (the Vault is never
   // shared, vault.md rule 2). The tools are the same code on either.
   vault = new RunnerVault(db, new FsObjectStore(path.join(tmp, 'objects')), '1', () => {}, null, embedder, null, null, {
     storeName: 'runner'
@@ -306,7 +306,7 @@ describe('Ask research tools on a runner', () => {
     ]);
   });
 
-  it('never serves the Vault over MCP: Claude and Codex read Runner Cloud only', async () => {
+  it('never serves the Vault over MCP: Claude and Codex read Runner only', async () => {
     const { tools } = await turn(OWNER, { categories: undefined });
     await assert.rejects(startVaultMcp(tools, 'vault'), /read by Local AI on this runner only/);
   });

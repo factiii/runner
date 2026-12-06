@@ -1,18 +1,21 @@
-// Which of a card's tabs has Codex open in it, found on the runner, and the
-// chat's shared commands typed there.
+// Which of a card's tabs has Codex (or Grok) open in it, found on the runner,
+// and the chat's shared commands typed there.
 //
 // Codex keeps no record of its live sessions the way Claude Code does
 // (chatPane.ts), and its tab reports `node` (the npm launcher) as its
 // command. So it is found the way `ps` would: a process whose argv is the
 // codex launcher or binary, on the tty of one of the card's tabs. The chat
 // closes it there before a turn of its own (chatRun.ts, through chatCli.ts),
-// and types /new or /compact into it while it is open.
+// and types /new or /compact into it while it is open. Grok records no pane
+// either, and is found the same way: its `grok` on the tab's tty (its shared
+// background service runs on no tty, and is never closed).
 
 import { shellQuote } from '../board-agent-core/codex-permissions';
 import type { ExecTarget } from '../board-agent-core/exec';
 import { tmuxCli } from '../board-agent-core/tmux';
 import { SESSION_ID_RE } from './chatPane';
 import { idleShellPane, typeInPane } from './chatTerminal';
+import { newAgentCommand } from './initScript';
 import { tmuxName } from './terminal';
 
 type CodexPane = {
@@ -35,18 +38,24 @@ export function isCodexCommand(command: string): boolean {
   return /^node(js)?$/.test(bin) && /^codex(\.js)?$/.test(baseName(argv1));
 }
 
-/** The card's lowest-numbered tab running Codex, from tmux's pane list
- *  (`session pane_id pane_tty`) and `ps -A -o tty=,pid=,command=`. */
+/** Whether a `ps` command line is Grok's: `grok …` or `/…/bin/grok …`. */
+export const isGrokCommand = (command: string): boolean =>
+  baseName(command.trim().split(/\s+/)[0] ?? '') === 'grok';
+
+/** The card's lowest-numbered tab running Codex (or the CLI `isCommand`
+ *  matches), from tmux's pane list (`session pane_id pane_tty`) and
+ *  `ps -A -o tty=,pid=,command=`. */
 export function pickCodexPane(
   postId: string,
   panes: string,
-  ps: string
+  ps: string,
+  isCommand: (command: string) => boolean = isCodexCommand
 ): CodexPane | null {
   const prefix = `${tmuxName(postId)}-`;
   const byTty = new Map<string, number[]>();
   for (const line of ps.split('\n')) {
     const match = /^\s*(\S+)\s+(\d+)\s+(.+)$/.exec(line);
-    if (!match || !isCodexCommand(match[3]!)) continue;
+    if (!match || !isCommand(match[3]!)) continue;
     // macOS prints `ttys003`, Linux `pts/3`; tmux names the device.
     const tty = match[1]!.replace(/^\/dev\//, '');
     const pid = Number(match[2]);
@@ -72,7 +81,8 @@ export function pickCodexPane(
 
 export async function findCodexPane(
   target: ExecTarget,
-  postId: string
+  postId: string,
+  isCommand: (command: string) => boolean = isCodexCommand
 ): Promise<CodexPane | null> {
   const [panes, ps] = await Promise.all([
     target
@@ -82,7 +92,7 @@ export async function findCodexPane(
       .catch(() => ''),
     target.run(['ps', '-A', '-o', 'tty=,pid=,command=']).catch(() => '')
   ]);
-  return pickCodexPane(postId, panes, ps);
+  return pickCodexPane(postId, panes, ps, isCommand);
 }
 
 /** Close the Codex open in a tab, as stopTerminalAgent closes Claude: TERM,
@@ -123,12 +133,39 @@ export async function startCodexAgent(
   return true;
 }
 
-/** Stop Codex's turn: Esc, as typed there. False with no Codex open. */
+/** Open Grok in the session's first tab idle at its prompt, as a terminal
+ *  launch does (initScript.ts), resuming `conversation` when there is one.
+ *  With `pane`, only in that tab. False when no tab is free. */
+export async function startGrokAgent(
+  target: ExecTarget,
+  postId: string,
+  conversation: string | undefined,
+  pane?: string
+): Promise<boolean> {
+  // Validated rather than quoted: an id is a uuid, anything else is refused.
+  if (conversation && !SESSION_ID_RE.test(conversation)) return false;
+  const shell = await idleShellPane(target, postId, pane);
+  if (!shell) return false;
+  const grok = newAgentCommand('grok');
+  await typeInPane(
+    target,
+    shell,
+    conversation ? `${grok} --resume ${conversation}` : grok
+  );
+  return true;
+}
+
+/** Stop Codex's (or Grok's) turn: Esc, as typed there. False with neither
+ *  open. */
 export async function codexInterrupt(
   target: ExecTarget,
   postId: string
 ): Promise<boolean> {
-  const pane = await findCodexPane(target, postId);
+  const pane = await findCodexPane(
+    target,
+    postId,
+    (command) => isCodexCommand(command) || isGrokCommand(command)
+  );
   if (!pane) return false;
   // Out of copy mode first (chatTerminal.ts typeInPane): there, Escape would
   // only leave the mode and never reach Codex.

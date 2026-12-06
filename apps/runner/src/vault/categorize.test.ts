@@ -256,7 +256,7 @@ describe('a run on the Vault', () => {
     // The Vault lets nobody else in at all (vault.md rule 2).
     await assert.rejects(vault.handle('vaultShareSet', { memberId: '2', shared: true }, OWNER), /never shared/);
     await assert.rejects(vault.handle('vaultCategorizeStatus', {}, PEER), /a Vault is never shared/);
-    // In Runner Cloud a member let in is still refused.
+    // In Runner a member let in is still refused.
     const cloud = new RunnerVault(
       db,
       new FsObjectStore(fs.mkdtempSync(path.join(os.tmpdir(), 'runner-cloud-cat-'))),

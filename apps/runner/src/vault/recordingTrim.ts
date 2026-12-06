@@ -94,7 +94,7 @@ const POSTER_TIMEOUT_MS = 60_000;
 
 /** One JPEG frame from the start of `source`, its longer side at most
  *  POSTER_MAX_SIDE, as the apps' poster (capturePoster): the frame a Runner
- *  Cloud post shows on Cloud. Null when it cannot be drawn or is too big. */
+ *  Factiii post shows on Factiii. Null when it cannot be drawn or is too big. */
 export async function posterFrame(
   source: string,
   output: string,

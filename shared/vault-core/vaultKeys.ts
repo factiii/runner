@@ -407,7 +407,7 @@ export class VaultKeys {
   /**
    * "I forgot my Vault key" (.specs/vault.md "Erase a Vault whose key is
    * lost"): the Vault's database, files and key file are deleted, and it is
-   * a new, empty, unencrypted Vault, ready to be set up again. Runner Cloud,
+   * a new, empty, unencrypted Vault, ready to be set up again. Runner,
    * the engine and who is let in are not here and stay. Its database is
    * closed first (`onLock`), so nothing writes it back. A Vault with no
    * encryption has nothing to forget: delete its files instead.

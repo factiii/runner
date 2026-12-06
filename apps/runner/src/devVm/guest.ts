@@ -180,10 +180,23 @@ export type GuestLayout = {
   /** The runner's Codex home path (CODEX_HOME): tmpfs in the VM, since its
    *  auth.json is a sign-in. */
   codexHome: string;
+  /** The runner's Grok home path (GROK_HOME): tmpfs too, for the same
+   *  reason. Sized for the runtime grok unpacks there on its first run. */
+  grokHome: string;
 };
+
+/** Where the provision installs grok: its installer puts the binary in
+ *  $GROK_HOME, which in the VM is the tmpfs home, gone on every restart. */
+const GROK_INSTALL_DIR = '/opt/grok';
 
 /** The directories in a space dir that are the VM's own (not mounts). */
 const VM_LOCAL_SPACE_DIRS = ['state', 'builds', 'backups', 'workspace'];
+
+/** A sign-in home: tmpfs, the session user's alone. */
+function tmpfs(dir: string, size: string): string {
+  const U = SESSION_USER;
+  return `if ! mountpoint -q ${shQuote(dir)}; then mount -t tmpfs -o size=${size},mode=700,uid=$(id -u ${U}),gid=$(id -g ${U}) tmpfs ${shQuote(dir)}; fi`;
+}
 
 /**
  * Run as root on every VM start, and before sessions (devVm.ts ensure):
@@ -208,9 +221,10 @@ export function bootScript(layout: GuestLayout): string {
     for (const sub of VM_LOCAL_SPACE_DIRS) lines.push(own(`${space}/${sub}`));
   }
   lines.push(
-    `mkdir -p ${shQuote(layout.claudeHome)} ${shQuote(layout.codexHome)}`,
+    `mkdir -p ${shQuote(layout.claudeHome)} ${shQuote(layout.codexHome)} ${shQuote(layout.grokHome)}`,
     `chown ${U}:${U} ${shQuote(layout.claudeHome)}`,
-    `if ! mountpoint -q ${shQuote(layout.codexHome)}; then mount -t tmpfs -o size=256m,mode=700,uid=$(id -u ${U}),gid=$(id -g ${U}) tmpfs ${shQuote(layout.codexHome)}; fi`,
+    tmpfs(layout.codexHome, '256m'),
+    tmpfs(layout.grokHome, '1g'),
     firewallScript(),
     'cat /proc/sys/kernel/random/boot_id'
   );
@@ -251,6 +265,15 @@ export function provisionScript(layout: GuestLayout): string {
     '  rm -rf "$T"',
     'fi',
     'npm install -g --no-fund --no-audit @anthropic-ai/claude-code @openai/codex',
+    // Grok, from xAI's installer (toolchain.ts GROK_INSTALL), which checks the
+    // binary against its published SHA-256. Into a root-owned dir of its own,
+    // with HOME there too so its ~/.local/bin links and PATH line stay in it.
+    // Saved first: piped, a failed download would run nothing and pass.
+    'T="$(mktemp -d)"',
+    'curl -fsSL https://x.ai/cli/unified/install.sh -o "$T/install.sh"',
+    `GROK_HOME=${GROK_INSTALL_DIR} HOME=${GROK_INSTALL_DIR} SHELL=/bin/sh bash "$T/install.sh"`,
+    'rm -rf "$T"',
+    `ln -sfn ${GROK_INSTALL_DIR}/bin/grok /usr/local/bin/grok`,
     // The session user: no sudo, no docker group, the Lima key to log in.
     `id -u ${U} >/dev/null 2>&1 || useradd -m -s /bin/bash ${U}`,
     `gpasswd -d ${U} docker >/dev/null 2>&1 || true`,

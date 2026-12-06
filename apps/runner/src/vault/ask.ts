@@ -77,7 +77,7 @@ import { personOf } from '../runnerConnections';
 // kept: the question stays, and the chat says its last turn was stopped.
 //
 // One VaultAsk per store (.specs/runner-vault-ask.md "Which store Ask reads"):
-// the daemon makes one on the Vault and one on Runner Cloud. On the Vault
+// the daemon makes one on the Vault and one on Runner. On the Vault
 // only Ollama answers: Claude and Codex are refused here before anything is
 // read (`storeEngineAllowed`), a follow-up on an old Claude chat kept in the
 // Vault included, and again where their turn would start its MCP server.
@@ -113,7 +113,7 @@ export type AskEngines = {
   ollamaModels(): Promise<string[]>;
   /** Does this Ollama model take tools? */
   ollamaTakesTools(model: string): Promise<boolean>;
-  /** The CLIs this runner has, of Claude and Codex. */
+  /** The CLIs this runner has, of Claude, Codex and Grok. */
   clis(): Promise<CliEngine[]>;
   /** Is this CLI signed in? Absent (tests): every CLI is. */
   signedIn?(cli: CliEngine): Promise<boolean>;
@@ -418,7 +418,7 @@ export class VaultAsk {
   /**
    * The owner's answer to a folder chat's question about file changes, or
    * the undo of an applied set (folderChanges.ts). Owner only: the Vault's
-   * and Runner Cloud's own gate (`vaultActionAllowed`), as every owner-only
+   * and Runner's own gate (`vaultActionAllowed`), as every owner-only
    * vault action. The set is kept on its answer as it is now.
    */
   private async change(
@@ -581,7 +581,7 @@ export class VaultAsk {
         signal
       );
     }
-    let searching = 'Searching Runner Cloud on this runner';
+    let searching = 'Searching Runner on this runner';
     if (entered.folder) searching = `Searching ${entered.folder.split('/').pop()}`;
     else if (this.vault.storeName === 'vault') searching = 'Searching your vault on this runner';
     feed.step(searching);

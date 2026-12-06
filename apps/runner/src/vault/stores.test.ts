@@ -25,7 +25,7 @@ import { RUNNER_CLOUD_KEY_FILE } from './runnerCloudKey';
 import { RunnerVault } from './service';
 
 // The runner's two stores (.specs/runner-vault.md "Two stores") as the daemon
-// holds them: the Vault and Runner Cloud, each its own database process and
+// holds them: the Vault and Runner, each its own database process and
 // files folder, one API. A row lands in the store named, a list and a search
 // with none answer from both with each row tagged, and Ask reads the Vault
 // with Local AI only.
@@ -55,7 +55,7 @@ const engines: AskEngines = {
   },
   cli: async (_engine, _prompt, mcp) => {
     cliTurns.push(mcp.tools);
-    return '<p>From Runner Cloud.</p>';
+    return '<p>From Runner.</p>';
   }
 };
 const categorizeEngines: CategorizeEngines = {
@@ -122,7 +122,7 @@ describe('a runner with only its Vault', () => {
     assert.deepEqual(models.cli, ['claude', 'codex']);
     await assert.rejects(
       call('vaultAsk', { engine: 'claude', question: 'refund?', store: 'runner' }),
-      /no Runner Cloud yet, so Claude and Codex have nothing to read/
+      /no Runner yet, so Claude and Codex have nothing to read/
     );
     // A read does not make it.
     assert.deepEqual(await call('vaultFiles', { store: 'runner' }), { files: [], more: false });
@@ -131,7 +131,7 @@ describe('a runner with only its Vault', () => {
     assert.equal(status.runnerStorage, null);
   });
 
-  it('shows OneDrive as not connected without making Runner Cloud', async () => {
+  it('shows OneDrive as not connected without making Runner', async () => {
     const state = await call('vaultOneDrive', { op: 'status' });
     assert.equal(state.connected, false);
     assert.deepEqual(state.folders, []);
@@ -186,7 +186,7 @@ describe('a runner with both stores', () => {
       runnerOnly.files.map((f) => [f.id, f.store]),
       [[inRunner.id, 'runner']]
     );
-    // The Vault's file is not in Runner Cloud's folder.
+    // The Vault's file is not in Runner's folder.
     const runnerObjects = fs.readdirSync(storePaths(runnerDir, 'runner').objects);
     const vaultObjects = fs.readdirSync(storePaths(runnerDir, 'vault').objects);
     assert.equal(runnerObjects.filter((f) => !f.endsWith('.json')).length, 1);
@@ -223,7 +223,7 @@ describe('a runner with both stores', () => {
     assert.deepEqual(runnerHits.hits.map((h) => h.id), [inRunner.id]);
   });
 
-  it('counts Runner Cloud beside the Vault, and Ask knows it is there', async () => {
+  it('counts Runner beside the Vault, and Ask knows it is there', async () => {
     const status = (await call('vaultStatus', {})) as RunnerVaultStatus;
     assert.equal(status.files, 2);
     assert.deepEqual(status.runnerStorage, { files: 1, bytes: 24 });
@@ -240,11 +240,11 @@ describe('a runner with both stores', () => {
     assert.deepEqual(await call('vaultDelete', { uploadIds: [extra.id] }), { deleted: 1, kept: 0 });
   });
 
-  it('lets Claude and Codex ask about Runner Cloud, never the Vault', async () => {
+  it('lets Claude and Codex ask about Runner, never the Vault', async () => {
     for (const engine of ['claude', 'codex']) {
       const state = await askUntilDone({ engine, question: 'policy?', store: 'runner' });
       assert.equal(state.error, null);
-      assert.equal(state.text, '<p>From Runner Cloud.</p>');
+      assert.equal(state.text, '<p>From Runner.</p>');
     }
     assert.equal(cliTurns.length, 2);
     await assert.rejects(
@@ -309,19 +309,19 @@ describe('a runner with both stores', () => {
     );
   });
 
-  it('keeps out of Runner Cloud anyone the Vault keeps out', async () => {
+  it('keeps out of Runner anyone the Vault keeps out', async () => {
     await assert.rejects(call('vaultFiles', { store: 'runner' }, STRANGER), /not shared with you/);
   });
 });
 
 describe('who the owner lets in', () => {
-  // Runner Cloud only, never the Vault (.specs/vault.md rule 2).
-  it('reaches Runner Cloud only, with no store named or with one', async () => {
+  // Runner only, never the Vault (.specs/vault.md rule 2).
+  it('reaches Runner only, with no store named or with one', async () => {
     const vaultFile = (await call('vaultFiles', { store: 'vault' })).files[0];
     assert.ok(vaultFile);
     const status = await call('vaultShareSet', { memberId: '3', shared: true });
     // The whole status, as a status read gives it: the Vault's counts, and
-    // who is let into Runner Cloud.
+    // who is let into Runner.
     assert.deepEqual(status.members, ['3']);
     assert.ok(status.runnerStorage);
     assert.deepEqual(daemon.members(), ['3']);
@@ -350,7 +350,7 @@ describe('who the owner lets in', () => {
     }
     await assert.rejects(call('vaultDownload', { uploadId: vaultFile.id }, STRANGER), /not in this vault/);
 
-    // A member's file with no store named lands in Runner Cloud.
+    // A member's file with no store named lands in Runner.
     const bytes = Buffer.from('from a friend');
     const { ticket } = await call(
       'vaultUploadStart',
@@ -377,7 +377,7 @@ describe('who the owner lets in', () => {
   });
 });
 
-describe('a runner from before Runner Cloud was encrypted and the Vault owner only', () => {
+describe('a runner from before Runner was encrypted and the Vault owner only', () => {
   const oldDir = fs.mkdtempSync(path.join(os.tmpdir(), 'runner-stores-old-'));
   const engineDir = path.join(oldDir, 'parts', 'vault', 'engine');
   const runnerRoot = path.join(oldDir, 'parts', 'runner-storage');
@@ -406,7 +406,7 @@ describe('a runner from before Runner Cloud was encrypted and the Vault owner on
       }
     ]);
     await vaultDb.close();
-    // Runner Cloud in the clear, with one file.
+    // Runner in the clear, with one file.
     const plainDb = await openVaultDb({ dataDir: storePaths(oldDir, 'runner').db, engineDir });
     const plain = new RunnerVault(
       plainDb,
@@ -437,7 +437,7 @@ describe('a runner from before Runner Cloud was encrypted and the Vault owner on
     fs.rmSync(oldDir, { recursive: true, force: true });
   });
 
-  it('encrypts Runner Cloud in place on the first start, under a key the runner keeps', async () => {
+  it('encrypts Runner in place on the first start, under a key the runner keeps', async () => {
     assert.ok(fs.existsSync(path.join(runnerRoot, 'keys.json')));
     assert.equal(fs.existsSync(path.join(runnerRoot, 'db')), false);
     assert.equal(bytesUnder(runnerRoot).includes(Buffer.from('OLD-CLOUD-MARKER')), false);
@@ -453,12 +453,12 @@ describe('a runner from before Runner Cloud was encrypted and the Vault owner on
     assert.equal(Buffer.from(read.content, 'base64').toString(), 'OLD-CLOUD-MARKER in the clear');
   });
 
-  it('moves who was let in out of the Vault, into Runner Cloud', async () => {
+  it('moves who was let in out of the Vault, into Runner', async () => {
     assert.deepEqual(old.members(), ['3']);
     assert.deepEqual(reported.at(-1), ['3']);
     const status = (await old.handle('vaultStatus', {}, OWNER)) as RunnerVaultStatus;
     assert.deepEqual(status.members, ['3']);
-    // They read Runner Cloud, and the Vault refuses them.
+    // They read Runner, and the Vault refuses them.
     const theirs = (await old.handle('vaultFiles', {}, STRANGER)) as BoardAgentActionMap['vaultFiles']['result'];
     assert.deepEqual(theirs.files.map((f) => f.store), ['runner']);
     await assert.rejects(old.handle('vaultFiles', { store: 'vault' }, STRANGER), /a Vault is never shared/);
@@ -470,7 +470,7 @@ describe('a runner from before Runner Cloud was encrypted and the Vault owner on
     } finally {
       await vaultDb.close();
     }
-    // A restart reads the list from Runner Cloud, sealed.
+    // A restart reads the list from Runner, sealed.
     reported = [];
     old = createDaemonVault(oldDir, '1', (members) => reported.push(members), embedder, engines, categorizeEngines);
     await old.load();

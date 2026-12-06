@@ -108,6 +108,7 @@ const CHAT_COLUMNS = '"id", "title", "engine", "model", "error", "stopped", "fol
 export const modelTitle = (engine: RunnerAskEngine, model: string | null): string => {
   if (engine === 'claude') return 'Claude';
   if (engine === 'codex') return 'Codex';
+  if (engine === 'grok') return 'Grok';
   return LOCAL_AI_MODELS.find((m) => m.id === model)?.title ?? model ?? 'Local AI';
 };
 

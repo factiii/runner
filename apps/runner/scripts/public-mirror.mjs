@@ -223,6 +223,9 @@ function writeWorkspace(out, version, files) {
     version,
     private: true,
     packageManager: readJson('package.json').packageManager,
+    // The monorepo's overrides, so the mirror resolves the versions the
+    // release tarball was built with (1.5.0: engine.io-client>ws).
+    pnpm: { overrides: readJson('package.json').pnpm.overrides },
     scripts: {
       build: 'pnpm --filter @factiii/runner build',
       'build:check': 'node apps/runner/scripts/reproducible-build.mjs apps/runner --out SHA256SUMS',
@@ -252,7 +255,7 @@ merged here; please open an issue instead.
 
 - License: MIT, see [LICENSE](LICENSE)
 - What the runner can do, and how you control it: [DISCLOSURE](apps/runner/DISCLOSURE)
-- What the Vault and Runner Cloud keep, who reads them, and how to report a problem: [SECURITY](SECURITY.md)
+- What the Vault and Runner keep, who reads them, and how to report a problem: [SECURITY](SECURITY.md)
   (the code: \`shared/vault-core\`)
 - Build: \`pnpm install --frozen-lockfile && pnpm build\` (output in \`apps/runner/dist\`).
   \`pnpm-lock.yaml\` pins every package to the version the release was built with.

@@ -99,6 +99,17 @@ export const PARTS: PartDef[] = [
     memoryMb: 300
   },
   {
+    id: 'grok',
+    title: 'Grok',
+    description: 'xAI Grok Build, for card AI and terminals.',
+    // One binary from xAI's installer; no Node.
+    requires: ['grok'],
+    diskMb: 300,
+    memoryMb: 300,
+    // Newer than the flat list: an app from before Grok would not know it.
+    moduleOnly: true
+  },
+  {
     id: 'secrets',
     title: 'Secrets',
     description: 'An encrypted store for deploy keys, used by jobs.',
@@ -140,7 +151,7 @@ export const PARTS: PartDef[] = [
     id: 'vault',
     title: 'Vault',
     description:
-      'Keeps your files on this machine, searchable from your devices. They reach your devices over the direct link only, never through the Cloud.',
+      'Keeps your files on this machine, searchable from your devices. They reach your devices over the direct link only, never through Factiii.',
     requires: ['vault-engine', 'vault-embedder'],
     // Vault storage and Vault search together (below).
     diskMb: 70 + VAULT_SEARCH_SIZE.diskMb,
@@ -152,7 +163,7 @@ export const PARTS: PartDef[] = [
     id: 'vault-storage',
     title: 'Vault storage',
     description:
-      'Keeps your files on this machine, for your devices. They reach your devices over the direct link only, never through the Cloud.',
+      'Keeps your files on this machine, for your devices. They reach your devices over the direct link only, never through Factiii.',
     requires: ['vault-engine'],
     // The engine (23 MB) and an empty database (39 MB), before any file.
     diskMb: 65,
@@ -202,13 +213,13 @@ export const MODULES: ModuleDef[] = [
     id: 'coding',
     title: 'Coding',
     description: 'Terminals, boards and coding agents, with the tools their jobs use.',
-    parts: ['terminals', 'claude', 'codex', 'secrets', 'simulator']
+    parts: ['terminals', 'claude', 'codex', 'grok', 'secrets', 'simulator']
   },
   {
     id: 'private-vault',
-    title: 'Runner Cloud and Vault for Oakbox',
+    title: 'Runner and Vault for Oakbox',
     description:
-      'Your files, kept and searched on this machine, never in the Cloud.',
+      'Your files, kept and searched on this machine, never in Factiii.',
     parts: ['vault-storage', 'vault-search']
   },
   {

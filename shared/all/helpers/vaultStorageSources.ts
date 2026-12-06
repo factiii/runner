@@ -10,7 +10,7 @@ export const STORAGE_SOURCES_NOTE =
 export const PRIMARY_STORAGE_NOTE =
   'The same file in Oakbox and OneDrive is kept once, here.';
 
-/** The row for R2, which needs no connection: Cloud Storage, as every app
+/** The row for R2, which needs no connection: Factiii Storage, as every app
  *  names it. */
 export const OAKBOX_STORAGE_LABEL = CLOUD_STORAGE_LABEL;
 
@@ -24,7 +24,7 @@ export const primaryFolderNote = (folder: string, subfolder: string): string =>
 /** The OneDrive row under "New files go to", before it is picked. */
 export const ONEDRIVE_PRIMARY_NOTE = 'Into an Oakbox folder in your OneDrive.';
 
-/** The heading over the Cloud Storage / OneDrive choice. */
+/** The heading over Factiii Storage / OneDrive choice. */
 export const PRIMARY_STORAGE_TITLE = 'New files go to';
 
 export const UNSYNC_PROMPT = {
@@ -44,23 +44,17 @@ export const ONEDRIVE_RECONNECT_LABEL = 'Sign in again';
 
 /** Account › Backend's OneDrive card inside Factiii: what it connects to. */
 export const ONEDRIVE_BACKEND_NOTE =
-  'Brings OneDrive folders into Cloud to search and ask about. Files stay in your drive; the text Oakbox reads from them is kept on our servers. Runner Cloud and the Vault do not use this connection.';
+  'Brings OneDrive folders into Factiii to search and ask about. Files stay in your drive; the text Oakbox reads from them is kept on our servers. Runner and the Vault do not use this connection.';
 
-/** The same card in Runner mode, where Oakbox reads nothing from Cloud. */
+/** The same card in Runner mode, where Oakbox reads nothing from Factiii. */
 export const ONEDRIVE_RUNNER_NOTE =
-  'This connection brings files into Cloud, which Runner mode does not read. Choose Cloud above to connect or manage it. A OneDrive already connected stays connected. To bring OneDrive into Runner Cloud, connect it under your computer above.';
+  'This connection brings files into Factiii, which Runner mode does not read. Choose Factiii above to connect or manage it. A OneDrive already connected stays connected. To bring OneDrive into Runner, connect it under your computer above.';
 
 /** OneDrive on the person's own runner (.specs/runner-vault.md "OneDrive on
  *  the runner"): the card under the chosen computer. */
-export const RUNNER_ONEDRIVE_TITLE = 'OneDrive in Runner Cloud';
+export const RUNNER_ONEDRIVE_TITLE = 'OneDrive in Runner';
 export const RUNNER_ONEDRIVE_NOTE =
-  'Brings OneDrive folders into Runner Cloud on this computer. The computer signs in to Microsoft itself and can only read your drive. Files stay in OneDrive; what is read from them stays on this computer.';
-export const RUNNER_ONEDRIVE_NOT_SET_UP =
-  'OneDrive on your own computer is not available right now.';
-export const RUNNER_ONEDRIVE_CODE_NOTE =
-  'Your code is copied. Paste it at Microsoft to let this computer read your OneDrive. This page updates when you are done.';
-/** The sign-in button: it copies the code again, then opens Microsoft. */
-export const RUNNER_ONEDRIVE_OPEN_LABEL = 'Copy code and open Microsoft';
+  'Brings OneDrive folders into Runner on this computer. It uses the OneDrive you connect on your account, and can only read your drive. Files stay in OneDrive; what is read from them stays on this computer.';
 /** A folder inside one already synced (.specs/oakbox-stores.md → Nested
  *  folders): its files are kept with the outer one, so it is not synced on
  *  its own. The picker says so; the sync refuses it with the same words. */
@@ -74,7 +68,7 @@ export const oneDriveInsideSynced = (outer: string): string =>
   `This folder is inside ${outer}, which is already synced, so its files are kept up to date with ${outer}.`;
 export const RUNNER_UNSYNC_PROMPT = {
   title: 'Remove this folder?',
-  body: 'Its files leave Runner Cloud, with what was read from them. Nothing is deleted from your OneDrive, and syncing it again brings them back.',
+  body: 'Its files leave Runner, with what was read from them. Nothing is deleted from your OneDrive, and syncing it again brings them back.',
   confirmLabel: 'Remove'
 };
 

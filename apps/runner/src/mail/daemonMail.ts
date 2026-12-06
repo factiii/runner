@@ -118,7 +118,7 @@ function loadMailKey(dir: string): { publicKey: string; sign: (text: string) => 
 }
 
 /** Someone who comes only to deliver mail: no board level, not let into
- *  Runner Cloud. `hasOther` is the daemon's answer for those two. */
+ *  Runner. `hasOther` is the daemon's answer for those two. */
 export const isMailOnly = (scope: VouchedScope, hasOther: boolean): boolean =>
   scope.role === 'member' && scope.mail === true && !hasOther;
 

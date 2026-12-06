@@ -7,9 +7,11 @@ import path from 'node:path';
 import { describe, it } from 'node:test';
 
 import {
-  type CodexSyncState,
+  type AuthSyncState,
+  CODEX_AUTH,
+  GROK_AUTH,
   pushSpaceTokens,
-  syncCodexAuth,
+  syncAuth,
   tokenEnvFile,
   type VmExec
 } from './tokens';
@@ -56,7 +58,7 @@ describe('pushSpaceTokens', () => {
   });
 });
 
-describe('syncCodexAuth', () => {
+describe('syncAuth', () => {
   const auth = (access: string, refreshed: string) =>
     JSON.stringify({ tokens: { access_token: access }, last_refresh: refreshed });
 
@@ -85,19 +87,19 @@ describe('syncCodexAuth', () => {
   it('pushes the Mac’s sign-in into an empty VM, then calls them the same', async () => {
     const hostPath = await hostFile(auth('a', '2026-11-01T00:00:00Z'));
     const vm = fakeVm(null);
-    const state: CodexSyncState = { lastHash: null };
-    assert.equal(await syncCodexAuth({ exec: vm.exec, hostPath, vmPath: '/v/auth.json', state }), 'pushed');
+    const state: AuthSyncState = { lastHash: null };
+    assert.equal(await syncAuth({ exec: vm.exec, format: CODEX_AUTH, hostPath, vmPath: '/v/auth.json', state }), 'pushed');
     assert.equal(vm.state.file, auth('a', '2026-11-01T00:00:00Z'));
-    assert.equal(await syncCodexAuth({ exec: vm.exec, hostPath, vmPath: '/v/auth.json', state }), 'same');
+    assert.equal(await syncAuth({ exec: vm.exec, format: CODEX_AUTH, hostPath, vmPath: '/v/auth.json', state }), 'same');
   });
 
   it('copies a refresh made in the VM back to the Mac, 0600', async () => {
     const hostPath = await hostFile(auth('a', '2026-11-01T00:00:00Z'));
     const vm = fakeVm(null);
-    const state: CodexSyncState = { lastHash: null };
-    await syncCodexAuth({ exec: vm.exec, hostPath, vmPath: '/v', state });
+    const state: AuthSyncState = { lastHash: null };
+    await syncAuth({ exec: vm.exec, format: CODEX_AUTH, hostPath, vmPath: '/v', state });
     vm.state.file = auth('b', '2026-11-02T00:00:00Z');
-    assert.equal(await syncCodexAuth({ exec: vm.exec, hostPath, vmPath: '/v', state }), 'pulled');
+    assert.equal(await syncAuth({ exec: vm.exec, format: CODEX_AUTH, hostPath, vmPath: '/v', state }), 'pulled');
     assert.equal(await fs.readFile(hostPath, 'utf-8'), auth('b', '2026-11-02T00:00:00Z'));
     assert.equal((await fs.stat(hostPath)).mode & 0o777, 0o600);
   });
@@ -105,21 +107,21 @@ describe('syncCodexAuth', () => {
   it('pushes a new Mac sign-in over the VM’s unchanged copy', async () => {
     const hostPath = await hostFile(auth('a', '2026-11-01T00:00:00Z'));
     const vm = fakeVm(null);
-    const state: CodexSyncState = { lastHash: null };
-    await syncCodexAuth({ exec: vm.exec, hostPath, vmPath: '/v', state });
+    const state: AuthSyncState = { lastHash: null };
+    await syncAuth({ exec: vm.exec, format: CODEX_AUTH, hostPath, vmPath: '/v', state });
     await fs.writeFile(hostPath, auth('c', '2026-11-03T00:00:00Z'));
-    assert.equal(await syncCodexAuth({ exec: vm.exec, hostPath, vmPath: '/v', state }), 'pushed');
+    assert.equal(await syncAuth({ exec: vm.exec, format: CODEX_AUTH, hostPath, vmPath: '/v', state }), 'pushed');
     assert.equal(vm.state.file, auth('c', '2026-11-03T00:00:00Z'));
   });
 
   it('when both changed, keeps the later refresh', async () => {
     const hostPath = await hostFile(auth('a', '2026-11-01T00:00:00Z'));
     const vm = fakeVm(null);
-    const state: CodexSyncState = { lastHash: null };
-    await syncCodexAuth({ exec: vm.exec, hostPath, vmPath: '/v', state });
+    const state: AuthSyncState = { lastHash: null };
+    await syncAuth({ exec: vm.exec, format: CODEX_AUTH, hostPath, vmPath: '/v', state });
     await fs.writeFile(hostPath, auth('host', '2026-11-05T00:00:00Z'));
     vm.state.file = auth('vm', '2026-11-04T00:00:00Z');
-    assert.equal(await syncCodexAuth({ exec: vm.exec, hostPath, vmPath: '/v', state }), 'pushed');
+    assert.equal(await syncAuth({ exec: vm.exec, format: CODEX_AUTH, hostPath, vmPath: '/v', state }), 'pushed');
     assert.equal(vm.state.file, auth('host', '2026-11-05T00:00:00Z'));
   });
 
@@ -127,10 +129,39 @@ describe('syncCodexAuth', () => {
     const good = auth('a', '2026-11-01T00:00:00Z');
     const hostPath = await hostFile(good);
     const vm = fakeVm(null);
-    const state: CodexSyncState = { lastHash: null };
-    await syncCodexAuth({ exec: vm.exec, hostPath, vmPath: '/v', state });
+    const state: AuthSyncState = { lastHash: null };
+    await syncAuth({ exec: vm.exec, format: CODEX_AUTH, hostPath, vmPath: '/v', state });
     vm.state.file = '{"half":';
-    await syncCodexAuth({ exec: vm.exec, hostPath, vmPath: '/v', state });
+    await syncAuth({ exec: vm.exec, format: CODEX_AUTH, hostPath, vmPath: '/v', state });
     assert.equal(await fs.readFile(hostPath, 'utf-8'), good);
+  });
+
+  describe('Grok', () => {
+    const grok = (key: string, expires: string) =>
+      JSON.stringify({ 'cursor::session': { key, refresh_token: `r-${key}`, expires_at: expires } });
+
+    it('when both changed, keeps the one that expires later', async () => {
+      const hostPath = await hostFile(grok('a', '2026-11-01T00:00:00Z'));
+      const vm = fakeVm(null);
+      const state: AuthSyncState = { lastHash: null };
+      assert.equal(await syncAuth({ exec: vm.exec, format: GROK_AUTH, hostPath, vmPath: '/v', state }), 'pushed');
+      await fs.writeFile(hostPath, grok('host', '2026-11-02T00:00:00Z'));
+      vm.state.file = grok('vm', '2026-11-03T00:00:00Z');
+      assert.equal(await syncAuth({ exec: vm.exec, format: GROK_AUTH, hostPath, vmPath: '/v', state }), 'pulled');
+      assert.equal(await fs.readFile(hostPath, 'utf-8'), grok('vm', '2026-11-03T00:00:00Z'));
+    });
+
+    it('never copies back a signed-out file, nor a Codex-shaped one', async () => {
+      const good = grok('a', '2026-11-01T00:00:00Z');
+      const hostPath = await hostFile(good);
+      const vm = fakeVm(null);
+      const state: AuthSyncState = { lastHash: null };
+      await syncAuth({ exec: vm.exec, format: GROK_AUTH, hostPath, vmPath: '/v', state });
+      for (const bad of ['{}', auth('x', '2026-12-01T00:00:00Z')]) {
+        vm.state.file = bad;
+        await syncAuth({ exec: vm.exec, format: GROK_AUTH, hostPath, vmPath: '/v', state });
+        assert.equal(await fs.readFile(hostPath, 'utf-8'), good);
+      }
+    });
   });
 });

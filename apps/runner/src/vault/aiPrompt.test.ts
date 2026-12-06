@@ -169,7 +169,7 @@ describe('aiPrompt with images', () => {
 
   it('says which engines read them', async () => {
     assert.deepEqual(await aiPromptInfo(engines(), {}), {
-      images: { claude: true, codex: true, ollama: false }
+      images: { claude: true, codex: true, grok: true, ollama: false }
     });
     const e = engines({ ollamaModels: async () => ['llama3.2:3b', 'llava:7b'] });
     assert.equal((await aiPromptInfo(e, { model: 'llava:7b' })).images.ollama, true);

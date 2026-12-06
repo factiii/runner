@@ -16,6 +16,7 @@ import {
   invalidatePathCache,
   NPM_PREFIX
 } from './host-env';
+import { PROVIDERS } from './providers';
 
 // Harness dependencies only: what must exist before any agent can run. What
 // the WORK needs is the repo's business (check-environment.sh, fixEnvironment).
@@ -96,6 +97,8 @@ const TOOLS: Tool[] = [
   }
 ];
 
+const GROK_INSTALL = 'curl -fsSL https://x.ai/cli/unified/install.sh | bash';
+
 // A provider CLI past Claude. Initialize adds it for a board whose provider
 // it is, and its sign-in installs it first, so nobody installs it by hand.
 const CODEX_NPM = '@openai/codex@~0.144.1';
@@ -119,6 +122,19 @@ const PROVIDER_TOOLS: Tool[] = [
       sizeMb: 60,
       minutes: 1
     }
+  },
+  {
+    bin: 'grok',
+    // xAI ships Grok Build only through its own script, no npm or Homebrew.
+    // It installs into $GROK_HOME (the runner's, agent-homes.ts) and links
+    // ~/.local/bin/grok, one of host-env.ts EXTRA_BIN_DIRS.
+    script: {
+      install: GROK_INSTALL,
+      uninstall: 'rm -f "$HOME/.local/bin/grok" "$HOME/.local/bin/agent"',
+      summary: 'xAI’s installer (x.ai/cli)',
+      supported: () => process.platform !== 'win32'
+    },
+    official: { command: GROK_INSTALL, sizeMb: 120, minutes: 1 }
   }
 ];
 
@@ -204,7 +220,12 @@ const EXTRA_TOOLS: Tool[] = [
   // packages the free build as ffmpeg-free.
   {
     bin: 'ffmpeg',
-    pkg: { brew: 'ffmpeg', apt: 'ffmpeg', dnf: 'ffmpeg-free', pacman: 'ffmpeg' }
+    pkg: {
+      brew: 'ffmpeg',
+      apt: 'ffmpeg',
+      dnf: 'ffmpeg-free',
+      pacman: 'ffmpeg'
+    }
   }
 ];
 
@@ -474,6 +495,14 @@ export const ENVIRONMENT_TOOLS: {
     minimum: 'ai'
   },
   {
+    bin: 'grok',
+    title: 'grok CLI',
+    feature: 'card-ai',
+    purpose: 'card AI with Grok (its sign-in installs it)',
+    required: false,
+    minimum: 'ai'
+  },
+  {
     bin: 'sops',
     title: 'sops',
     feature: 'secrets',
@@ -521,7 +550,7 @@ export const ENVIRONMENT_TOOLS: {
 /** The AI CLIs "Connect your AI" offers, Claude Code first (the default). */
 export type SetupAi = DesktopSetupAi;
 
-export const SETUP_AIS: readonly SetupAi[] = ['claude', 'codex'];
+export const SETUP_AIS: readonly SetupAi[] = ['claude', 'codex', 'grok'];
 
 /** One tool as Factiii Desktop's "Set up this computer" reads the doctor's
  *  table: whether it is part of the minimum, and the files the app carries
@@ -563,13 +592,8 @@ export function aiInstaller(ai: SetupAi): {
   const tool = ALL_TOOLS.find((t) => t.bin === ai);
   const row = ENVIRONMENT_TOOLS.find((r) => r.bin === ai);
   if (!tool?.official || !row) throw new Error(`No installer for ${ai}.`);
-  return { bin: ai, title: AI_TITLES[ai], ...tool.official };
+  return { bin: ai, title: PROVIDERS[ai].label, ...tool.official };
 }
-
-const AI_TITLES: Record<SetupAi, string> = {
-  claude: 'Claude Code',
-  codex: 'Codex'
-};
 
 /** Factiii Desktop installs this tool, so the core runner does not: the
  *  minimum, what the app carries, and the AI CLIs. The doctor prints the

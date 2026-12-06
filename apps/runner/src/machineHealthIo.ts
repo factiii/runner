@@ -93,7 +93,7 @@ function levelsIo(run: Run): HealthIo {
       { use: 'Vault', dir: vaultPaths(CONFIG_DIR).objects },
       // Once it has a file (vault/daemonVault.ts makes it on the first).
       ...(fs.existsSync(storePaths(CONFIG_DIR, 'runner').objects)
-        ? [{ use: 'Runner Cloud', dir: storePaths(CONFIG_DIR, 'runner').objects }]
+        ? [{ use: 'Runner', dir: storePaths(CONFIG_DIR, 'runner').objects }]
         : []),
       { use: 'Ollama models', dir: ollamaModelsDir() }
     ],
@@ -276,7 +276,7 @@ export function cleanupIo(run: Run, model: LocalAiModelIo): CleanupIo {
       vaultPaths(CONFIG_DIR).db,
       vaultPaths(CONFIG_DIR).objects,
       vaultPaths(CONFIG_DIR).engine,
-      // Runner Cloud, the runner's second store (vault/engine.ts).
+      // Runner, the runner's second store (vault/engine.ts).
       storePaths(CONFIG_DIR, 'runner').db,
       storePaths(CONFIG_DIR, 'runner').objects,
       embedderPaths(CONFIG_DIR).root,

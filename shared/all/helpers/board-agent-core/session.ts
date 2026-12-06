@@ -7,6 +7,7 @@ import type {
   CardAISessionSummary as SessionSummary,
   CardAITodo,
   CodexAccess,
+  DeviceLoginCli,
   ExposedPort,
   GitConnectionChoice,
   RunnerActivity,
@@ -172,8 +173,14 @@ export interface AgentEventSink {
     status: 'complete' | 'error';
     message?: string;
   }): void;
-  /** One-click Codex sign-in outcome (see codex-login.ts). */
+  /** One-click Codex sign-in outcome, for apps that predate device-auth. */
   emitCodexAuth(payload: {
+    status: 'complete' | 'error';
+    message?: string;
+  }): void;
+  /** Device sign-in outcome for Codex or Grok (see device-login.ts). */
+  emitDeviceAuth(payload: {
+    cli: DeviceLoginCli;
     status: 'complete' | 'error';
     message?: string;
   }): void;
@@ -447,6 +454,10 @@ export function createEventSink(
 
     emitCodexAuth(payload): void {
       send(channel('codex-auth'), payload);
+    },
+
+    emitDeviceAuth(payload): void {
+      send(channel('device-auth'), payload);
     },
 
     emitGithubAuth(payload): void {

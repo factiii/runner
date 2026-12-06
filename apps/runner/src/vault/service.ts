@@ -86,8 +86,8 @@ import type { RunnerVaultRouter } from './vaultRouter';
 //
 // One class, two stores (.specs/runner-vault.md "Two stores"): the daemon
 // makes one RunnerVault on the Vault's database and folder, and one on Runner
-// Cloud's, the same code on its own paths (`storeName`). Every row it
-// answers carries its store. Who is let in is kept in Runner Cloud's share
+// Factiii's, the same code on its own paths (`storeName`). Every row it
+// answers carries its store. Who is let in is kept in Runner's share
 // table; the Vault is the owner's only (.specs/vault.md rule 2), so its
 // members are always none and it refuses to let anyone in.
 
@@ -137,7 +137,7 @@ export type RunnerVaultOptions = {
   runTool?: RunTool;
   /** Registers a recording's save in the runner's Activity. */
   startJob?: StartJob;
-  /** OneDrive folders synced into this store (oneDrive.ts). Runner Cloud's
+  /** OneDrive folders synced into this store (oneDrive.ts). Runner's
    *  only: the Vault's files never leave the runner. */
   oneDrive?: RunnerOneDrive;
 };
@@ -177,7 +177,7 @@ export function diskFreeBytes(dir: string): number | null {
 
 /** The owner asked to let someone into the Vault. */
 export const VAULT_SHARE_REFUSED =
-  'Your Vault is never shared. Let people into Runner Cloud instead.';
+  'Your Vault is never shared. Let people into Runner instead.';
 
 /** Where `files` starts after: a row of another store, by its time and id. */
 export type FilesCursor = { at: string; id: string };
@@ -360,7 +360,7 @@ export class RunnerVault {
 
   /** The ids in this store's share table, as they are. The Vault's are
    *  left from before it was owner only: the daemon moves them to Runner
-   *  Cloud (daemonVault.ts `moveVaultShares`). */
+   *  Factiii (daemonVault.ts `moveVaultShares`). */
   async shareRows(): Promise<string[]> {
     const rows = await this.db.query<{ memberId: number }>(
       'SELECT "memberId" FROM "VaultShare" WHERE "ownerId" = $1 AND "status" = \'ACCEPTED\'',
@@ -1181,7 +1181,7 @@ export class RunnerVault {
 
   private async share(memberId: string, shared: boolean): Promise<RunnerVaultStatus> {
     if (memberId === this.ownerId) throw new Error('The owner already opens this vault.');
-    // Who is let in is kept in Runner Cloud (the daemon sends this there);
+    // Who is let in is kept in Runner (the daemon sends this there);
     // the Vault is never shared.
     if (this.storeName === 'vault') throw new Error(VAULT_SHARE_REFUSED);
     await this.db.batch([

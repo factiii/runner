@@ -1,6 +1,6 @@
 // The map of a session's past conversations, for the chat's /resume: every
-// conversation Claude Code or Codex recorded for the session's folder, read
-// from the CLIs' own session files and never written to.
+// conversation Claude Code, Codex or Grok recorded for the session's folder,
+// read from the CLIs' own session files and never written to.
 //
 // - Claude Code: `$CLAUDE_CONFIG_DIR/projects/<cwd slug>/<session id>.jsonl`,
 //   the same transcript the chat reads (chatTranscript.ts). Its `ai-title` /
@@ -10,6 +10,11 @@
 //   `session_meta` (id, start, cwd), which is how a folder's are found; the
 //   rest are `event_msg` (`user_message`, `agent_message`), `turn_context`
 //   (the model) and `response_item` rows.
+// - Grok: `$GROK_HOME/agent-host/sessions/<id>/`, one folder per
+//   conversation across every folder. Its `meta.json` holds the id, title,
+//   start and last update and the folders it works in (`workspacePaths`),
+//   and `grok-session-model` its model. What was said is in its database
+//   (grokTranscript.ts), which the map does not open.
 //
 // The runner never ships whole files: a script on the session's ExecTarget
 // sends each file's first timestamped lines and the few text lines nearest
@@ -22,7 +27,7 @@ import { parseTranscriptLine } from './chatTranscript';
 
 export type PastConversation = {
   provider: AgentProvider;
-  /** What `claude --resume` / `codex resume` takes. */
+  /** What `claude --resume` / `codex resume` / `grok --resume` takes. */
   id: string;
   /** The CLI's own title for it, else what was asked last. */
   title: string;
@@ -62,14 +67,17 @@ const TEXT_MAX = 200;
 const RECORD_SEP = '\u001e';
 const PART_SEP = '\u001d';
 
-// $1 Claude home, $2 Codex home, $3 cwd, $4 how many per CLI. For each file:
+// $1 Claude home, $2 Codex home, $3 cwd, $4 how many per CLI, $5 Grok home.
+// For each file:
 // RS provider TAB path TAB mtime, its first timestamped lines, GS, then the
 // last few lines from near its end matching emit's $5 (titles, the model:
 // Claude repeats its title lines all through a file, so they get their own
 // few), then the last text lines, matching $3 and not $4 (Claude's tool
 // results carry text too). Codex files are matched on the cwd their first
 // line records. Claude writes a user row's `type` ahead of its message and
-// an assistant row's after it, so the text pattern takes either order.
+// an assistant row's after it, so the text pattern takes either order. A Grok
+// conversation is its meta.json (matched on the folder as text), GS, and its
+// model.
 const LIST_SCRIPT = [
   'emit() {',
   `  printf '${RECORD_SEP}%s\\t%s\\t%s\\n' "$1" "$2" "$(date -r "$2" +%s 2>/dev/null || echo 0)"`,
@@ -91,6 +99,15 @@ const LIST_SCRIPT = [
   '    head -n 1 "$f" | grep -qF "\\"cwd\\":\\"$cwd\\"" && printf \'%s\\t%s\\n\' "$(date -r "$f" +%s 2>/dev/null || echo 0)" "$f"',
   '  done | sort -rn | head -n "$4" | cut -f2- | while IFS= read -r f; do',
   `    emit codex "$f" '"type":"(user_message|agent_message)"' '' '"type":"turn_context"'`,
+  '  done',
+  'fi',
+  'if [ -n "$5" ] && [ -d "$5/agent-host/sessions" ]; then',
+  '  for m in "$5"/agent-host/sessions/*/meta.json; do',
+  '    [ -f "$m" ] && grep -qF "\\"$cwd\\"" "$m" && printf \'%s\\t%s\\n\' "$(date -r "$m" +%s 2>/dev/null || echo 0)" "$m"',
+  '  done | sort -rn | head -n "$4" | while IFS="$(printf \'\\t\')" read -r t m; do',
+  `    printf '${RECORD_SEP}grok\\t%s\\t%s\\n' "$m" "$t"`,
+  `    cat "$m"; printf '\\n${PART_SEP}\\n'`,
+  '    cat "${m%/meta.json}/grok-session-model" 2>/dev/null; echo',
   '  done',
   'fi'
 ].join('\n');
@@ -237,7 +254,38 @@ export function summarizeCodex(
   };
 }
 
-/** The script's output, as conversations: newest first, both CLIs. */
+/** A Grok conversation from its meta.json (`head`) and model (`tail`), when
+ *  it works in `cwd`. Its title is Grok's own, made from the first prompt:
+ *  none, nothing was said in it. What was said last is not read (it is in
+ *  the conversation's database). */
+export function summarizeGrok(
+  head: string[],
+  tail: string[],
+  cwd: string
+): PastConversation | null {
+  const meta = parse(head[0] ?? '');
+  const id = str(meta?.sessionId);
+  if (!meta || !SESSION_ID_RE.test(id)) return null;
+  const paths = Array.isArray(meta.workspacePaths) ? meta.workspacePaths : [];
+  const title = oneLine(str(meta.title));
+  if (!paths.includes(cwd) || !title) return null;
+  const iso = (ms: unknown) =>
+    typeof ms === 'number' && ms > 0 ? new Date(ms).toISOString() : '';
+  const startedAt = iso(meta.createdAtMs);
+  const endedAt = iso(meta.updatedAtMs) || startedAt;
+  return {
+    provider: 'grok',
+    id,
+    title,
+    startedAt: startedAt || endedAt,
+    endedAt,
+    lastMessage: '',
+    lastRole: '',
+    model: (tail[0] ?? '').trim()
+  };
+}
+
+/** The script's output, as conversations: newest first, every CLI. */
 export function parseHistory(out: string, cwd: string): PastConversation[] {
   const found: PastConversation[] = [];
   for (const record of out.split(RECORD_SEP)) {
@@ -252,16 +300,16 @@ export function parseHistory(out: string, cwd: string): PastConversation[] {
     const tail = cut === -1 ? [] : lines(body.slice(cut + PART_SEP.length + 1));
     const mtime = Number(mtimeRaw) || 0;
     const name = path.slice(path.lastIndexOf('/') + 1);
-    const summary =
-      provider === 'codex'
-        ? summarizeCodex(path, head, tail, mtime, cwd)
-        : provider === 'claude'
-          ? summarizeClaude(name.replace(/\.jsonl$/, ''), head, tail, mtime)
-          : null;
+    let summary: PastConversation | null = null;
+    if (provider === 'codex') {
+      summary = summarizeCodex(path, head, tail, mtime, cwd);
+    } else if (provider === 'claude') {
+      summary = summarizeClaude(name.replace(/\.jsonl$/, ''), head, tail, mtime);
+    } else if (provider === 'grok') summary = summarizeGrok(head, tail, cwd);
     if (summary) found.push(summary);
   }
-  // One Codex conversation resumed many times is one file; Claude's are one
-  // file each too. Still, never list an id twice.
+  // One Codex conversation resumed many times is one file; Claude's and
+  // Grok's are one each too. Still, never list an id twice.
   const seen = new Set<string>();
   return found
     .sort((a, b) => b.endedAt.localeCompare(a.endedAt))
@@ -279,7 +327,13 @@ export function codexHome(target: ExecTarget): string {
   return env.CODEX_HOME || (env.HOME ? `${env.HOME}/.codex` : '');
 }
 
-/** Every conversation either CLI recorded for `cwd`, newest first. */
+/** The Grok home the runner's agents use ('' when there is none). */
+export function grokHome(target: ExecTarget): string {
+  const env = target.stateEnv();
+  return env.GROK_HOME || (env.HOME ? `${env.HOME}/.grok` : '');
+}
+
+/** Every conversation any CLI recorded for `cwd`, newest first. */
 export async function listConversations(
   target: ExecTarget,
   cwd: string
@@ -294,7 +348,8 @@ export async function listConversations(
       claudeHome(target),
       codexHome(target),
       cwd,
-      String(HISTORY_MAX)
+      String(HISTORY_MAX),
+      grokHome(target)
     ])
     .catch(() => '');
   return parseHistory(out, cwd);

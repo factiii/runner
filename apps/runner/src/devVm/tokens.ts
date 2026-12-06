@@ -12,6 +12,7 @@ import { shQuote, VM_TOKEN_DIR } from './ssh';
 //           written back.
 //   Codex   its auth.json, on the tmpfs Codex home. Codex refreshes it in
 //           place, so it is copied back to the Mac when it changes.
+//   Grok    the same, with its own auth.json on the tmpfs Grok home.
 // Pushed on every VM start and every session start (devVm.ts).
 
 /** Runs a remote command line in the VM as `user`, with `input` on stdin. */
@@ -64,51 +65,74 @@ export async function pushSpaceTokens(
 
 const hash = (text: string) => createHash('sha256').update(text).digest('hex');
 
-/** An auth.json worth keeping: JSON with a tokens object. Anything else (a
- *  half-written file, a signed-out Codex) is never copied back over the
- *  Mac's sign-in. */
-function usableCodexAuth(text: string): boolean {
+/** How to read one CLI's auth.json: whether it is worth keeping (anything
+ *  else, a half-written file or a signed-out CLI, is never copied back over
+ *  the Mac's sign-in), and when it was last refreshed. */
+export type AuthFormat = {
+  name: string;
+  usable: (auth: Record<string, unknown>) => boolean;
+  refreshedAt: (auth: Record<string, unknown>) => unknown;
+};
+
+const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null;
+
+/** Codex: `{ tokens: {...}, last_refresh: "<ISO time>" }`. */
+export const CODEX_AUTH: AuthFormat = {
+  name: 'Codex',
+  usable: (auth) => isObject(auth.tokens),
+  refreshedAt: (auth) => auth.last_refresh
+};
+
+/** Grok: `{ "<provider>::session": { refresh_token, expires_at: "<ISO time>", ... } }`
+ *  (grok 2.0.13). A refresh moves expires_at later. */
+const grokSession = (auth: Record<string, unknown>) =>
+  Object.values(auth).find((v): v is Record<string, unknown> => isObject(v) && typeof v.refresh_token === 'string');
+export const GROK_AUTH: AuthFormat = {
+  name: 'Grok',
+  usable: (auth) => grokSession(auth) !== undefined,
+  refreshedAt: (auth) => grokSession(auth)?.expires_at
+};
+
+function parseAuth(text: string): Record<string, unknown> | null {
   try {
     const parsed: unknown = JSON.parse(text);
-    return (
-      typeof parsed === 'object' &&
-      parsed !== null &&
-      typeof (parsed as { tokens?: unknown }).tokens === 'object' &&
-      (parsed as { tokens?: unknown }).tokens !== null
-    );
+    return isObject(parsed) ? parsed : null;
   } catch {
-    return false;
+    return null;
   }
 }
 
-function lastRefresh(text: string): number {
-  try {
-    const value = (JSON.parse(text) as { last_refresh?: unknown }).last_refresh;
-    return typeof value === 'string' ? Date.parse(value) || 0 : 0;
-  } catch {
-    return 0;
-  }
+function usableAuth(format: AuthFormat, text: string): boolean {
+  const auth = parseAuth(text);
+  return auth !== null && format.usable(auth);
+}
+
+function lastRefresh(format: AuthFormat, text: string): number {
+  const auth = parseAuth(text);
+  const value = auth && format.refreshedAt(auth);
+  return typeof value === 'string' ? Date.parse(value) || 0 : 0;
 }
 
 /** What the last sync left on both sides, so a change can be told apart
  *  from the copy the runner put there itself. */
-export type CodexSyncState = { lastHash: string | null };
+export type AuthSyncState = { lastHash: string | null };
 
-export type CodexSyncResult = 'pushed' | 'pulled' | 'same' | 'none';
+export type AuthSyncResult = 'pushed' | 'pulled' | 'same' | 'none';
 
 /**
- * Keep the Mac's and the VM's Codex auth.json the same. Whichever side
- * changed since the last sync wins; when both did, the one Codex refreshed
- * later (`last_refresh`). The Mac's copy is written 0600 and renamed into
- * place.
+ * Keep the Mac's and the VM's auth.json of one CLI (Codex, Grok) the same.
+ * Whichever side changed since the last sync wins; when both did, the one
+ * the CLI refreshed later (`format.refreshedAt`). The Mac's copy is written
+ * 0600 and renamed into place.
  */
-export async function syncCodexAuth(opts: {
+export async function syncAuth(opts: {
   exec: VmExec;
+  format: AuthFormat;
   hostPath: string;
   vmPath: string;
-  state: CodexSyncState;
-}): Promise<CodexSyncResult> {
-  const { exec, hostPath, vmPath, state } = opts;
+  state: AuthSyncState;
+}): Promise<AuthSyncResult> {
+  const { exec, format, hostPath, vmPath, state } = opts;
   const host = await fs.readFile(hostPath, 'utf-8').catch(() => null);
   const read = await exec('session', `cat ${shQuote(vmPath)} 2>/dev/null`);
   const vm = read.code === 0 && read.stdout ? read.stdout : null;
@@ -123,8 +147,8 @@ export async function syncCodexAuth(opts: {
   const hostChanged = host !== null && hostHash !== state.lastHash;
   const pull =
     vmChanged &&
-    usableCodexAuth(vm) &&
-    (!hostChanged || host === null || lastRefresh(vm) > lastRefresh(host));
+    usableAuth(format, vm) &&
+    (!hostChanged || host === null || lastRefresh(format, vm) > lastRefresh(format, host));
   if (pull) {
     await fs.mkdir(path.dirname(hostPath), { recursive: true });
     const tmp = `${hostPath}.devvm.tmp`;
@@ -141,7 +165,7 @@ export async function syncCodexAuth(opts: {
     host
   );
   if (res.code !== 0) {
-    throw new Error(`Could not push the Codex sign-in into the dev VM: ${res.stderr.trim()}`);
+    throw new Error(`Could not push the ${format.name} sign-in into the dev VM: ${res.stderr.trim()}`);
   }
   state.lastHash = hostHash;
   return 'pushed';

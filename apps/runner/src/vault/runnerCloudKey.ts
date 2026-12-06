@@ -8,8 +8,8 @@ import type { KeyMove, RunnerCloudSeal, RunnerKeyStore } from '@shared/vault-cor
 
 import { CONFIG_DIR } from '../paths';
 
-// Runner Cloud's key (.specs/runner-vault.md "Runner Cloud encryption"):
-// Runner Cloud is sealed with the same code as the Vault (vault-core's
+// Runner's key (.specs/runner-vault.md "Runner encryption"):
+// Runner is sealed with the same code as the Vault (vault-core's
 // sealedDb.ts, the object store's `sealKey`, sealMigration.ts), but under a key
 // the runner holds, so AI and the people the owner shares it with work while
 // the owner is away. Nobody types it: it is made on the first start that needs
@@ -80,7 +80,7 @@ export function macKeychainStore(runnerDir: string): RunnerKeyStore {
       }
     },
     write: () => {
-      throw new Error('Runner Cloud’s key is no longer written to the Keychain');
+      throw new Error('Runner’s key is no longer written to the Keychain');
     },
     remove: () => {
       try {
@@ -95,7 +95,7 @@ export function macKeychainStore(runnerDir: string): RunnerKeyStore {
   };
 }
 
-/** Where the runner keeps Runner Cloud's key: the 0600 file, on every OS. */
+/** Where the runner keeps Runner's key: the 0600 file, on every OS. */
 export function defaultRunnerKeyStores(runnerDir: string): RunnerKeyStore[] {
   return [fileKeyStore(path.join(runnerDir, RUNNER_CLOUD_KEY_FILE))];
 }

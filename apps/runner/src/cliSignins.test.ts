@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 
+import type { AgentProvider } from '@shared/all/domains/electron';
 import type { AgentAuthResult } from '@shared/all/helpers/board-agent-core/claude-login';
 import type { ExecTarget } from '@shared/all/helpers/board-agent-core/exec';
 import {
@@ -12,16 +13,16 @@ import {
 import { createCliSignins, type CliSigninDeps, machineCliSignins } from './cliSignins';
 
 // Oakbox's runner-wide sign-ins (cliSignins.ts) against fake CLIs and flows:
-// nothing here runs `claude` or `codex`, or signs anything in.
+// nothing here runs `claude`, `codex` or `grok`, or signs anything in.
 
-type Cli = 'claude' | 'codex';
+type Cli = AgentProvider;
 
-function harness(installed: Cli[] = ['claude', 'codex']) {
+function harness(installed: Cli[] = ['claude', 'codex', 'grok']) {
   const signedIn = new Set<Cli>();
   const changes: [Cli, boolean][] = [];
   const typed: string[] = [];
   let claudeDone: ((r: AgentAuthResult) => void) | null = null;
-  let codexDone: ((r: AgentAuthResult) => void) | null = null;
+  const deviceDone: Partial<Record<Cli, (r: AgentAuthResult) => void>> = {};
   let claudeActive = false;
   const deps: CliSigninDeps = {
     installed: async (cli) => installed.includes(cli),
@@ -48,11 +49,14 @@ function harness(installed: Cli[] = ['claude', 'codex']) {
         }
       };
     },
-    codexFlow: (onDone) => {
-      codexDone = onDone;
+    deviceFlow: (cli, onDone) => {
+      deviceDone[cli] = onDone;
       return {
         active: false,
-        start: async () => ({ url: 'https://auth.openai.com/codex/device', code: 'AB12-CD34' }),
+        start: async () =>
+          cli === 'codex'
+            ? { url: 'https://auth.openai.com/codex/device', code: 'AB12-CD34' }
+            : { url: 'https://cursor.com/api/auth/login?x=1', code: '' },
         cancel: async () => {}
       };
     },
@@ -64,7 +68,8 @@ function harness(installed: Cli[] = ['claude', 'codex']) {
     changes,
     typed,
     finishClaude: (r: AgentAuthResult) => claudeDone?.(r),
-    finishCodex: (r: AgentAuthResult) => codexDone?.(r)
+    finishCodex: (r: AgentAuthResult) => deviceDone.codex?.(r),
+    finishGrok: (r: AgentAuthResult) => deviceDone.grok?.(r)
   };
 }
 
@@ -74,7 +79,10 @@ describe('runner-wide CLI sign-ins', () => {
     assert.deepEqual(await h.signins.claudeStart(), {
       url: 'https://claude.ai/oauth/authorize?x=1'
     });
-    assert.deepEqual((await h.signins.status()).claude.flow, { state: 'running', message: null });
+    assert.deepEqual((await h.signins.status()).claude.flow, {
+      state: 'running',
+      message: null
+    });
     h.signins.claudeCode({ code: '  abc#def  ' });
     assert.deepEqual(h.typed, ['abc#def']);
     h.signedIn.add('claude');
@@ -105,7 +113,7 @@ describe('runner-wide CLI sign-ins', () => {
 
   it('signs Codex in with the device code, and reports a failure', async () => {
     const h = harness();
-    assert.deepEqual(await h.signins.codexStart(), {
+    assert.deepEqual(await h.signins.deviceStart('codex'), {
       url: 'https://auth.openai.com/codex/device',
       code: 'AB12-CD34'
     });
@@ -116,9 +124,22 @@ describe('runner-wide CLI sign-ins', () => {
     assert.deepEqual(h.changes, []);
   });
 
+  it('signs Grok in through the same device flow, with no code', async () => {
+    const h = harness();
+    assert.deepEqual(await h.signins.deviceStart('grok'), {
+      url: 'https://cursor.com/api/auth/login?x=1',
+      code: ''
+    });
+    h.signedIn.add('grok');
+    h.finishGrok({ status: 'complete' });
+    const grok = (await h.signins.status()).grok;
+    assert.equal(grok.signedIn, true);
+    assert.deepEqual(h.changes, [['grok', true]]);
+  });
+
   it('asks for the CLI first where it is not added', async () => {
     const h = harness(['claude']);
-    await assert.rejects(h.signins.codexStart(), /Add Codex on this runner first/);
+    await assert.rejects(h.signins.deviceStart('codex'), /Add Codex on this runner first/);
     const status = await h.signins.status();
     assert.equal(status.codex.installed, false);
     assert.equal(status.codex.signedIn, false);

@@ -356,10 +356,10 @@ shared/all/helpers/board-agent-core/claude-login.ts
 shared/all/helpers/board-agent-core/claude-stream-types.ts
 shared/all/helpers/board-agent-core/claude-stream.ts
 shared/all/helpers/board-agent-core/codex-config.ts
-shared/all/helpers/board-agent-core/codex-login.ts
 shared/all/helpers/board-agent-core/codex-permissions.ts
 shared/all/helpers/board-agent-core/codex-stream.ts
 shared/all/helpers/board-agent-core/default-home-cleanup.ts
+shared/all/helpers/board-agent-core/device-login.ts
 shared/all/helpers/board-agent-core/ended-sessions.ts
 shared/all/helpers/board-agent-core/engine.ts
 shared/all/helpers/board-agent-core/exec.ts
@@ -443,7 +443,6 @@ shared/all/helpers/lidGrant.ts
 shared/all/helpers/localAiModels.ts
 shared/all/helpers/oakboxBackend.ts
 shared/all/helpers/oakboxRunnerSetup.ts
-shared/all/helpers/oneDriveDeviceCode.ts
 shared/all/helpers/oneDriveGraph.ts
 shared/all/helpers/oneDriveSyncStatus.ts
 shared/all/helpers/postContent.ts
@@ -479,6 +478,7 @@ shared/all/helpers/terminal-ai/codexPane.ts
 shared/all/helpers/terminal-ai/codexTranscript.ts
 shared/all/helpers/terminal-ai/digest.ts
 shared/all/helpers/terminal-ai/gitRefWatcher.ts
+shared/all/helpers/terminal-ai/grokTranscript.ts
 shared/all/helpers/terminal-ai/initScript.ts
 shared/all/helpers/terminal-ai/processes.ts
 shared/all/helpers/terminal-ai/tabNames.ts
@@ -500,6 +500,7 @@ shared/all/validators/aiConfirmations.ts
 shared/all/validators/aiSource.ts
 shared/all/validators/audioRooms.ts
 shared/all/validators/autoTag.ts
+shared/all/validators/business.ts
 shared/all/validators/codexNotice.ts
 shared/all/validators/e2ee.ts
 shared/all/validators/embed.ts

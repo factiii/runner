@@ -11,7 +11,7 @@ export const RUNNER_JOB_TYPES = [
   'coding',
   /** Ask Board ("Ask AI · <board>"). */
   'ask',
-  /** Oakbox Ask over the Vault or Runner Cloud. A Vault job. */
+  /** Oakbox Ask over the Vault or Runner. A Vault job. */
   'research',
   /** A recording's work on the runner: a screen recording saved into one
    *  of its stores, with its trim (vault/service.ts). A Vault job when the
@@ -41,12 +41,18 @@ export const RUNNER_JOB_TYPE_LABELS: Record<RunnerJobType, string> = {
   'ai-request': 'AI request'
 };
 
-export const RUNNER_JOB_ENGINES = ['claude', 'codex', 'ollama'] as const;
+export const RUNNER_JOB_ENGINES = [
+  'claude',
+  'codex',
+  'grok',
+  'ollama'
+] as const;
 export type RunnerJobEngine = (typeof RUNNER_JOB_ENGINES)[number];
 
 export const RUNNER_JOB_ENGINE_LABELS: Record<RunnerJobEngine, string> = {
   claude: 'Claude',
   codex: 'Codex',
+  grok: 'Grok',
   ollama: 'Ollama'
 };
 

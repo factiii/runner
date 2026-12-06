@@ -90,7 +90,7 @@ describe('recordings kept on the runner', () => {
     );
   });
 
-  it("refuses a file that would leave under 5 GB free as the disk full, so the app offers Keep it on Cloud", () => {
+  it("refuses a file that would leave under 5 GB free as the disk full, so the app offers Keep it on Factiii", () => {
     // An untrimmed 1 GB take with 4 GB free: the daemon's floor refuses it
     // before the store's own check would, in the same words.
     const refused = roomRefusal(4, GIB, 'take.mp4');

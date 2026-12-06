@@ -1,5 +1,5 @@
-// The commands a session's chat box takes, the same for Claude Code and
-// Codex: /resume, /clear, /model, /compact and Stop. Each is mapped to what
+// The commands a session's chat box takes, the same for Claude Code, Codex
+// and Grok: /resume, /clear, /model, /compact and Stop. Each is mapped to what
 // the session's CLI accepts (the runner does that, chatRun.ts and
 // codexPane.ts); one a CLI has no way to take is shown disabled, with why.
 //
@@ -18,21 +18,30 @@ type CommandSupport = { ok: true } | { ok: false; reason: string };
 /** What the chat calls the session's agent: "Ask Codex…", "Message Claude…". */
 export const CHAT_AGENT_NAME: Record<AgentProvider, string> = {
   claude: 'Claude',
-  codex: 'Codex'
+  codex: 'Codex',
+  grok: 'Grok'
 };
 
 /** Whether a failed turn's error means the CLI is signed out on the runner
  *  (Claude says "Not logged in · Please run /login"; Codex points at
  *  `codex login`). Sign-in is the runner's, not the chat's to do. */
 export const isSignedOutError = (error: string): boolean =>
-  /not logged in|\/login|codex login/i.test(error);
+  /not logged in|not signed in|\/login|codex login|grok login/i.test(error);
 
 /** In the order the chat box draws them. */
-export const CHAT_COMMANDS: { command: ChatCommand; label: string; hint: string }[] = [
+export const CHAT_COMMANDS: {
+  command: ChatCommand;
+  label: string;
+  hint: string;
+}[] = [
   { command: 'resume', label: '/resume', hint: 'Pick up a past conversation' },
   { command: 'clear', label: '/clear', hint: 'Start a new conversation' },
   { command: 'model', label: '/model', hint: 'Change the model' },
-  { command: 'compact', label: '/compact', hint: 'Summarize to free up context' },
+  {
+    command: 'compact',
+    label: '/compact',
+    hint: 'Summarize to free up context'
+  },
   { command: 'interrupt', label: 'Stop', hint: 'Stop the running turn (Esc)' }
 ];
 
@@ -49,11 +58,11 @@ export function commandSupport(
   provider: AgentProvider,
   command: ChatCommand
 ): CommandSupport {
-  if (provider === 'codex' && command === 'model') {
+  // The /model choices are Claude's (CLAUDE_MODELS).
+  if (provider !== 'claude' && command === 'model') {
     return {
       ok: false,
-      reason:
-        'Codex picks its model on its own screen: open the terminal and type /model there.'
+      reason: `${CHAT_AGENT_NAME[provider]} picks its model on its own screen: open the terminal and type /model there.`
     };
   }
   return { ok: true };
@@ -61,7 +70,7 @@ export function commandSupport(
 
 /** A shared command typed in the chat box (`/clear`, `/model opus`), or null
  *  for anything else, which goes to the agent as typed (`/cost`, a prompt).
- *  `/new` is Codex's word for /clear, and `/stop` is the Stop button. */
+ *  `/new` is Codex's and Grok's word for /clear, and `/stop` is the Stop button. */
 export function parseChatCommand(
   text: string
 ): { command: ChatCommand; arg: string } | null {

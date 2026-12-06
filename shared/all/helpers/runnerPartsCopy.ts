@@ -267,19 +267,19 @@ export const vaultReading = (status: RunnerVaultStatus | null): boolean =>
 
 /** Under the Vault part when the owner shares with nobody in Oakbox. The
  *  Vault itself is never shared (.specs/vault.md rule 2): the people let in
- *  open Runner Cloud. */
+ *  open Runner. */
 export const VAULT_SHARE_NONE =
-  'Only you can open your Vault. To share Runner Cloud, add someone under Sharing in Oakbox, Account.';
+  'Only you can open your Vault. To share Runner, add someone under Sharing in Oakbox, Account.';
 
 /** The switch for a public profile board's readers (.specs/profile-board.md
  *  "Public profile board"): they list and download, nothing else. */
 export const PUBLIC_VAULT_PEER_NAME =
   'While your profile board is public, anyone (read only)';
 
-/** The switch beside someone shared with in Oakbox: it lets them into Runner Cloud,
+/** The switch beside someone shared with in Oakbox: it lets them into Runner,
  *  never the Vault. */
 export const vaultShareLabel = (name: string) =>
-  `${name} can open your Runner Cloud`;
+  `${name} can open your Runner`;
 
 /** Under the Local AI module's Model: the model it pulled for this
  *  machine, "Llama 3.1 8B · about 4.9 GB", or null when none fits. */

@@ -2,7 +2,8 @@ import { z } from 'zod';
 
 // Where one of Factiii's AI features runs (.specs/ai-source.md):
 // - TRONS: Factiii's models on Factiii's server, charged in Trons.
-// - RUNNER: the person's own runner, with its signed-in Claude or Codex CLI.
+// - RUNNER: the person's own runner, with its signed-in Claude, Codex or Grok
+//   CLI.
 // - OLLAMA: the person's own runner, with its Ollama model.
 // - OPENROUTER: Factiii's server, with the person's own OpenRouter key in
 //   place of Factiii's provider keys. No Trons.
@@ -11,9 +12,10 @@ export const AI_SOURCES = ['TRONS', 'RUNNER', 'OLLAMA', 'OPENROUTER'] as const;
 export const aiSourceSchema = z.enum(AI_SOURCES);
 export type AiSource = z.infer<typeof aiSourceSchema>;
 
-/** The CLIs a RUNNER source can name: the runner's signed-in Claude Code or
- *  Codex. None named lets the runner pick (Claude, then Codex). */
-export const AI_CLIS = ['claude', 'codex'] as const;
+/** The CLIs a RUNNER source can name: the runner's signed-in Claude Code,
+ *  Codex or Grok (AGENT_PROVIDERS' order). None named lets the runner pick
+ *  (Claude, then Codex, then Grok). */
+export const AI_CLIS = ['claude', 'codex', 'grok'] as const;
 export const aiCliSchema = z.enum(AI_CLIS);
 export type AiCli = z.infer<typeof aiCliSchema>;
 

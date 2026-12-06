@@ -96,9 +96,9 @@ export type SpawnAgentOptions = {
   // enforcement is the sandbox (see codexArgs).
   allowedTools: string;
   disallowedTools?: string;
-  /** Claude only: the built-in tools that exist at all (`--tools`); "" is
-   *  none. Oakbox Ask on a runner passes "" so its MCP tools are the only
-   *  ones. */
+  /** Claude and Grok: the built-in tools that exist at all (`--tools`); ""
+   *  is none (for Grok, `grokNoBuiltInTools`). Oakbox Ask on a runner passes
+   *  "" so its MCP tools are the only ones. */
   tools?: string;
   permissionMode?: string;
   appendSystemPrompt?: string;
@@ -118,8 +118,8 @@ export type SpawnAgentOptions = {
   /** Codex only: `-c key=value` overrides for this run (its MCP servers). */
   codexConfig?: string[];
   /** Images for this turn (see `checkAskImages`). Claude takes them inline on
-   *  stdin; Codex only takes files, so they sit in the space's drops dir for
-   *  the length of the run. */
+   *  stdin, Grok on its command line (`--prompt-json`); Codex only takes
+   *  files, so they sit in the space's drops dir for the length of the run. */
   images?: AskImage[];
   // Extra env vars for the spawn: the session's own facts (its id, token and
   // FACTIII_PORTS block) or SHORT-LIVED, harness-minted creds (see
@@ -270,14 +270,69 @@ function runAgentProc(
   });
 }
 
-// Claude argv (everything after the binary name). The board's MCP comes from
-// the factiii plugin (see provisionPluginLane), so there is no per-run flag.
-function claudeArgs(opts: ArgOptions): string[] {
+/** The longest `--prompt-json` grok is handed: images ride the command line
+ *  (it reads no structured stdin), and macOS caps a whole command line at
+ *  1 MiB. Linux caps one argument at 128 KiB, so there a bigger one fails
+ *  to start. */
+const GROK_PROMPT_JSON_MAX_CHARS = 900_000;
+
+// Grok's prompt with images: ACP content blocks (`--prompt-json`, checked
+// against grok 2.0.13), the images ahead of the text.
+function grokPromptJson(prompt: string, images: AskImage[]): string {
+  const json = JSON.stringify([
+    ...images.map((image) => ({
+      type: 'image',
+      mimeType: image.mediaType,
+      data: image.data
+    })),
+    { type: 'text', text: prompt }
+  ]);
+  if (json.length > GROK_PROMPT_JSON_MAX_CHARS) {
+    throw new Error(
+      'These images are too large for Grok. Send smaller ones, or use Claude or Codex.'
+    );
+  }
+  return json;
+}
+
+/** Grok's spelling of `tools: ""` (no built-in tool), checked against grok
+ *  2.0.13: its `--tools ""` names no tool, which leaves every tool on, so
+ *  the list is its MCP caller `use_tool` alone. `search_tool` (which lists
+ *  every MCP server and account connector it reaches) and the MCP resource
+ *  readers (which read any server's resources, unasked) are removed, and so
+ *  is `use_tool` when no tool is allowed: then the run has no tool at all.
+ *  `use_tool` runs only what `--allowedTools` names, as `dontAsk` refuses the
+ *  rest. Web search, subagents and memory are off too. */
+function grokNoBuiltInTools(opts: ArgOptions): string[] {
+  const removed = ['search_tool', 'FetchMcpResource', 'ListMcpResources'];
+  if (!opts.allowedTools) removed.push('use_tool');
+  return [
+    '--tools',
+    'use_tool',
+    '--disallowed-tools',
+    removed.join(','),
+    '--disable-web-search',
+    '--no-subagents',
+    '--no-memory'
+  ];
+}
+
+// Claude-dialect argv (everything after the binary name): claude, and grok,
+// which takes the same flags except --verbose (its stream-json needs none),
+// --mcp-config (spawnAgent refuses it for grok: a grok run's MCP servers come
+// from a `.grok/config.toml` in its folder), `--tools ""`
+// (grokNoBuiltInTools) and image input (`--prompt-json` in place of `-p`).
+// The board's MCP comes from the factiii plugin (see provisionPluginLane), so
+// there is no per-run flag.
+function claudeArgs(opts: ArgOptions, provider: AgentProvider): string[] {
+  const grokImages = provider === 'grok' && !!opts.images?.length;
   const args = [
-    '-p',
+    ...(grokImages
+      ? ['--prompt-json', grokPromptJson(opts.prompt, opts.images ?? [])]
+      : ['-p']),
     '--output-format',
     'stream-json',
-    '--verbose',
+    ...(provider === 'claude' ? ['--verbose'] : []),
     '--allowedTools',
     opts.allowedTools,
     '--permission-mode',
@@ -287,7 +342,9 @@ function claudeArgs(opts: ArgOptions): string[] {
   ];
   if (opts.disallowedTools)
     args.push('--disallowedTools', opts.disallowedTools);
-  if (opts.tools !== undefined) args.push('--tools', opts.tools);
+  if (provider === 'grok' && opts.tools === '')
+    args.push(...grokNoBuiltInTools(opts));
+  else if (opts.tools !== undefined) args.push('--tools', opts.tools);
   if (opts.appendSystemPrompt)
     args.push('--append-system-prompt', opts.appendSystemPrompt);
   if (opts.model) args.push('--model', opts.model);
@@ -295,7 +352,8 @@ function claudeArgs(opts: ArgOptions): string[] {
   if (opts.mcpConfig)
     args.push('--mcp-config', opts.mcpConfig, '--strict-mcp-config');
   // Images only fit in a structured message, so stdin switches format.
-  if (opts.images?.length) args.push('--input-format', 'stream-json');
+  if (opts.images?.length && !grokImages)
+    args.push('--input-format', 'stream-json');
   if (opts.effort) args.push('--effort', opts.effort);
   if (opts.resumeSessionId) args.push('--resume', opts.resumeSessionId);
   else if (opts.sessionId) args.push('--session-id', opts.sessionId);
@@ -376,15 +434,18 @@ export async function spawnAgent(
   opts: SpawnAgentOptions
 ): Promise<SpawnAgentResult> {
   const info = PROVIDERS[provider];
+  const codex = info.dialect === 'codex';
   const images = checkAskImages(opts.images);
+  // Grok has no --mcp-config: its per-run servers are a `.grok/config.toml`
+  // in the run's folder (vault/askEngines.ts).
+  if (provider === 'grok' && opts.mcpConfig) {
+    throw new Error('Grok takes no per-run MCP config.');
+  }
   const imageFiles =
-    provider === 'codex' && images.length > 0
-      ? await writeImageFiles(target, images)
-      : [];
-  const args =
-    provider === 'codex'
-      ? codexArgs(opts, imageFiles, target.paths)
-      : claudeArgs(opts);
+    codex && images.length > 0 ? await writeImageFiles(target, images) : [];
+  const args = codex
+    ? codexArgs(opts, imageFiles, target.paths)
+    : claudeArgs(opts, provider);
   const proc = await target.spawn([info.bin, ...args], {
     cwd: opts.cwd,
     env: { ...target.agentEnv(), ...opts.env }
@@ -397,12 +458,13 @@ export async function spawnAgent(
     });
   }
   let stdin = opts.prompt;
-  if (provider === 'codex') stdin = codexPrompt(opts);
+  if (codex) stdin = codexPrompt(opts);
+  // Grok's images and prompt went on its command line (`--prompt-json`).
+  else if (images.length > 0 && provider === 'grok') stdin = '';
   else if (images.length > 0) stdin = claudeImageInput(opts.prompt, images);
-  const stream =
-    provider === 'codex'
-      ? pipeCodexStream(proc, opts.callbacks)
-      : pipeClaudeStream(proc, opts.callbacks);
+  const stream = codex
+    ? pipeCodexStream(proc, opts.callbacks)
+    : pipeClaudeStream(proc, opts.callbacks);
   return {
     proc,
     result: runAgentProc(

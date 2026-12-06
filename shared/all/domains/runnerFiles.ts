@@ -9,7 +9,7 @@ import type {
 
 // Files on the Runners page (.specs/runner-chat-files.md), web and phone.
 
-/** The store switch, in order: the owner's Vault, then Runner Cloud. */
+/** The store switch, in order: the owner's Vault, then Runner. */
 export const RUNNER_FILE_STORES: readonly RunnerStoreName[] = [
   'vault',
   'runner'

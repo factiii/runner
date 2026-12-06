@@ -29,7 +29,7 @@ import {
 // names a path, whatever the client put in a file name.
 //
 // A "signed URL" is a ticket: `runner-vault:put?…` or `runner-vault:get?…`
-// (Runner Cloud's start `runner-storage:` instead),
+// (Runner's start `runner-storage:` instead),
 // with the key, size and expiry signed with HMAC-SHA256 under a key made when
 // the process starts and never written down. A device redeems it over its
 // direct link (`vaultWrite`, `vaultRead`); nothing listens on a port. A
@@ -41,14 +41,14 @@ import {
 // every sidecar is a sealed blob, so neither a file's bytes nor its name and
 // type are on disk in the clear. An upload is sealed as its ranges arrive:
 // the `.part` holds ciphertext only, its tail kept in memory between ranges
-// (a restart voids the ticket anyway). Runner Cloud has no key and stays
+// (a restart voids the ticket anyway). Runner has no key and stays
 // as it was.
 
 const DIR_MODE = 0o700;
 const FILE_MODE = 0o600;
 const DEFAULT_EXPIRES_S = 900;
 const TICKET_SCHEME = 'runner-vault:';
-/** Runner Cloud's tickets (.specs/runner-vault.md "Two stores"): another
+/** Runner's tickets (.specs/runner-vault.md "Two stores"): another
  *  scheme, so the daemon hands a ticket to the store that signed it, and a
  *  ticket of one store never redeems in the other. */
 export const RUNNER_STORAGE_TICKET_SCHEME = 'runner-storage:';
@@ -80,7 +80,7 @@ export class FsObjectStore implements VaultObjectStore {
   constructor(
     private readonly root: string,
     private readonly now: () => number = Date.now,
-    /** The tickets' scheme: the Vault's, or Runner Cloud's. */
+    /** The tickets' scheme: the Vault's, or Runner's. */
     private readonly scheme: string = TICKET_SCHEME,
     /** The master key for a sealed store (or a throw while it is locked);
      *  none stores plaintext. */

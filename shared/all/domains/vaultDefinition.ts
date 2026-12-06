@@ -3,12 +3,25 @@
 // one copy both apps read: Oakbox's Account > Backend (the Vault default,
 // DEFAULT_LOCATIONS) on web and phone, and Factiii's runner Vault part
 // (VaultPartDetail) on web and phone. Nothing else in copy is called a Vault
-// (rule 1): Factiii's servers are Cloud, the runner's other store is Runner
-// Cloud, and the phone's 2FA store is the Authenticator.
+// (rule 1): Factiii's servers are Factiii, the runner's other store is Runner
+// Factiii, and the phone's 2FA store is the Authenticator.
 
-/** What the Vault is, in the user's words. Keep it in step with vault.md. */
+import type { ExplainerCopy } from "./explainers";
+
+/** What the Vault is, in the user's words: one short sentence per idea
+ *  (Jon, 2026-12-05). Keep it in step with vault.md. */
 export const VAULT_DEFINITION =
-  "Your Vault is for truly private things. It lives on your own computer (your runner), encrypted. Nobody else can see it, and it is never shared. It never leaves your computer, except to answer you when you open it. Only private AI on that computer (Ollama) can read it; no AI service or AI app can.";
+  "Your Vault is for truly private things, encrypted on your own computer. It is never shared, and leaves only to answer you. Only private AI on that computer (Ollama) reads it, never an AI service.";
+
+/** The Factiii runner Vault panel's picture (VaultPartDetail, web and
+ *  phone): a locked computer, a local AI chip reading it, a crossed-out
+ *  cloud. The definition itself is its text alternative. */
+export const VAULT_EXPLAINER: ExplainerCopy = {
+  title: "Truly private, on your own computer",
+  caption:
+    "Encrypted and never shared; it leaves only to answer you. Only private AI there (Ollama) reads it, never an AI service.",
+  label: VAULT_DEFINITION,
+};
 
 /** The one line under the Vault in the Runners page's Files tab, web and
  *  phone (.specs/runner-chat-files.md "Files on the Runners page"). */
@@ -22,14 +35,14 @@ export const VAULT_FILES_LINE =
 export const VAULT_BACKUP_NOTE =
   "Backups (Time Machine, a synced folder) may keep your Vault: they hold only its encrypted files, never your Vault key.";
 
-/** The nightly backups of the Vault and of Runner Cloud (.specs/oakbox-stores.md
+/** The nightly backups of the Vault and of Runner (.specs/oakbox-stores.md
  *  → Backups for the runner stores), the same words on every panel. A
  *  backup holds no key: the Vault's opens only on the computer whose Vault
- *  it copied; Runner Cloud's anywhere with the key this device keeps. */
+ *  it copied; Runner's anywhere with the key this device keeps. */
 export const VAULT_SNAPSHOTS_NOTE =
   "An encrypted copy of your Vault every night, on this computer. It holds no key, so it can be restored only here: if this computer’s disk is lost, the copy cannot be opened.";
 export const RUNNER_CLOUD_SNAPSHOTS_NOTE =
-  "An encrypted copy of Runner Cloud every night, in the folder you choose. It holds no key: keep Runner Cloud’s key on this device (and on paper) to restore it on a new computer.";
+  "An encrypted copy of Runner every night, in the folder you choose. It holds no key: keep Runner’s key on this device (and on paper) to restore it on a new computer.";
 export const VAULT_SNAPSHOTS_SAME_DISK =
   "This folder is on the same disk as the store: it survives a mistake, not a dead disk.";
 export const VAULT_SNAPSHOTS_UNLOCK_TO_RESTORE =
@@ -45,7 +58,7 @@ export const setAsideRestoreBody = (when: string) =>
   `Your Vault goes back to ${when}. What is in it now is set aside on this computer, not deleted. The Vault then locks and opens with your Vault key.`;
 
 /** The key on paper (printRecoveryKey.ts): the Vault key at setup, and
- *  Runner Cloud's key beside its backups (Jon, 2026-11-24). */
+ *  Runner's key beside its backups (Jon, 2026-11-24). */
 export const vaultKeySheet = (runnerName: string, key: string) => ({
   title: `Vault key · ${runnerName}`,
   key,
@@ -56,10 +69,10 @@ export const vaultKeySheet = (runnerName: string, key: string) => ({
   ],
 });
 export const runnerCloudKeySheet = (runnerName: string, key: string) => ({
-  title: `Runner Cloud key · ${runnerName}`,
+  title: `Runner key · ${runnerName}`,
   key,
   lines: [
-    "This key opens the backups of Runner Cloud on this runner. They hold no key of their own.",
+    "This key opens the backups of Runner on this runner. They hold no key of their own.",
     "To restore them on a new computer, choose their folder there and enter this key. Keep it private.",
   ],
 });
@@ -69,7 +82,7 @@ export const runnerCloudKeySheet = (runnerName: string, key: string) => ({
  *  an old backup is worth now. */
 export const VAULT_ERASE_TITLE = "Erase your Vault and start over?";
 export const vaultEraseBody = (runnerName: string): string =>
-  `Without its Vault key nobody can open your Vault, Factiii included. Erasing deletes every file, note and chat in the Vault on ${runnerName}, and its key, for good. Runner Cloud and the Cloud are not touched. Backups made with the old key stay unreadable. You can then encrypt a new, empty Vault.`;
+  `Without its Vault key nobody can open your Vault, Factiii included. Erasing deletes every file, note and chat in the Vault on ${runnerName}, and its key, for good. Runner and Factiii are not touched. Backups made with the old key stay unreadable. You can then encrypt a new, empty Vault.`;
 export const VAULT_ERASE_LINK = "Forgot your Vault key?";
 export const VAULT_ERASE_CONFIRM = "Erase my Vault";
 

@@ -30,7 +30,7 @@ before(async () => {
   db = await openVaultDb({ dataDir: 'memory://', engineDir: ENGINE });
   const store = new FsObjectStore(fs.mkdtempSync(path.join(os.tmpdir(), 'runner-vault-rpc-')));
   const router = new RunnerVaultRouter(db, store, null, () => loadVaultClient(ENGINE));
-  // Runner Cloud, where a member is let in (the Vault never is, vault.md
+  // Runner, where a member is let in (the Vault never is, vault.md
   // rule 2); the router is the same code on either store.
   vault = new RunnerVault(db, store, '1', () => undefined, null, null, null, () => router, {
     storeName: 'runner'

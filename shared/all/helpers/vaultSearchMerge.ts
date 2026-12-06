@@ -18,9 +18,9 @@ export const RUNNER_VAULT_SEARCH_TIMEOUT_MS = 20_000;
 /**
  * Which of the three stores a merged row is from (.specs/vault-router.md →
  * Privacy levels). `vault`: the runner's Vault, local AI only, never on
- * Factiii's servers. `runner`: Runner Cloud, on the runner with outside AI
+ * Factiii's servers. `runner`: Runner, on the runner with outside AI
  * allowed. `cloud`: Factiii's server. A runner tags each row it answers
- * with its own store (RunnerVaultFile.store); the server side is Cloud.
+ * with its own store (RunnerVaultFile.store); the server side is Factiii.
  */
 export type VaultStore = 'vault' | 'runner' | 'cloud';
 
@@ -28,7 +28,7 @@ export type VaultStore = 'vault' | 'runner' | 'cloud';
 export type RunnerStore = Exclude<VaultStore, 'cloud'>;
 
 /** What a runner's row is from when the runner does not say: a runner from
- *  before Runner Cloud has only its Vault. */
+ *  before Runner has only its Vault. */
 export const RUNNER_HIT_STORE: RunnerStore = 'vault';
 
 /** One source's hit with what it ranks by. */
@@ -59,7 +59,7 @@ export function mergeByDistance<T extends { store: VaultStore }>(
 /**
  * The one icon at the end of a merged row, which says the store it is from.
  * `icon` and `tone` are drawn by each app's StoreMark: the Vault a subdued
- * red lock, Runner Cloud a lock in the normal text color, Cloud a cloud.
+ * red lock, Runner a lock in the normal text color, Factiii a cloud.
  * `title` is the tooltip and `label` the a11y label. `explainer` is the one
  * line the mark's sheet opens on, over Move to… (.specs/vault.md "Store marks
  * and Move to…").
@@ -78,24 +78,24 @@ export const STORE_MARKS: Record<
     icon: 'lock',
     tone: 'vault',
     title: 'Vault',
-    label: 'In your Vault: kept on your machine, never in the Cloud',
+    label: 'In your Vault: kept on your machine, never in Factiii',
     explainer:
       'Encrypted on your computer. Only you can open it, and only private AI on your computer can read it.'
   },
   runner: {
     icon: 'lock',
     tone: 'text',
-    title: 'Runner Cloud',
-    label: 'In Runner Cloud: kept on your machine, outside AI allowed',
+    title: 'Runner',
+    label: 'In Runner: kept on your machine, outside AI allowed',
     explainer:
       'On your computer. Any AI you choose can read it, and you can share it.'
   },
   cloud: {
     icon: 'cloud',
     tone: 'muted',
-    title: 'Cloud',
-    label: 'In the Cloud',
-    explainer: 'In the Cloud. Synced everywhere.'
+    title: 'Factiii',
+    label: 'In Factiii',
+    explainer: 'In Factiii. Synced everywhere.'
   }
 };
 

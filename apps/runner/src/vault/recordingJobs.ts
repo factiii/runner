@@ -26,10 +26,10 @@ import { DISK_HEADROOM_BYTES, diskFreeBytes, type RecordingWords, type RunnerVau
 // A long recording edited where its file already is, never through the
 // device (.specs/screen-recording.md → Long recordings): `recordingCopy`.
 // One pipeline for every path: the take is read onto this machine (from one
-// of its stores, a range at a time, or from a signed Cloud URL), cut with
+// of its stores, a range at a time, or from a signed Factiii URL), cut with
 // ffmpeg if a trim is asked (trimPlan.ts, the server's own plan), then
 // written into a store as a new file (through the same actions an app uses)
-// or sent to Cloud in its presigned multipart parts. The old copy stays:
+// or sent to Factiii in its presigned multipart parts. The old copy stays:
 // the app deletes it once the new one is saved where it belongs (a draft's
 // post), or `deleteSource` does here when the new file is stored. A step
 // that fails leaves everything as it was; the work folder always goes.
@@ -40,7 +40,7 @@ import { DISK_HEADROOM_BYTES, diskFreeBytes, type RecordingWords, type RunnerVau
 
 /** How long a finished job's status is kept for the app to read. */
 const KEEP_FINISHED_MS = 60 * 60_000;
-/** Attempts per Cloud part before the job fails. */
+/** Attempts per Factiii part before the job fails. */
 const PART_ATTEMPTS = 3;
 const PART_RETRY_MS = 2_000;
 export const COPY_GONE = 'This runner has restarted since. Try again.';
@@ -49,7 +49,7 @@ type Copy = ReturnType<typeof recordingCopySchema.parse>;
 type Source = { store: RunnerStoreName; uploadId: string } | { url: string };
 
 export type RecordingJobsOptions = {
-  /** A store, opened (made, for the owner's first file in Runner Cloud).
+  /** A store, opened (made, for the owner's first file in Runner).
    *  Asked again for every range, which keeps the Vault from its idle lock
    *  through a long job. */
   store: (name: RunnerStoreName) => RunnerVault;
@@ -59,7 +59,7 @@ export type RecordingJobsOptions = {
   fetch?: typeof fetch;
   /** Bytes free where the work folder is (the system temp folder). */
   freeBytes?: () => number | null;
-  /** For the tests: the wait before a Cloud part is sent again. */
+  /** For the tests: the wait before a Factiii part is sent again. */
   partRetryMs?: number;
 };
 
@@ -85,10 +85,10 @@ export class RecordingJobs {
             source: copy.from as Source
           }
         : { ...copy.from, ticket: null, source: { url: copy.from.url } as Source };
-    // A locked Vault or a Runner Cloud being encrypted refuses here.
+    // A locked Vault or a Runner being encrypted refuses here.
     if ('store' in copy.to) this.options.store(copy.to.store);
     else if (!partsFit(copy.to.parts, copy.to.partBytes, from.size)) {
-      throw new Error('The Cloud parts do not match the file.');
+      throw new Error('The Factiii parts do not match the file.');
     }
     // The take, its cut and the store's copy may all be on this disk at once.
     const free = (this.options.freeBytes ?? (() => diskFreeBytes(os.tmpdir())))();
@@ -168,7 +168,7 @@ export class RecordingJobs {
       if (copy.deleteSource && 'store' in from.source) {
         await this.options.store(from.source.store).handle('vaultDelete', { uploadIds: [from.source.uploadId] }, scope);
       }
-      // Runner Cloud's post shows a frame on Cloud; the Vault sends nothing.
+      // Runner's post shows a frame on Factiii; the Vault sends nothing.
       const poster = target === 'runner' && tools ? await posterFrame(take, work.poster, tools, this.options.runTool) : null;
       return { file, poster };
     } finally {
@@ -184,7 +184,7 @@ export class RecordingJobs {
     signal: AbortSignal
   ): Promise<void> {
     const res = await (this.options.fetch ?? fetch)(url, { signal });
-    if (!res.ok || !res.body) throw new Error(`Cloud did not send the recording (${res.status}).`);
+    if (!res.ok || !res.body) throw new Error(`Factiii did not send the recording (${res.status}).`);
     const fd = fs.openSync(file, 'w', 0o600);
     let got = 0;
     try {
@@ -196,7 +196,7 @@ export class RecordingJobs {
     } finally {
       fs.closeSync(fd);
     }
-    if (got !== size) throw new Error('The recording did not arrive whole from Cloud.');
+    if (got !== size) throw new Error('The recording did not arrive whole from Factiii.');
   }
 
   private async readStored(
@@ -278,7 +278,7 @@ export class RecordingJobs {
             return null;
           });
           if (res?.ok) break;
-          if (attempt >= PART_ATTEMPTS) throw new Error(`Cloud did not take part ${part.partNumber} of the recording.`);
+          if (attempt >= PART_ATTEMPTS) throw new Error(`Factiii did not take part ${part.partNumber} of the recording.`);
           await new Promise((resolve) => setTimeout(resolve, (this.options.partRetryMs ?? PART_RETRY_MS) * attempt));
         }
         onBytes(offset + body.length);

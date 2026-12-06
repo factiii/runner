@@ -2,11 +2,14 @@ import {
   type AgentState,
   type BoardAgentActionMap,
   type CardAISessionSummary,
+  type DeviceLoginCli,
   type RunnerAccessLevel,
   type RunnerAccessState,
   type RunnerGrants,
   type RunnerHealthAlert
 } from '@shared/all/domains/electron';
+import { RUNNER_JOB_ENGINES, type RunnerJobEngine } from '@shared/all/domains/runnerActivity';
+import { isAgentProvider } from '@shared/all/helpers/board-agent-core/providers';
 import type {
   ClientToServerEvents,
   RTCIceCandidateInit,
@@ -781,7 +784,14 @@ export async function startDaemon(config: RunnerConfig): Promise<void> {
       // The public feed, asked with no token: the same answer for everyone,
       // so asking says nothing of whose runner this is or what they read.
       fetchTagChanges: (after) =>
-        createApi({ serverUrl: config.serverUrl }).query('autoTag.changes', { after })
+        createApi({ serverUrl: config.serverUrl }).query('autoTag.changes', { after }),
+      // OneDrive is connected on Factiii; the runner borrows a read-only
+      // token for the hour and keeps no sign-in (vault/oneDrive.ts).
+      fetchOneDriveToken: () =>
+        createApi({ serverUrl: config.serverUrl, botToken: config.authToken }).mutation(
+          'onedriveEmbed.runnerToken',
+          undefined
+        )
     }
   );
   // Findings, a scheduled job on this runner over the owner's viewing data in
@@ -832,7 +842,7 @@ export async function startDaemon(config: RunnerConfig): Promise<void> {
       if (socket.connected) socket.emit('runner:mail-wake', { push, unread });
     }
   });
-  /** A link for a board or Runner Cloud, not only for mail. */
+  /** A link for a board or Runner, not only for mail. */
   const reachesMore = (scope: ChannelScope): boolean =>
     reaches(scope, 'jobs') ||
     (scope.role === 'member' && scope.vault === true && vault.isMember(scope.userId)) ||
@@ -2909,9 +2919,15 @@ function holderSessionView(
   );
 }
 
-const JOB_ENGINES = new Set(['claude', 'codex', 'ollama'] as const);
-const asJobEngine = (raw: unknown) =>
-  JOB_ENGINES.has(raw as 'claude') ? (raw as 'claude' | 'codex' | 'ollama') : null;
+const JOB_ENGINES = new Set<unknown>(RUNNER_JOB_ENGINES);
+const asJobEngine = (raw: unknown) => (JOB_ENGINES.has(raw) ? (raw as RunnerJobEngine) : null);
+
+/** The `cli` of a runner-wide sign-in action (deviceLoginStart, …). */
+function signinCli(payload: unknown): DeviceLoginCli {
+  const cli = (payload as { cli?: unknown } | null)?.cli;
+  if (cli !== 'codex' && cli !== 'grok') throw new Error('Unknown CLI.');
+  return cli;
+}
 
 /** One `aiPrompt`, as an `ai-request` job in the runner's Activity: the
  *  prompt and the answer are its log, and Stop aborts it. */
@@ -3337,11 +3353,18 @@ async function handleDataChannelMessage(
       if (action === 'cliSignins') result = await cliSignins.status();
       else if (action === 'claudeLoginStart') result = await cliSignins.claudeStart();
       else if (action === 'claudeLoginCode') result = cliSignins.claudeCode(payload);
-      else if (action === 'codexLoginStart') result = await cliSignins.codexStart();
+      else if (action === 'codexLoginStart') result = await cliSignins.deviceStart('codex');
+      else if (action === 'deviceLoginStart')
+        result = await cliSignins.deviceStart(signinCli(payload));
       else if (action === 'claudeLoginCancel') result = await cliSignins.cancel('claude');
       else if (action === 'codexLoginCancel') result = await cliSignins.cancel('codex');
+      else if (action === 'deviceLoginCancel') result = await cliSignins.cancel(signinCli(payload));
       else if (action === 'claudeLogout') result = await cliSignins.signOut('claude');
-      else result = await cliSignins.signOut('codex');
+      else if (action === 'cliLogout') {
+        const cli = (payload as { cli?: unknown } | null)?.cli;
+        if (!isAgentProvider(cli)) throw new Error('Unknown CLI.');
+        result = await cliSignins.signOut(cli);
+      } else result = await cliSignins.signOut('codex');
       sendResult({ type: 'result', requestId, result });
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);

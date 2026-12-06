@@ -1,22 +1,27 @@
-import type { RunnerCliSignin, RunnerCliSignins } from '@shared/all/domains/electron';
+import type {
+  AgentProvider,
+  DeviceLoginCli,
+  RunnerCliSignin,
+  RunnerCliSignins
+} from '@shared/all/domains/electron';
 import { isSignedIn, signOut } from '@shared/all/helpers/board-agent-core/agent';
 import {
   type AgentAuthResult,
   ClaudeLoginFlow
 } from '@shared/all/helpers/board-agent-core/claude-login';
-import { CodexLoginFlow } from '@shared/all/helpers/board-agent-core/codex-login';
+import { DeviceLoginFlow } from '@shared/all/helpers/board-agent-core/device-login';
 import type { ExecTarget } from '@shared/all/helpers/board-agent-core/exec';
-import { PROVIDERS } from '@shared/all/helpers/board-agent-core/providers';
+import { AGENT_PROVIDERS, PROVIDERS } from '@shared/all/helpers/board-agent-core/providers';
 import { z } from 'zod';
 
-// Claude's and Codex's sign-ins with no board, for Oakbox > Account > Backend
+// The CLIs' sign-ins with no board, for Oakbox > Account > Backend
 // (.specs/runner-vault-ask.md "Oakbox's backend: setup, sign-ins, models"): factiii.com's one-click flows
-// (claude-login.ts, codex-login.ts) on the host target Oakbox's Ask runs the
-// CLIs on. The sign-in lands in the runner's one pair of CLI homes
+// (claude-login.ts, device-login.ts) on the host target Oakbox's Ask runs the
+// CLIs on. The sign-in lands in the runner's one set of CLI homes
 // (agent-homes.ts), the boards' too, so each board's cached state is told
 // (`changed`). A runner-wide link gets no events: the app reads `status`.
 
-type Cli = 'claude' | 'codex';
+type Cli = AgentProvider;
 
 /** In the login sessions' tmux name with no board, where a board's has its
  *  slug (login-exec.ts). */
@@ -29,7 +34,7 @@ type ClaudeFlow = {
   cancel(): Promise<void>;
 };
 
-type CodexFlow = {
+type DeviceFlow = {
   readonly active: boolean;
   start(): Promise<{ url: string; code: string }>;
   cancel(): Promise<void>;
@@ -40,7 +45,7 @@ export type CliSigninDeps = {
   signedIn(cli: Cli): Promise<boolean>;
   signOut(cli: Cli): Promise<void>;
   claudeFlow(onDone: (result: AgentAuthResult) => void): ClaudeFlow;
-  codexFlow(onDone: (result: AgentAuthResult) => void): CodexFlow;
+  deviceFlow(cli: DeviceLoginCli, onDone: (result: AgentAuthResult) => void): DeviceFlow;
   /** Signed in or out: every board's cached state follows. */
   changed(cli: Cli, signedIn: boolean): void;
 };
@@ -58,9 +63,10 @@ const loginCodeSchema = z
 export type CliSignins = ReturnType<typeof createCliSignins>;
 
 export function createCliSignins(deps: CliSigninDeps) {
-  const flows: Record<Cli, RunnerCliSignin['flow']> = { claude: null, codex: null };
+  const flows: Partial<Record<Cli, RunnerCliSignin['flow']>> = {};
   let claude: ClaudeFlow | null = null;
-  let codex: CodexFlow | null = null;
+  const devices: Partial<Record<DeviceLoginCli, DeviceFlow>> = {};
+  const flowOf = (cli: Cli) => (cli === 'claude' ? claude : devices[cli]);
 
   const settle = (cli: Cli) => (result: AgentAuthResult) => {
     flows[cli] = { state: result.status, message: result.message ?? null };
@@ -90,14 +96,16 @@ export function createCliSignins(deps: CliSigninDeps) {
     return {
       installed,
       signedIn: installed && (await deps.signedIn(cli)),
-      flow: flows[cli]
+      flow: flows[cli] ?? null
     };
   };
 
   return {
     async status(): Promise<RunnerCliSignins> {
-      const [claudeState, codexState] = await Promise.all([one('claude'), one('codex')]);
-      return { claude: claudeState, codex: codexState };
+      const states = await Promise.all(AGENT_PROVIDERS.map(one));
+      return Object.fromEntries(
+        AGENT_PROVIDERS.map((cli, i) => [cli, states[i]])
+      ) as RunnerCliSignins;
     },
 
     async claudeStart(): Promise<{ url: string }> {
@@ -121,23 +129,22 @@ export function createCliSignins(deps: CliSigninDeps) {
       return claude.submitCode(code.data);
     },
 
-    async codexStart(): Promise<{ url: string; code: string }> {
-      await needInstalled('codex');
-      codex ??= deps.codexFlow(settle('codex'));
-      const flow = codex;
+    async deviceStart(cli: DeviceLoginCli): Promise<{ url: string; code: string }> {
+      await needInstalled(cli);
+      const flow = (devices[cli] ??= deps.deviceFlow(cli, settle(cli)));
       if (flow.active) await flow.cancel();
-      return starting('codex', () => flow.start());
+      return starting(cli, () => flow.start());
     },
 
     async cancel(cli: Cli): Promise<{ success: boolean }> {
-      await (cli === 'claude' ? claude : codex)?.cancel();
+      await flowOf(cli)?.cancel();
       flows[cli] = null;
       return { success: true };
     },
 
     async signOut(cli: Cli): Promise<{ success: boolean }> {
       await needInstalled(cli);
-      await (cli === 'claude' ? claude : codex)?.cancel();
+      await flowOf(cli)?.cancel();
       await deps.signOut(cli);
       flows[cli] = null;
       deps.changed(cli, false);
@@ -160,7 +167,7 @@ export function machineCliSignins(
     signedIn: (cli) => isSignedIn(target, cli),
     signOut: (cli) => signOut(target, cli),
     claudeFlow: (onDone) => new ClaudeLoginFlow(RUNNER_SIGNIN_SLUG, target, onDone),
-    codexFlow: (onDone) => new CodexLoginFlow(RUNNER_SIGNIN_SLUG, target, onDone),
+    deviceFlow: (cli, onDone) => new DeviceLoginFlow(cli, RUNNER_SIGNIN_SLUG, target, onDone),
     changed
   });
 }

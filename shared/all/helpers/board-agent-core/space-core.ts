@@ -934,6 +934,7 @@ export class SpaceCore {
     codexAccess: CodexAccess;
     claudeLoggedIn: boolean;
     codexLoggedIn: boolean;
+    grokLoggedIn: boolean;
     hasGithubToken: boolean;
     githubTokenHint: string;
     tokensEncrypted: boolean;
@@ -961,6 +962,7 @@ export class SpaceCore {
       codexAccess: resolveCodexAccess(config.codexAccess),
       claudeLoggedIn: await this.probeLoggedIn('claude'),
       codexLoggedIn: await this.probeLoggedIn('codex'),
+      grokLoggedIn: await this.probeLoggedIn('grok'),
       hasGithubToken: Boolean(config.githubToken),
       githubTokenHint: config.githubToken
         ? `····${config.githubToken.slice(-4)}`
@@ -1356,16 +1358,16 @@ export class SpaceCore {
     return ok;
   }
 
-  /** Install the factiii plugin into both CLIs: the hooks behind the session
+  /** Install the factiii plugin into every CLI: the hooks behind the session
    *  status dot, the skills this workspace provides, and the board MCP.
    *
    *  Installed at user scope in the RUNNER'S homes (agent-homes.ts): this
-   *  process's CLAUDE_CONFIG_DIR and CODEX_HOME, which every command here
-   *  inherits. So it loads in every runner session, in any folder, and in none
+   *  process's CLAUDE_CONFIG_DIR, CODEX_HOME and GROK_HOME, which every
+   *  command here inherits. So it loads in every runner session, in any folder, and in none
    *  of the person's own sessions on the machine. A plugin rather than
-   *  hand-written config because both CLIs install and upgrade it themselves.
+   *  hand-written config because the CLIs install and upgrade it themselves.
    *
-   *  Both CLIs read the same manifest, so one marketplace serves both, and
+   *  They all read the same manifest, so one marketplace serves them, and
    *  adding a marketplace or plugin that is already there is a no-op in each —
    *  which is what makes this safe on every ensure. */
   private async provisionPluginLane(): Promise<void> {
@@ -1397,7 +1399,11 @@ export class SpaceCore {
       `claude plugin marketplace update ${MARKETPLACE_NAME} >/dev/null 2>&1 || true`,
       `claude plugin update ${PLUGIN_ID} >/dev/null 2>&1 || true`,
       `codex plugin marketplace add ${q} >/dev/null 2>&1 || true`,
-      `codex plugin add ${PLUGIN_ID} >/dev/null 2>&1 || true`
+      `codex plugin add ${PLUGIN_ID} >/dev/null 2>&1 || true`,
+      // Grok installs the plugin folder itself, as a link, so a re-render is
+      // live at once and a second install is refused as a no-op. --trust:
+      // its hooks and MCP server stay off until the plugin is trusted.
+      `grok plugin install '${path.join(root, 'factiii')}' --trust >/dev/null 2>&1 || true`
     ].join('; ');
     try {
       // The runner's CLI homes are on this host. The dev VM gets a copy of

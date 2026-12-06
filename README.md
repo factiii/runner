@@ -1,4 +1,4 @@
-# @factiii/runner 1.4.0: source
+# @factiii/runner 1.5.0: source
 
 The source of [`@factiii/runner`](https://www.npmjs.com/package/@factiii/runner),
 the program that lets you drive AI coding agents on a computer you own from the
@@ -11,7 +11,7 @@ merged here; please open an issue instead.
 
 - License: MIT, see [LICENSE](LICENSE)
 - What the runner can do, and how you control it: [DISCLOSURE](apps/runner/DISCLOSURE)
-- What the Vault and Runner Cloud keep, who reads them, and how to report a problem: [SECURITY](SECURITY.md)
+- What the Vault and Runner keep, who reads them, and how to report a problem: [SECURITY](SECURITY.md)
   (the code: `shared/vault-core`)
 - Build: `pnpm install --frozen-lockfile && pnpm build` (output in `apps/runner/dist`).
   `pnpm-lock.yaml` pins every package to the version the release was built with.

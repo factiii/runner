@@ -80,7 +80,7 @@ beforeEach(async () => {
   ]);
   embedder = new QueryEmbedder();
   const store = new FsObjectStore(fs.mkdtempSync(path.join(os.tmpdir(), 'runner-vault-search-')));
-  // Runner Cloud, where a member is let in (the Vault never is, vault.md
+  // Runner, where a member is let in (the Vault never is, vault.md
   // rule 2); the search is the same code on either store.
   vault = new RunnerVault(db, store, '1', () => {}, null, embedder, null, null, { storeName: 'runner' });
 });

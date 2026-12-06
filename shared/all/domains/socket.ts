@@ -1,4 +1,4 @@
-import type { AiAnsweredBy } from '../validators/aiSource';
+import type { AiAnsweredBy, AiCli } from '../validators/aiSource';
 import type { AiPromptPayload } from '../validators/oakboxBackend';
 import type {
   RoutineDueAck,
@@ -667,7 +667,7 @@ export interface ServerToClientEvents {
     ack: (
       res: RunnerAck<{
         text: string;
-        engine: 'claude' | 'codex' | 'ollama';
+        engine: AiCli | 'ollama';
         model: string | null;
       }>
     ) => void
@@ -800,7 +800,7 @@ export type RunnerScope =
        *  into its Vault (.specs/runner-vault.md "Sharing"). */
       vault?: boolean;
       /** The owner's profile board is public and the runner let the public
-       *  into Runner Cloud (`PUBLIC_VAULT_MEMBER`): read only. */
+       *  into Runner (`PUBLIC_VAULT_MEMBER`): read only. */
       vaultPublic?: boolean;
       /** They share a secure chat with the owner, whose signed Vault address
        *  names this runner: they may deliver mail to its mailbox and nothing

@@ -103,6 +103,9 @@ async function unwrap<T>(
 export function createApi(opts: {
   serverUrl: string;
   token?: string | null;
+  /** The runner's own access token, for the few routes a runner calls as
+   *  its owner (BOT_USABLE, apps/server/src/helpers/botAuth.ts). */
+  botToken?: string | null;
   fetchImpl?: FetchLike;
 }): Api {
   const base = `${opts.serverUrl.replace(/\/$/, '')}/trpc`;
@@ -114,6 +117,7 @@ export function createApi(opts: {
   // Only the server's runnerJobs procedures read this header, which keeps the
   // CLI token to jobs (apps/server/src/helpers/runnerCliAuth.ts).
   if (opts.token) headers[RUNNER_CLI_TOKEN_HEADER] = opts.token;
+  if (opts.botToken) headers['x-factiii-bot-token'] = opts.botToken;
 
   return {
     async query<T>(path: string, input: unknown): Promise<T> {

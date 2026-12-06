@@ -25,7 +25,9 @@ import {
 import { type AskEngines, type AskMessage, VaultAsk } from './ask';
 import {
   cliAnswer,
+  cliNoToolsOptions,
   cliRunSettings,
+  grokVaultMcpToml,
   ollamaBaseUrl,
   ollamaChat,
   ollamaModelsOnDisk,
@@ -47,7 +49,7 @@ const ENGINE = path.resolve(__dirname, '../..');
 
 let db: VaultDb;
 let vault: RunnerVault;
-/** The same rows as Runner Cloud, the store Claude and Codex may read
+/** The same rows as Runner, the store Claude and Codex may read
  *  (.specs/runner-vault-ask.md "Which store Ask reads"). */
 let storage: RunnerVault;
 /** A file no question's words find: only an added one reaches the model. */
@@ -214,7 +216,7 @@ before(async () => {
   storage = new RunnerVault(db, objects, '1', () => {}, null, null, null, null, {
     storeName: 'runner'
   });
-  // Who is let in reaches Runner Cloud only: the Vault is the owner's.
+  // Who is let in reaches Runner only: the Vault is the owner's.
   await storage.handle('vaultShareSet', { memberId: '2', shared: true }, OWNER);
   await add('Insurance/insurance.txt', 'Home insurance. Policy number AB-123. Renews in May.');
   recipe = await add('Recipes/bread.txt', 'Flour, water, salt and yeast.');
@@ -364,8 +366,9 @@ describe('Ask on a runner', () => {
         }
       })
     );
-    // Claude and Codex: the runner's own refusal, the string the app matches.
-    for (const engine of ['claude', 'codex']) {
+    // Claude, Codex and Grok: the runner's own refusal, the string the app
+    // matches.
+    for (const engine of ['claude', 'codex', 'grok']) {
       await assert.rejects(
         asker.handle('vaultAsk', { engine, question: 'What is my policy number?' }, OWNER),
         (err: Error) => err.message === VAULT_OLLAMA_ONLY && isVaultOllamaOnly(err.message)
@@ -380,7 +383,7 @@ describe('Ask on a runner', () => {
     assert.equal(ran, false);
   });
 
-  it('lets the owner ask Claude and Codex about Runner Cloud', async () => {
+  it('lets the owner ask Claude and Codex about Runner', async () => {
     const asker = new VaultAsk(
       storage,
       engines({ cli: async (_engine, _prompt, mcp) => `<p>Read through ${mcp.tools.length} tools.</p>` })
@@ -414,7 +417,7 @@ describe('Ask on a runner', () => {
       ['Insurance/insurance.txt']
     );
     assert.deepEqual(state.steps, [
-      'Searching Runner Cloud on this runner',
+      'Searching Runner on this runner',
       'Reading 1 file',
       'Asking Llama 3.1 8B'
     ]);
@@ -519,6 +522,34 @@ describe('Ask on a runner', () => {
       effort: 'high',
       codexConfig: []
     });
+    // Grok takes `--model` as Claude does, from its own list; no Grok model
+    // takes an effort yet, so one is refused.
+    assert.deepEqual(cliRunSettings('grok', { model: 'grok-4.7', effort: null }), {
+      model: 'grok-4.7',
+      codexConfig: []
+    });
+    assert.deepEqual(cliRunSettings('grok', { model: null, effort: 'low' } as never), {
+      codexConfig: []
+    });
+    assert.deepEqual(cliRunSettings('grok', { model: 'sonnet', effort: null } as never), {
+      codexConfig: []
+    });
+  });
+
+  it('gives Grok its Vault server as a folder config, the token left in the env', () => {
+    const toml = grokVaultMcpToml('http://127.0.0.1:4242/mcp');
+    assert.equal(
+      toml,
+      '[mcp_servers.factiii-vault]\nurl = "http://127.0.0.1:4242/mcp"\nbearer_token_env_var = "FACTIII_VAULT_MCP_TOKEN"\n'
+    );
+    // No --mcp-config for Grok (it has none), its own built-in names, and no
+    // MCP server read from Claude's or Cursor's config.
+    const grok = cliNoToolsOptions('grok');
+    assert.equal(grok.mcpConfig, undefined);
+    assert.doesNotMatch(grok.disallowedTools ?? '', /NotebookEdit|Task/);
+    assert.equal(grok.env?.GROK_CLAUDE_MCPS_ENABLED, '0');
+    assert.equal(grok.env?.GROK_CURSOR_MCPS_ENABLED, '0');
+    assert.equal(cliNoToolsOptions('claude').mcpConfig, '{"mcpServers":{}}');
   });
 
   it('answers the owner with Codex in a read-only sandbox, through the same tools', async () => {

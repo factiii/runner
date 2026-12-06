@@ -404,9 +404,9 @@ enum UploadSource {
   DROPBOX
   // A screen recording kept on the owner's runner, not in R2
   // (.specs/screen-recording.md → Where a recording is stored): RUNNER is its
-  // Runner Cloud, VAULT its Vault. `externalId` is `<runnerId>:<fileId>`, the
+  // Runner, VAULT its Vault. `externalId` is `<runnerId>:<fileId>`, the
   // file's id in that store; `key` and the RAW variant are the small poster
-  // frame kept on Cloud, so the post renders while the runner is off.
+  // frame kept on Factiii, so the post renders while the runner is off.
   RUNNER
   VAULT
 }

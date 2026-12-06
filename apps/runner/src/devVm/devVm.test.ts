@@ -58,17 +58,29 @@ describe('readDevVmSettings', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'devvm-'));
 
   it('is OFF with no file, and off any OS but macOS', () => {
-    assert.deepEqual(readDevVmSettings(dir, 'darwin'), { enabled: false, profile: 'default' });
+    assert.deepEqual(readDevVmSettings(dir, 'darwin'), {
+      enabled: false,
+      profile: 'default'
+    });
     fs.writeFileSync(path.join(dir, 'devvm.json'), JSON.stringify({ enabled: true, profile: 'dev' }));
-    assert.deepEqual(readDevVmSettings(dir, 'darwin'), { enabled: true, profile: 'dev' });
-    assert.deepEqual(readDevVmSettings(dir, 'linux'), { enabled: false, profile: 'default' });
+    assert.deepEqual(readDevVmSettings(dir, 'darwin'), {
+      enabled: true,
+      profile: 'dev'
+    });
+    assert.deepEqual(readDevVmSettings(dir, 'linux'), {
+      enabled: false,
+      profile: 'default'
+    });
   });
 
   it('reads anything odd as off, or the default profile', () => {
     fs.writeFileSync(path.join(dir, 'devvm.json'), '{not json');
     assert.equal(readDevVmSettings(dir, 'darwin').enabled, false);
     fs.writeFileSync(path.join(dir, 'devvm.json'), JSON.stringify({ enabled: 'yes', profile: '../x' }));
-    assert.deepEqual(readDevVmSettings(dir, 'darwin'), { enabled: false, profile: 'default' });
+    assert.deepEqual(readDevVmSettings(dir, 'darwin'), {
+      enabled: false,
+      profile: 'default'
+    });
   });
 });
 
@@ -78,7 +90,11 @@ describe('DevVm.ready', () => {
     new DevVm({
       configDir: fs.mkdtempSync(path.join(os.tmpdir(), 'dv-')),
       settings: { enabled: true, profile: 'dev' },
-      homes: { claude: '/nope/claude', codex: '/nope/codex' },
+      homes: {
+        claude: '/nope/claude',
+        codex: '/nope/codex',
+        grok: '/nope/grok'
+      },
       claudeToken: () => '',
       spaces: () => [],
       spawn,
@@ -111,6 +127,39 @@ describe('DevVm.ready', () => {
     const before = fake.calls.length;
     await devVm.ready();
     assert.equal(fake.calls.length, before);
+    await devVm.stop();
+  });
+
+  // The dev VM is macOS-only, and the copy uses macOS tar's flags.
+  it('copies Grok’s config and its plugin (following the link) into the VM, never its auth.json', { skip: process.platform !== 'darwin' }, async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'dv-grok-'));
+    const grok = path.join(root, 'agent-home', 'grok');
+    const plugin = path.join(root, 'plugin', 'factiii');
+    fs.mkdirSync(path.join(grok, 'installed-plugins'), { recursive: true });
+    fs.mkdirSync(plugin, { recursive: true });
+    fs.writeFileSync(path.join(plugin, 'plugin-marker.json'), '{}');
+    fs.symlinkSync(plugin, path.join(grok, 'installed-plugins', 'factiii-1'));
+    fs.writeFileSync(path.join(grok, 'config.toml'), '[plugins]\n');
+    fs.writeFileSync(path.join(grok, 'auth.json'), '{"cursor::session":{"refresh_token":"SECRET-TOKEN"}}');
+    const fake = fakeSpawn((call) => (call.remote.includes('boot_id') ? { stdout: 'boot-1\n' } : {}));
+    const devVm = new DevVm({
+      configDir: root,
+      settings: { enabled: true, profile: 'dev' },
+      homes: { claude: path.join(root, 'agent-home', 'claude'), codex: path.join(root, 'agent-home', 'codex'), grok },
+      claudeToken: () => '',
+      spaces: () => [],
+      spawn: fake.spawn,
+      hostExec: okHost
+    });
+    await devVm.ready();
+    const tar = fake.calls.find((c) => c.remote.startsWith('tar -xf'));
+    assert.ok(tar);
+    assert.ok(tar.stdin.includes('agent-home/grok/config.toml'));
+    assert.ok(tar.stdin.includes('agent-home/grok/installed-plugins/factiii-1/plugin-marker.json'));
+    assert.ok(!tar.stdin.includes('auth.json'));
+    // The sign-in reaches the VM only through the sync, on stdin.
+    const push = fake.calls.find((c) => c.stdin.includes('SECRET-TOKEN') && c !== tar);
+    assert.ok(push && !push.remote.includes('SECRET-TOKEN') && push.remote.includes(path.join(grok, 'auth.json')));
     await devVm.stop();
   });
 

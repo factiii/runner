@@ -14,6 +14,7 @@ import type {
   TerminalDefault
 } from '../../domains/electron';
 import { isGithubOAuthAppToken } from './github-auth';
+import { type AgentProvider, isAgentProvider } from './providers';
 import type { CardAIConfig } from './session';
 
 export type StoredGitConnection = {
@@ -386,10 +387,7 @@ export const TERMINAL_COMMAND_MAX = 500;
 /** A board that never picked what its new terminals start gets Claude Code
  *  (Jon, 2026-11-09); so does a value this runner does not know. */
 export function resolveTerminalDefault(value: unknown): TerminalDefault {
-  return value === 'claude' ||
-    value === 'codex' ||
-    value === 'command' ||
-    value === 'shell'
+  return isAgentProvider(value) || value === 'command' || value === 'shell'
     ? value
     : 'claude';
 }
@@ -417,16 +415,10 @@ export function cleanTerminalCommand(raw: string): string {
  */
 export function terminalBootCommand(
   config: Pick<CardAIConfig, 'terminalDefault' | 'terminalCommand'>,
-  launch: { claude: string; codex: string }
+  launch: Record<AgentProvider, string>
 ): string | null {
-  switch (resolveTerminalDefault(config.terminalDefault)) {
-    case 'claude':
-      return launch.claude;
-    case 'codex':
-      return launch.codex;
-    case 'command':
-      return config.terminalCommand?.trim() || null;
-    default:
-      return null;
-  }
+  const pick = resolveTerminalDefault(config.terminalDefault);
+  if (isAgentProvider(pick)) return launch[pick];
+  if (pick === 'command') return config.terminalCommand?.trim() || null;
+  return null;
 }

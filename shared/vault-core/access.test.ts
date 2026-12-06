@@ -18,7 +18,7 @@ import {
 } from './access';
 
 // Who gets into the runner's stores: the Vault, its owner alone; Runner
-// Cloud, the owner or a member both halves let in (the server's vouch and the
+// Factiii, the owner or a member both halves let in (the server's vouch and the
 // runner's own list); and never over the relay.
 
 const owner = { role: 'owner' as const, userId: '1', name: 'Owner' };
@@ -41,7 +41,7 @@ describe('vault access', () => {
     assert.equal(vaultRole(member(false), members), null);
   });
 
-  it('lets a member into Runner Cloud only, never the Vault', () => {
+  it('lets a member into Runner only, never the Vault', () => {
     const members = new Set(['2']);
     assert.equal(vaultRole(member(true), members, 'runner'), 'member');
     // Both halves, and still nobody in the Vault (vault.md rule 2).
@@ -49,7 +49,7 @@ describe('vault access', () => {
     assert.equal(vaultRole(owner, new Set(), 'vault'), 'owner');
   });
 
-  it('lets a public board reader read Runner Cloud only with both halves', () => {
+  it('lets a public board reader read Runner only with both halves', () => {
     const stranger = { ...member(false, '9'), vaultPublic: true };
     // The runner let the public in, the server vouched the board is public.
     assert.equal(vaultRole(stranger, new Set([PUBLIC_VAULT_MEMBER])), 'reader');

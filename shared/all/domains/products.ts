@@ -5,6 +5,39 @@ export type Product =
 
 export type RewardItem = RouterOutputs['products']['tronRewards']['rewards'][0];
 
+// ---------------------------------------------------------------------------
+// Earned rewards: how far along each one is (.specs/trons.md "Earned rewards")
+// ---------------------------------------------------------------------------
+// The goal of each reward, by TronRewardItem.slug. The server pays out when a
+// count reaches it (routers/posts.ts) and reports progress toward it
+// (products.tronRewards), so both read the same number.
+export const REWARD_TARGETS: Record<string, number> = {
+  PUBLISH_10TH_POST: 10,
+  GET_100_UPVOTES: 100,
+  VERIFY_EMAIL_ADDRESS: 1,
+  REFERRAL: 1
+};
+
+/** The progress line a reward card shows, the same on web and phone. */
+export const rewardProgressText = (
+  slug: string,
+  { current, target }: { current: number; target: number }
+): string => {
+  const of = `${Math.min(current, target).toLocaleString()} / ${target.toLocaleString()}`;
+  switch (slug) {
+    case 'PUBLISH_10TH_POST':
+      return `${of} posts`;
+    case 'GET_100_UPVOTES':
+      return `Best post: ${of} upvotes`;
+    case 'VERIFY_EMAIL_ADDRESS':
+      return current >= target ? 'Email: verified' : 'Email: not yet verified';
+    case 'REFERRAL':
+      return `Referrals: ${of}`;
+    default:
+      return of;
+  }
+};
+
 export enum ProductType {
   TRON = 'TRON',
   FOUNDERS_TOKEN = 'FOUNDERS_TOKEN',

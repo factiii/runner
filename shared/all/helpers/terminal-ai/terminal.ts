@@ -221,7 +221,7 @@ export class TerminalManager {
     const chatHolds =
       creating &&
       bootsAgent &&
-      msg.resumeProvider !== 'codex' &&
+      (msg.resumeProvider ?? 'claude') === 'claude' &&
       this.chatClaimsTab(msg.postId);
 
     // Only when there's no thread to resume: a resumed conversation already
@@ -366,7 +366,8 @@ export class TerminalManager {
           agent?.boot
             ? (terminalBootCommand(agent.boot, {
                 claude: newAgentCommand('claude', [], claudeFlags),
-                codex: newAgentCommand('codex', codexFlags)
+                codex: newAgentCommand('codex', codexFlags),
+                grok: newAgentCommand('grok')
               }) ?? undefined)
             : undefined,
           claudeFlags

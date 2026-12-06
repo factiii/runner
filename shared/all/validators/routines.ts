@@ -45,14 +45,24 @@ const routineFields = {
   /** 0 = Sunday … 6 = Saturday. */
   daysOfWeek: z.array(z.number().int().min(0).max(6)).max(7),
   enabled: z.boolean(),
-  maxTronsPerRun: tronCapSchema,
-  maxTronsPerDay: tronCapSchema,
+  /** No longer read: the caps are the account's (routineSettingsSchema).
+   *  Old apps still send them. */
+  maxTronsPerRun: tronCapSchema.optional(),
+  maxTronsPerDay: tronCapSchema.optional(),
   /** Absent from a client older than it: IMPORTANT. */
   notify: routineNotifySchema.default('IMPORTANT'),
-  /** May its tools read X (search, posts, mentions) / post to X as the
-   *  owner. Each is paid in Trons. Absent from an older client: off. */
+  /** xRead is no longer read: every run may read X, paid in Trons. xWrite:
+   *  may post to X as the owner. Absent from an older client: off. */
   xRead: z.boolean().default(false),
-  xWrite: z.boolean().default(false)
+  xWrite: z.boolean().default(false),
+  /** May post to Factiii as the owner / change the owner's boards (cards).
+   *  Absent (an older client): left as they are. */
+  factiiiPost: z.boolean().optional(),
+  boardWrite: z.boolean().optional(),
+  /** Where a finished answer goes besides History: a post in this space, a
+   *  card on this board. Absent: left as they are; null: nowhere. */
+  resultSpaceSlug: z.string().min(1).max(128).nullable().optional(),
+  resultBoardSlug: z.string().min(1).max(128).nullable().optional()
 };
 
 const runnerNeedsBoard = (v: {
@@ -76,6 +86,14 @@ export const updateRoutineSchema = z
   .refine(runnerNeedsBoard, RUNNER_NEEDS_BOARD);
 export type UpdateRoutineInput = z.infer<typeof updateRoutineSchema>;
 
+/** Trons all of a person's routines may spend in one run, and in one UTC day
+ *  together. Null: no limit but the balance. */
+export const routineSettingsSchema = z.object({
+  maxTronsPerRun: tronCapSchema,
+  maxTronsPerDay: tronCapSchema
+});
+export type RoutineSettings = z.infer<typeof routineSettingsSchema>;
+
 export const routineIdSchema = z.object({ id: z.number().int().positive() });
 
 export const routineRunsSchema = z.object({
@@ -93,7 +111,10 @@ export const routineDueFrameSchema = z.object({
   title: z.string().min(1).max(ROUTINE_TITLE_MAX),
   /** The routine's prompt, plus the line on marking an answer important
    *  (ROUTINE_IMPORTANT_HINT) when it notifies only then. */
-  prompt: z.string().min(1).max(ROUTINE_PROMPT_MAX + 1_000),
+  prompt: z
+    .string()
+    .min(1)
+    .max(ROUTINE_PROMPT_MAX + 1_000),
   /** The routine owner's user id: the session acts for them. */
   userId: z.number().int().positive()
 });

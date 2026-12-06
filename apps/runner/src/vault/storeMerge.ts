@@ -6,7 +6,7 @@ import type { VaultDb } from './db';
 // A runner store's backup merged into the store (.specs/oakbox-stores.md →
 // Backups for the runner stores; Jon, 2026-11-24): what the backup holds and
 // the store does not is added, nothing already there is changed, as the
-// Cloud's restore does. A file is its Upload row, its post and its words;
+// Factiii's restore does. A file is its Upload row, its post and its words;
 // a note is its post and words. Both are matched by their ids (the Upload's
 // id, the post's uuid), never by the integer ids, which two stores reuse.
 //

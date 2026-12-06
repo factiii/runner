@@ -4,11 +4,12 @@ import path from 'node:path';
 
 import { assertAgentSignedIn, spawnAgent } from '@shared/all/helpers/board-agent-core/agent';
 import { hostTarget } from '@shared/all/helpers/board-agent-core/exec';
+import type { AgentProvider } from '@shared/all/helpers/board-agent-core/providers';
 
 import { localAiMachine } from '../machine';
 import { CONFIG_DIR } from '../paths';
 import type { AskEngines } from './ask';
-import { CLI_DISALLOWED_TOOLS, ollamaBaseUrl } from './askEngines';
+import { cliNoToolsOptions, ollamaBaseUrl } from './askEngines';
 import { modelTitle } from './askChats';
 import type { CategorizeEngines } from './categorize';
 
@@ -54,12 +55,12 @@ async function ollamaJson(
   return body.message?.content ?? '';
 }
 
-/** Claude or Codex with no tools at all: Claude in `plan`, every built-in
- *  tool disallowed and no MCP server (an empty `--strict-mcp-config`);
- *  Codex in its read-only sandbox. In an empty folder, as Ask runs them.
- *  A stop kills the process. */
+/** Claude, Codex or Grok with no tools at all, as cliPlainAnswer runs them:
+ *  `dontAsk` with `--tools ""`, every built-in tool disallowed and no MCP
+ *  server (`cliNoToolsOptions`); Codex in its read-only sandbox. In an empty
+ *  folder, as Ask runs them. A stop kills the process. */
 async function cliJson(
-  engine: 'claude' | 'codex',
+  engine: AgentProvider,
   system: string,
   prompt: string,
   signal: AbortSignal
@@ -72,9 +73,9 @@ async function cliJson(
       cwd,
       prompt: `${system}\n\n${prompt}`,
       allowedTools: '',
-      disallowedTools: CLI_DISALLOWED_TOOLS,
-      permissionMode: 'plan',
-      mcpConfig: JSON.stringify({ mcpServers: {} }),
+      tools: '',
+      permissionMode: 'dontAsk',
+      ...cliNoToolsOptions(engine),
       callbacks: {}
     });
     const stop = () => proc.kill();

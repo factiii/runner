@@ -8,7 +8,7 @@ import { describe, it } from 'node:test';
 import { build } from 'esbuild';
 
 // vault-core never talks to the network (.specs/runner-vault.md "vault-core",
-// SECURITY.md): what the Vault and Runner Cloud hold leaves the machine only
+// SECURITY.md): what the Vault and Runner hold leaves the machine only
 // through the runner's own link, which is not in this package. This bundles
 // every vault-core module the way the runner's build does, following
 // @shared/* (so the @shared/all files it reaches are checked too), and

@@ -5,7 +5,7 @@ import { atomicWrite, BLOB_KIND, openBlob, sealBlob } from './crypto';
 // The encrypted Vault's database (.specs/vault.md "Encryption and the
 // Vault key"): PGlite in memory in its own process, and on disk only an encrypted
 // dump, `parts/vault/db.sealed` (AES-256-GCM under the master key, crypto.ts
-// `sealBlob`). Runner Cloud is the same, at `parts/runner-storage/db.sealed`,
+// `sealBlob`). Runner is the same, at `parts/runner-storage/db.sealed`,
 // under the key the runner holds (runnerCloudSeal.ts; the runner keeps it,
 // apps/runner/src/vault/runnerCloudKey.ts).
 //
@@ -61,7 +61,7 @@ export type SealedVaultDbOptions<Op extends { op: string }> = {
   key: () => Buffer;
   /** Called on every database call: the idle lock's activity. */
   onActivity?: () => void;
-  /** The store, in the log's words: the Vault, or Runner Cloud (sealed the
+  /** The store, in the log's words: the Vault, or Runner (sealed the
    *  same way under the runner's own key, runnerCloudSeal.ts). */
   what?: string;
   log?: (line: string) => void;

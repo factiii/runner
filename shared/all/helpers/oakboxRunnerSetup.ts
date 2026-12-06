@@ -5,6 +5,7 @@ import type {
   RunnerPartsState
 } from '../domains/electron';
 import type { RunnerPartId } from '../validators/runnerParts';
+import { isAgentProvider } from './board-agent-core/providers';
 import { RUNNER_UNKNOWN_ACTION_PREFIX } from './runnerVaultBackup';
 import { storeErrorText } from './storeErrors';
 
@@ -37,22 +38,23 @@ export const RUNNER_OUTDATED =
 
 /** A Backend failure in words: the update for an outdated runner, a store
  *  refusal in plain words (storeErrors.ts: a locked Vault, an empty or
- *  closed Runner Cloud), else the runner's own message. */
+ *  closed Runner), else the runner's own message. */
 export const runnerSetupError = (message: string): string =>
   isRunnerOutdated(message) ? RUNNER_OUTDATED : storeErrorText(message);
 
 /** The parts Oakbox uses, in install order. Vault search is offered only
  *  where the runner has it (a Mac with Apple silicon, or Linux). `vault` is
- *  storage and search together, from a runner from before modules. Claude
- *  and Codex are Ask's choice, not a need; an added one asks to be signed
- *  in. */
+ *  storage and search together, from a runner from before modules. Claude,
+ *  Codex and Grok are Ask's choice, not a need; an added one asks to be
+ *  signed in. */
 const OAKBOX_PARTS: RunnerPartId[] = [
   'vault-storage',
   'vault-search',
   'vault',
   'local-ai',
   'claude',
-  'codex'
+  'codex',
+  'grok'
 ];
 
 /** Each part in Backend's words, never its install name ("Vault storage"):
@@ -63,12 +65,9 @@ const PART_NAMES: Partial<Record<RunnerPartId, string>> = {
   vault: 'file storage',
   'local-ai': 'the research agent on this computer',
   claude: 'Claude',
-  codex: 'Codex'
+  codex: 'Codex',
+  grok: 'Grok'
 };
-
-type CliPartId = 'claude' | 'codex';
-const isCliPart = (id: RunnerPartId): id is CliPartId =>
-  id === 'claude' || id === 'codex';
 
 const MB_PER_GB = 1000;
 
@@ -84,8 +83,8 @@ export type SetupPartRow = {
   /** What an add needs (its disk, or what only a person can do), or that
    *  it is not running; empty when there is nothing to say. */
   line: string;
-  /** Added, or null while it offers a button or a job runs. Claude and
-   *  Codex are Added once signed in too. */
+  /** Added, or null while it offers a button or a job runs. Claude, Codex
+   *  and Grok are Added once signed in too. */
   state: 'Added' | null;
   /** The one button it offers now. */
   action: 'add' | 'start' | 'signin' | null;
@@ -94,7 +93,7 @@ export type SetupPartRow = {
 
 function setupRow(
   part: RunnerPart,
-  /** Claude's or Codex's sign-in; null while it is not known. */
+  /** A CLI's sign-in; null while it is not known. */
   signedIn?: boolean | null
 ): SetupPartRow {
   const busy = part.job?.state === 'running';
@@ -130,9 +129,8 @@ function setupRow(
 }
 
 /** The rows Backend shows for one runner's parts, in OAKBOX_PARTS' order.
- *  `signins`: Claude's and Codex's, read apart (`cliSignins`); null while
- *  not read yet, undefined from a runner that cannot say (the parts alone
- *  then). */
+ *  `signins`: the CLIs', read apart (`cliSignins`); null while not read
+ *  yet, undefined from a runner that cannot say (the parts alone then). */
 export function oakboxSetupRows(
   state: RunnerPartsState,
   signins?: RunnerCliSignins | null
@@ -150,8 +148,9 @@ export function oakboxSetupRows(
     const part = parts.get(id);
     if (!part) return [];
     let signedIn: boolean | null | undefined;
-    if (isCliPart(id) && signins !== undefined) {
-      signedIn = signins?.[id].signedIn ?? null;
+    if (isAgentProvider(id) && signins !== undefined) {
+      // A runner from before Grok leaves it out.
+      signedIn = signins?.[id]?.signedIn ?? null;
     }
     return [setupRow(part, signedIn)];
   });

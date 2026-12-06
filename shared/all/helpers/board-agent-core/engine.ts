@@ -55,7 +55,7 @@ import {
   sessionProvider
 } from './boardTerminal';
 import { ClaudeLoginFlow } from './claude-login';
-import { CodexLoginFlow } from './codex-login';
+import { type DeviceLoginCli, DeviceLoginFlow } from './device-login';
 import { EndedSessions, SESSION_ENDED_ERROR } from './ended-sessions';
 import { type ExecTarget, readSpacePorts } from './exec';
 import {
@@ -167,7 +167,7 @@ import {
 } from './port-blocks';
 import { buildPrompt } from './prompt';
 import prompts from './prompts.json';
-import { type AgentProvider, resolveProvider } from './providers';
+import { type AgentProvider, PROVIDERS, resolveProvider } from './providers';
 import { detectRepoDefaults } from './repo-defaults';
 import { sessionRunsDangerousJobs } from './runner-access';
 import { ScratchpadStore } from './scratchpad-store';
@@ -2908,8 +2908,10 @@ export class BoardAgentEngine {
   private async endSignin(key: string): Promise<void> {
     clearTimeout(this.signinExpiry.get(key));
     this.signinExpiry.delete(key);
-    if (key === 'codex') await this.codexLogin?.cancel();
     if (key === 'claude') await this.claudeLogin?.cancel();
+    else if (key === 'codex' || key === 'grok') {
+      await this.deviceLogins[key]?.cancel();
+    }
     this.activity.clear('signin', key);
   }
 
@@ -2937,10 +2939,10 @@ export class BoardAgentEngine {
     void poll.finally(() => this.activity.clear('signin', key));
   }
 
-  // ── One-click sign-in (see claude-login.ts / codex-login.ts) ──
+  // ── One-click sign-in (see claude-login.ts / device-login.ts) ──
 
   private claudeLogin: ClaudeLoginFlow | null = null;
-  private codexLogin: CodexLoginFlow | null = null;
+  private deviceLogins: Partial<Record<DeviceLoginCli, DeviceLoginFlow>> = {};
 
   async claudeLoginStart(): Promise<{ url: string }> {
     if (!this.core.isReady()) {
@@ -2960,7 +2962,7 @@ export class BoardAgentEngine {
         this.emitter.emitClaudeAuth(result);
       }
     );
-    // Same stranded-flow reclaim as codexLoginStart above.
+    // Same stranded-flow reclaim as deviceLoginStart below.
     if (this.claudeLogin.active) await this.claudeLogin.cancel();
     const started = await this.claudeLogin.start();
     this.beginSignin('claude', 'Claude sign-in');
@@ -2978,45 +2980,43 @@ export class BoardAgentEngine {
     return { success: true };
   }
 
-  async codexLoginStart(): Promise<{ url: string; code: string }> {
+  /** Device sign-in for Codex or Grok. The codex* actions are this with
+   *  cli 'codex', kept for apps that predate the generic ones. */
+  async deviceLoginStart(
+    cli: DeviceLoginCli
+  ): Promise<{ url: string; code: string }> {
     if (!this.core.isReady()) {
       throw new Error('Initialize the environment first, then sign in.');
     }
-    // Codex is not one of the basics: its sign-in installs it (npm, no root).
-    await installExtra(this.core.hostTarget(), 'codex', () => {});
+    // Not one of the basics: the sign-in installs the CLI (no root).
+    await installExtra(this.core.hostTarget(), cli, () => {});
     // On this host, as Claude's above.
-    this.codexLogin ??= new CodexLoginFlow(
+    const flow = (this.deviceLogins[cli] ??= new DeviceLoginFlow(
+      cli,
       this.core.spaceSlug,
       this.core.hostTarget(),
       (result) => {
         if (result.status === 'complete') {
-          this.core.setLoggedIn('codex', true);
-          this.onSigninChanged?.('codex', true);
+          this.core.setLoggedIn(cli, true);
+          this.onSigninChanged?.(cli, true);
         }
-        this.activity.clear('signin', 'codex');
-        this.emitter.emitCodexAuth(result);
+        this.activity.clear('signin', cli);
+        if (cli === 'codex') this.emitter.emitCodexAuth(result);
+        this.emitter.emitDeviceAuth({ cli, ...result });
       }
-    );
+    ));
     // Reclaim a stale flow: only Cancel releases the guard, so a closed modal
     // stranded it as `active`. Connect again means "give me a new code".
-    if (this.codexLogin.active) await this.codexLogin.cancel();
-    const started = await this.codexLogin.start();
-    this.beginSignin('codex', 'Codex sign-in');
+    if (flow.active) await flow.cancel();
+    const started = await flow.start();
+    this.beginSignin(cli, `${PROVIDERS[cli].label} sign-in`);
     return started;
   }
 
-  async codexLoginCancel(): Promise<{ success: boolean }> {
-    await this.codexLogin?.cancel();
-    this.activity.clear('signin', 'codex');
+  async deviceLoginCancel(cli: DeviceLoginCli): Promise<{ success: boolean }> {
+    await this.deviceLogins[cli]?.cancel();
+    this.activity.clear('signin', cli);
     return { success: true };
-  }
-
-  async claudeLogout(): Promise<{ success: boolean }> {
-    return this.logout('claude');
-  }
-
-  async codexLogout(): Promise<{ success: boolean }> {
-    return this.logout('codex');
   }
 
   /** A sign-in or sign-out made with no board (Oakbox's, the daemon's
@@ -3026,7 +3026,7 @@ export class BoardAgentEngine {
     this.core.setLoggedIn(provider, signedIn);
   }
 
-  private async logout(provider: AgentProvider): Promise<{ success: boolean }> {
+  async logout(provider: AgentProvider): Promise<{ success: boolean }> {
     if (!this.core.isReady()) {
       throw new Error('Initialize the environment first.');
     }
@@ -3251,7 +3251,7 @@ export class BoardAgentEngine {
   bareChatResume(p: BoardAgentActionMap['bareChatResume']['payload']) {
     return this.chatRuns.resume(
       String(p.postId),
-      p.provider === 'codex' ? 'codex' : 'claude',
+      resolveProvider(p.provider),
       String(p.conversationId)
     );
   }
@@ -4435,7 +4435,7 @@ export class BoardAgentEngine {
     this.inbox?.destroy();
     this.sessionInbox.close();
     void this.claudeLogin?.cancel();
-    void this.codexLogin?.cancel();
+    for (const flow of Object.values(this.deviceLogins)) void flow.cancel();
     for (const timer of this.signinExpiry.values()) clearTimeout(timer);
     this.signinExpiry.clear();
     this.claude.destroy();
@@ -4888,13 +4888,31 @@ export class BoardAgentEngine {
       case 'claudeLoginCancel':
         return (await this.claudeLoginCancel()) as BoardAgentActionMap[A]['result'];
       case 'claudeLogout':
-        return (await this.claudeLogout()) as BoardAgentActionMap[A]['result'];
+        return (await this.logout(
+          'claude'
+        )) as BoardAgentActionMap[A]['result'];
       case 'codexLoginStart':
-        return (await this.codexLoginStart()) as BoardAgentActionMap[A]['result'];
+        return (await this.deviceLoginStart(
+          'codex'
+        )) as BoardAgentActionMap[A]['result'];
       case 'codexLoginCancel':
-        return (await this.codexLoginCancel()) as BoardAgentActionMap[A]['result'];
+        return (await this.deviceLoginCancel(
+          'codex'
+        )) as BoardAgentActionMap[A]['result'];
       case 'codexLogout':
-        return (await this.codexLogout()) as BoardAgentActionMap[A]['result'];
+        return (await this.logout('codex')) as BoardAgentActionMap[A]['result'];
+      case 'deviceLoginStart':
+        return (await this.deviceLoginStart(
+          (payload as BoardAgentActionMap['deviceLoginStart']['payload']).cli
+        )) as BoardAgentActionMap[A]['result'];
+      case 'deviceLoginCancel':
+        return (await this.deviceLoginCancel(
+          (payload as BoardAgentActionMap['deviceLoginCancel']['payload']).cli
+        )) as BoardAgentActionMap[A]['result'];
+      case 'cliLogout':
+        return (await this.logout(
+          (payload as BoardAgentActionMap['cliLogout']['payload']).cli
+        )) as BoardAgentActionMap[A]['result'];
       case 'activityDismiss':
         return (await this.activityDismiss(
           payload as BoardAgentActionMap['activityDismiss']['payload']

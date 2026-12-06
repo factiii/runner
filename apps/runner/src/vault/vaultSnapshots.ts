@@ -18,7 +18,7 @@ import { sealPaths } from '@shared/vault-core/sealMigration';
 import type { VaultDb } from './db';
 import { mergeBackup, type MergeDb, type MergeResult } from './storeMerge';
 
-// The nightly backup of a runner store, the Vault or Runner Cloud
+// The nightly backup of a runner store, the Vault or Runner
 // (.specs/oakbox-stores.md → Backups for the runner stores). Hard rule (Jon,
 // 2026-11-21): a backup carries no key, and nothing unlocks the Vault on its
 // own. So this copies only what is ciphertext at rest (`db.sealed` and the
@@ -26,7 +26,7 @@ import { mergeBackup, type MergeDb, type MergeResult } from './storeMerge';
 // lands, and never copies `keys.json`. It runs while the Vault is locked, with
 // no key.
 //
-// Runner Cloud is backed up the same way, one instance per store (Jon,
+// Runner is backed up the same way, one instance per store (Jon,
 // 2026-11-24): its key stays out of the backup too; the owner's device keeps
 // a copy of it (`vaultSnapshots { withKey }`), which is what opens a backup
 // on a new computer.
@@ -47,7 +47,7 @@ const DIR_MODE = 0o700;
 const FILE_MODE = 0o600;
 /** A backup's folder name starts with its store's. */
 const PREFIX: Record<RunnerStoreName, string> = { vault: 'vault', runner: 'runner-cloud' };
-const WHAT: Record<RunnerStoreName, string> = { vault: 'Vault', runner: 'Runner Cloud' };
+const WHAT: Record<RunnerStoreName, string> = { vault: 'Vault', runner: 'Runner' };
 const OBJECT_FILE = /^[0-9a-f]{64}(\.json)?$/;
 const MAGIC_BYTES = 4;
 const MANIFEST = 'manifest.json';
@@ -56,10 +56,10 @@ const OBJECTS = 'objects';
 
 export const VAULT_NOT_ENCRYPTED_BACKUP =
   'Encrypt your Vault first: only an encrypted Vault is backed up.';
-const RUNNER_CLOUD_EMPTY = 'Runner Cloud has nothing in it to back up yet.';
+const RUNNER_CLOUD_EMPTY = 'Runner has nothing in it to back up yet.';
 const WRONG_VAULT = 'This backup belongs to another Vault, so this Vault’s key cannot open it. Nothing was changed.';
 export const RUNNER_CLOUD_KEY_NEEDED =
-  'This backup is from another computer’s Runner Cloud. Restore it from a device that kept that Runner Cloud’s key, or enter the key.';
+  'This backup is from another computer’s Runner. Restore it from a device that kept that Runner’s key, or enter the key.';
 const WRONG_KEY = 'That key does not open this backup. Nothing was changed.';
 const DAMAGED = 'This backup is damaged. Nothing was changed.';
 
@@ -77,7 +77,7 @@ export type SnapshotKeys = {
   sealed(): boolean;
   /** Being encrypted in place now. */
   busy(): boolean;
-  /** Its key is in memory (Runner Cloud's always is). */
+  /** Its key is in memory (Runner's always is). */
   unlocked(): boolean;
   key(): Buffer;
   /** The id its key file names, or null with none. */
@@ -192,7 +192,7 @@ export class VaultSnapshots {
     this.store = options.store ?? 'vault';
     // Under `parts`, as a board's folder is `<runner dir>/<slug>`.
     this.home = path.join(options.runnerDir, 'parts', 'store-backups');
-    // The Vault's file keeps the name it had before Runner Cloud's backups.
+    // The Vault's file keeps the name it had before Runner's backups.
     this.settingsFile = path.join(this.home, this.store === 'vault' ? 'settings.json' : 'runner-cloud.json');
     this.name = nameRule(PREFIX[this.store]);
     this.keys = options.keys;

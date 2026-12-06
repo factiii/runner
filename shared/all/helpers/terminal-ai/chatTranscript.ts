@@ -3,8 +3,9 @@
 //
 // Claude Code appends one JSON object per line to
 // `$CLAUDE_CONFIG_DIR/projects/<cwd slug>/<session id>.jsonl` as the
-// conversation goes; Codex to its rollout file (codexTranscript.ts). Which
-// file, and how a line reads, is the session's CLI's (chatCli.ts). The chat
+// conversation goes; Codex to its rollout file (codexTranscript.ts); Grok
+// keeps a database, read as lines (grokTranscript.ts). Which file, and how a
+// line reads, is the session's CLI's (chatCli.ts). The chat
 // reads that file from a byte offset, so each poll costs only what was
 // appended since the last one. It is the same file whichever ran the turn:
 // the chat's own headless run (chatRun.ts) or the CLI resumed in the
@@ -107,7 +108,8 @@ export function toolSummary(input: unknown): string {
   return oneLine(pick, SUMMARY_MAX);
 }
 
-function resultPreview(content: unknown): string {
+/** The first lines of a tool's output (text, or Claude's content blocks). */
+export function resultPreview(content: unknown): string {
   let text = '';
   if (typeof content === 'string') text = content;
   else if (Array.isArray(content)) {
@@ -247,16 +249,34 @@ export function parseTranscriptChunk(
   };
 }
 
+const OPEN_FILE = 'f="$1"; [ -f "$f" ] || exit 0';
+
+/** `script` (OPEN_FILE, then lines reading "$f") as `cli` reads its
+ *  session file: as it is, or through a temp file of its lines when it is
+ *  not lines (chatCli.ts `lines`). */
+const scriptFor = (cli: ChatCli, script: string[]): string =>
+  (cli.lines
+    ? [
+        OPEN_FILE,
+        't=$(mktemp) || exit 0',
+        'trap \'rm -f "$t"\' EXIT',
+        cli.lines,
+        'f="$t"',
+        ...script.slice(1)
+      ]
+    : script
+  ).join('\n');
+
 // The transcript $1 (the CLI's file for one conversation, chatCli.ts, named
 // by its id: never "the newest file there", since every chat session on a
 // board shares the workspace). Prints the conversation's id ($2) and the
 // file's size, then up to $4 bytes from byte $3.
 const READ_SCRIPT = [
-  'f="$1"; [ -f "$f" ] || exit 0',
+  OPEN_FILE,
   'printf \'%s\\n\' "$2"',
   'wc -c < "$f" | tr -d " "',
   'tail -c +$(($3 + 1)) "$f" | head -c "$4"'
-].join('\n');
+];
 
 // Where the line of file $1 holding byte $2 ends, as bytes past $2 (its
 // newline included), counted by wc so a cut through a character cannot skew
@@ -264,10 +284,10 @@ const READ_SCRIPT = [
 // count runs to the end of the file and it is not, the line is still being
 // written.
 const LINE_END_SCRIPT = [
-  'f="$1"; [ -f "$f" ] || exit 0',
+  OPEN_FILE,
   'tail -c +$(($2 + 1)) "$f" | head -n 1 | wc -c | tr -d " "',
   'tail -c 1 "$f" | od -An -tx1 | tr -d " \n"'
-].join('\n');
+];
 
 /** What the transcript of the card's agent (`cli`, the session's CLI)
  *  gained since `offset`. `sessionId` names the file `offset` belongs to (''
@@ -309,7 +329,7 @@ export async function readChatTranscript(
     const out = await target.run([
       'sh',
       '-c',
-      READ_SCRIPT,
+      scriptFor(cli, READ_SCRIPT),
       'sh',
       file,
       reading,
@@ -330,7 +350,7 @@ export async function readChatTranscript(
     const out = await target.run([
       'sh',
       '-c',
-      LINE_END_SCRIPT,
+      scriptFor(cli, LINE_END_SCRIPT),
       'sh',
       file,
       String(from)
@@ -394,11 +414,11 @@ const PROJECT_OF =
   'if t=$(git -C "$d" rev-parse --show-toplevel 2>/dev/null); then printf \'%s\\ngit\\n\' "$t"; else (cd "$d" && pwd -P); fi';
 
 const WORK_PATH_SCRIPT = [
-  'f="$1"; [ -f "$f" ] || exit 0',
+  OPEN_FILE,
   'd=$(tail -c 262144 "$f" | grep -o \'"cwd":"[^"]*"\' | tail -n 1 | sed \'s/^"cwd":"//; s/"$//\')',
   '[ -n "$d" ] && [ -d "$d" ] || exit 0',
   PROJECT_OF
-].join('\n');
+];
 
 const parseProject = (out: string): { path: string; git: boolean } | null => {
   const [path, git] = out.split('\n');
@@ -427,7 +447,8 @@ export async function resolveWorkPath(
 
 /** Where the agent of `conversation` (started in `cwd`) is working now: the
  *  project of the folder its last step ran in, as the CLI records it (Claude
- *  on every line, Codex on each turn's context). Null when nothing says. */
+ *  on every line, Codex on each turn's context; Grok does not). Null when
+ *  nothing says. */
 export async function readWorkPath(
   target: ExecTarget,
   cwd: string,
@@ -438,7 +459,7 @@ export async function readWorkPath(
   const file = await cli.transcriptFile(target, cwd, conversation);
   if (!file) return null;
   const out = await target
-    .run(['sh', '-c', WORK_PATH_SCRIPT, 'sh', file])
+    .run(['sh', '-c', scriptFor(cli, WORK_PATH_SCRIPT), 'sh', file])
     .catch(() => '');
   return parseProject(out);
 }

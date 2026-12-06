@@ -15,6 +15,7 @@ import type {
   CliAskSettings,
   CODEX_ASK_EFFORTS,
   CODEX_ASK_MODELS,
+  GROK_ASK_MODELS,
   DataLocation
 } from '../validators/oakboxBackend';
 import { LOCAL_AI_MODELS, type LocalAiModelFit } from './localAiModels';
@@ -23,12 +24,12 @@ import { LOCAL_AI_MODELS, type LocalAiModelFit } from './localAiModels';
 // and the words, in one place for Oakbox web and the phone app. The account's
 // default location (.specs/vault.md "The default location") decides:
 //
-// - Cloud: files, Ask and chats on Factiii's servers. With a computer
+// - Factiii: files, Ask and chats on Factiii's servers. With a computer
 //   chosen (`runnerId`), search and Ask also reach it: its Vault's files
 //   (lock-marked), its models and its chats, which stay on it. Vaults shared
 //   with the person are searched too. No other runner is dialed. A file can
 //   still be added to that computer from the add sheet.
-// - Runner Cloud or the Vault (Runner mode, `onRunner`): the person's own
+// - Runner or the Vault (Runner mode, `onRunner`): the person's own
 //   runner is the backend, and Oakbox uses nothing else of Factiii's
 //   (`factiiiFeatures`): files, Ask and chats are the runner's, and no plan
 //   or Trons apply. New files go to that store unless the add sheet says
@@ -36,10 +37,10 @@ import { LOCAL_AI_MODELS, type LocalAiModelFit } from './localAiModels';
 //
 // Who is let in (`needsPremium`, .specs/oakbox.md "The Premium gate", Jon,
 // 2026-11-17): the Oakbox brand (oakbox.me, the Oakbox app) needs Premium in
-// every mode; inside Factiii, Runner mode is free and only Cloud needs it.
+// every mode; inside Factiii, Runner mode is free and only Factiii needs it.
 
 export type OakboxBackend = {
-  /** Where new items go; Runner Cloud or the Vault is Runner mode. */
+  /** Where new items go; Runner or the Vault is Runner mode. */
   defaultLocation: DataLocation;
   runnerId: number | null;
   model: string | null;
@@ -48,6 +49,9 @@ export type OakboxBackend = {
   claudeEffort: (typeof CLAUDE_ASK_EFFORTS)[number] | null;
   codexModel: (typeof CODEX_ASK_MODELS)[number] | null;
   codexEffort: (typeof CODEX_ASK_EFFORTS)[number] | null;
+  grokModel: (typeof GROK_ASK_MODELS)[number] | null;
+  /** Always null: no Grok model takes an effort yet. */
+  grokEffort: null;
   /** Factiii's AI features run on `runnerId` by default, not on Trons
    *  ("AI features"). Kept in step with `aiSource` for older apps. */
   aiOnRunner: boolean;
@@ -71,6 +75,8 @@ export const DEFAULT_OAKBOX_BACKEND: OakboxBackend = {
   claudeEffort: null,
   codexModel: null,
   codexEffort: null,
+  grokModel: null,
+  grokEffort: null,
   aiOnRunner: false,
   aiSource: 'TRONS',
   aiCli: null,
@@ -99,7 +105,7 @@ export const pickRunner = <R extends { id: number; online: unknown }>(
   runners[0] ??
   null;
 
-/** Runner mode: a Runner Cloud or Vault default, so the runner is the
+/** Runner mode: a Runner or Vault default, so the runner is the
  *  backend and nothing of Factiii's content or Trons is used. Whether Premium
  *  is still needed depends on the app showing it (`needsPremium`,
  *  .specs/oakbox.md "The Premium gate"): yes on oakbox.me and in the Oakbox
@@ -145,7 +151,7 @@ export function askScope(backend: OakboxBackend): RunnerScope {
 export const usesComputer = (backend: OakboxBackend): boolean =>
   onRunner(backend) || backend.runnerId !== null;
 
-/** A place a file added now can go: Factiii Cloud, or one of the chosen
+/** A place a file added now can go: Factiii, or one of the chosen
  *  runner's two stores (.specs/vault.md "The three places"). */
 export type AddPlace = 'cloud' | RunnerStoreName;
 
@@ -160,8 +166,8 @@ export const defaultAddPlace = (backend: OakboxBackend): AddPlace =>
   PLACE_OF[backend.defaultLocation];
 
 /** The places the add sheet offers, in the order every list names them
- *  (Cloud, Runner Cloud, Vault). On Cloud, the chosen computer's stores join
- *  it; with none chosen, Cloud is the only place (the sheet offers "Add your
+ *  (Factiii, Runner, Vault). On Factiii, the chosen computer's stores join
+ *  it; with none chosen, Factiii is the only place (the sheet offers "Add your
  *  computer"). Runner mode offers the runner's two only: it sends nothing to
  *  Factiii. */
 export function addPlaces(backend: OakboxBackend): AddPlace[] {
@@ -182,13 +188,13 @@ export const addPlaceFor = (
 
 /** Where a file added now goes: the chosen runner when the place is one of
  *  its stores (the default, or picked on the add sheet), else Factiii's
- *  Cloud (null). */
+ *  Factiii (null). */
 export const addsToRunner = (
   backend: OakboxBackend,
   place: AddPlace = defaultAddPlace(backend)
 ): number | null => (place === 'cloud' ? null : backend.runnerId);
 
-/** The runner and store a file added now goes to, or null for Cloud (or a
+/** The runner and store a file added now goes to, or null for Factiii (or a
  *  runner place with no computer chosen, which takes nothing). */
 export type RunnerAddTarget = { runnerId: number; store: RunnerStoreName };
 
@@ -242,13 +248,13 @@ export function factiiiFeatures(
  * - the Oakbox brand (`oakbox`: oakbox.me and the Oakbox app) is locked
  *   without Premium wherever the files live, a runner included;
  * - inside Factiii (`factiii`: web `/oakbox`, the phone's Oakbox tile) a
- *   runner of the person's own is free, so only a Cloud default (files on
+ *   runner of the person's own is free, so only a Factiii default (files on
  *   Factiii's servers) needs Premium.
  *
  * `null` is a setting not read yet: Premium is needed until it is, so
  * nothing opens on a guess.
  *
- * This is what the screens draw, not what protects Cloud files: every Cloud
+ * This is what the screens draw, not what protects Factiii files: every Factiii
  * procedure on the server refuses an account without Premium whichever app
  * asks (`vaultAccess`), and in Runner mode the server holds no files.
  */
@@ -279,12 +285,12 @@ export function oakboxGate(
   return premium === 'no' ? 'paywall' : 'open';
 }
 
-/** The paywall inside Factiii, where it is about Cloud only: what needs the
+/** The paywall inside Factiii, where it is about Factiii only: what needs the
  *  plan, and the free way that needs none. Never shown by oakbox.me or the
  *  Oakbox app, whose paywall says only "Premium". Names no website and no
  *  price (the phone shows it too, Apple 3.1.1). */
 export const CLOUD_NEEDS_PREMIUM_LINE =
-  'Keeping your files in the Cloud, on our servers, needs a Premium plan. Every storage plan includes it.';
+  'Keeping your files in Factiii, on our servers, needs a Premium plan. Every storage plan includes it.';
 export const RUNNER_INSTEAD_TITLE = 'Or use your own runner, free';
 export const RUNNER_INSTEAD_LINE =
   'Your files and Ask stay on a computer you own, with its own AI. No plan and no Trons. You can change this in Account, under Backend.';
@@ -292,12 +298,12 @@ export const RUNNER_INSTEAD_SET_UP = 'Set up a runner';
 /** Account's plan card for someone in on their own runner with no Premium
  *  (inside Factiii only): what a plan would be for. */
 export const RUNNER_FREE_PLAN_NOTE =
-  'Your runner is free and needs no plan. A plan is for keeping files in the Cloud, on our servers.';
+  'Your runner is free and needs no plan. A plan is for keeping files in Factiii, on our servers.';
 
 /** Organize in Runner mode, about files added in the other modes. Said
  *  always: knowing whether there are any would mean asking Factiii. */
 export const RUNNER_FACTIII_FILES_NOTE =
-  'Files you added to the Cloud are kept there. They show again when you switch back.';
+  'Files you added to Factiii are kept there. They show again when you switch back.';
 
 /** Under the ways to add a file in Runner mode, in place of the cloud's AI
  *  notice (FILE_AI_NOTICE). */
@@ -314,12 +320,12 @@ export const ADD_PLACE_CHOICES: {
 }[] = [
   {
     id: 'cloud',
-    label: 'Cloud',
-    line: 'In the Cloud. Synced everywhere.'
+    label: 'Factiii',
+    line: 'In Factiii. Synced everywhere.'
   },
   {
     id: 'runner',
-    label: 'Runner Cloud',
+    label: 'Runner',
     line: 'On your computer. Any AI you choose can read it, Claude and Codex included.'
   },
   {
@@ -332,11 +338,11 @@ export const ADD_PLACE_CHOICES: {
 /** Over the add sheet's place pick. */
 export const ADD_PLACE_PICK_LABEL = 'Add to';
 
-/** The add sheet's entry when Cloud is the only place (no computer chosen):
+/** The add sheet's entry when Factiii is the only place (no computer chosen):
  *  it opens Account > Backend. */
 export const ADD_YOUR_COMPUTER = 'Add your computer';
 export const ADD_YOUR_COMPUTER_LINE =
-  'Keep files on a computer of your own too, free: in Runner Cloud or your Vault.';
+  'Keep files on a computer of your own too, free: in Runner or your Vault.';
 
 export const addPlaceChoice = (place: AddPlace) =>
   ADD_PLACE_CHOICES.find((c) => c.id === place) ?? ADD_PLACE_CHOICES[0]!;
@@ -356,7 +362,7 @@ type LocationCopy = {
   points: string[];
 };
 
-/** What a Runner Cloud and a Vault default share: Runner mode. */
+/** What a Runner and a Vault default share: Runner mode. */
 const RUNNER_MODE_POINTS = [
   'You install the Oakbox runner on that computer. It needs to be on when you use Oakbox.',
   'Free. No plan and no Trons.',
@@ -367,14 +373,14 @@ const RUNNER_MODE_POINTS = [
 // Only what is true today: the privacy policy's sections 4 and 8 for
 // Factiii, runner-vault.md and runner-vault-ask.md "Ask with a runner's model"
 // for the runner. No price is typed here: plans and Trons come from their own cards.
-// Names (card a9bec1e7, 2026-11-11): Cloud is Factiii's servers, never called a
-// vault (card 7b54ebdc); a runner holds a Vault and Runner Cloud.
+// Names (card a9bec1e7, 2026-11-11; Jon 2026-12-05): the places are Factiii (its servers), never called a
+// vault (card 7b54ebdc); a runner holds a Vault and Runner.
 /** The default location's choices in Account > Backend (.specs/vault.md
  *  "The default location"), which replaced the backend modes. */
 export const DEFAULT_LOCATIONS: LocationCopy[] = [
   {
     location: 'CLOUD',
-    title: 'Cloud',
+    title: 'Factiii',
     line: 'Easiest. Works on any device, nothing to install.',
     points: [
       'Your files are stored privately. Only you can open them.',
@@ -385,10 +391,10 @@ export const DEFAULT_LOCATIONS: LocationCopy[] = [
   },
   {
     location: 'RUNNER',
-    title: 'Runner Cloud',
-    line: 'Free. New files go to Runner Cloud, on a computer you own.',
+    title: 'Runner',
+    line: 'Free. New files go to Runner, on a computer you own.',
     points: [
-      'Any AI you choose can read Runner Cloud, Claude and Codex included. You can still add a file to your Vault instead.',
+      'Any AI you choose can read Runner, Claude and Codex included. You can still add a file to your Vault instead.',
       ...RUNNER_MODE_POINTS
     ]
   },
@@ -398,7 +404,7 @@ export const DEFAULT_LOCATIONS: LocationCopy[] = [
     line: 'Most private. New files go to your Vault, on a computer you own.',
     points: [
       VAULT_DEFINITION,
-      'You can still add a file to Runner Cloud instead.',
+      'You can still add a file to Runner instead.',
       ...RUNNER_MODE_POINTS
     ]
   }
@@ -410,7 +416,7 @@ export const BACKEND_INTRO =
   'Choose where new files go and where your research agent runs. You can pick another place each time you add.';
 
 /** The default locations Account > Backend offers: all three once the
- *  account has a runner; with none, Cloud only (and "Add your computer"
+ *  account has a runner; with none, Factiii only (and "Add your computer"
  *  under it), keeping a runner default already saved so it still shows. */
 export function defaultLocationChoices(
   backend: OakboxBackend,
@@ -480,7 +486,7 @@ export function backendHealthLine(health: RunnerMachineHealth): string | null {
 // ── Research agent ──
 
 /** Backend's research-agent block: Runner mode starts Ask on the one on
- *  this computer; Cloud starts it on ours, so these are extras. */
+ *  this computer; Factiii starts it on ours, so these are extras. */
 const AGENTS_COPY = {
   RUNNER: {
     heading: 'Research agent',
@@ -499,7 +505,8 @@ export const agentsCopy = (backend: OakboxBackend) =>
 export const AGENT_TITLES = {
   local: { title: 'On this computer', by: 'Fully private and free.' },
   claude: { title: 'Claude', by: 'Uses your Claude account.' },
-  codex: { title: 'Codex', by: 'Uses your ChatGPT account.' }
+  codex: { title: 'Codex', by: 'Uses your ChatGPT account.' },
+  grok: { title: 'Grok', by: 'Uses your Grok account.' }
 } as const;
 
 /** The mark on the agent Ask starts with. */
@@ -722,7 +729,7 @@ export function downloadsLabel(n: number): string {
 
 /** A tag's facts in a line: "5.2 GB · 40K context · Text, Image". */
 export function libraryTagFacts(tag: OllamaLibraryTag): string {
-  let size: string | null = tag.cloud ? 'Cloud' : null;
+  let size: string | null = tag.cloud ? 'Factiii' : null;
   if (tag.sizeGb !== null) size = modelSizeLabel(tag.sizeGb);
   return [size, tag.context ? `${tag.context} context` : null, tag.input]
     .filter(Boolean)
@@ -789,16 +796,18 @@ export function modelJobPercent(job: RunnerLocalAiJob): number | null {
   return Math.round(share);
 }
 
-// ── Claude and Codex ──
+// ── Claude, Codex and Grok ──
 
-type CliEngine = 'claude' | 'codex';
+type CliEngine = AiCli;
 
 /** A CLI's own model or effort, where none is picked. */
 export const CLI_AUTOMATIC = 'Automatic';
 
 /** The names Backend and Ask's menu give the models and efforts. */
 export const CLI_MODEL_LABELS: Record<
-  (typeof CLAUDE_ASK_MODELS)[number] | (typeof CODEX_ASK_MODELS)[number],
+  | (typeof CLAUDE_ASK_MODELS)[number]
+  | (typeof CODEX_ASK_MODELS)[number]
+  | (typeof GROK_ASK_MODELS)[number],
   string
 > = {
   opus: 'Opus',
@@ -806,7 +815,8 @@ export const CLI_MODEL_LABELS: Record<
   haiku: 'Haiku',
   'gpt-6.1-sol': 'GPT-6.1 Sol',
   'gpt-6-astra': 'GPT-6 Astra',
-  'gpt-6-luna': 'GPT-6 Luna'
+  'gpt-6-luna': 'GPT-6 Luna',
+  'grok-4.7': 'Grok 4.7'
 };
 
 export const CLI_EFFORT_LABELS: Record<
@@ -819,9 +829,11 @@ export function cliChoice(
   engine: CliEngine,
   backend: OakboxBackend
 ): CliAskSettings {
-  return engine === 'claude'
-    ? { model: backend.claudeModel, effort: backend.claudeEffort }
-    : { model: backend.codexModel, effort: backend.codexEffort };
+  if (engine === 'claude')
+    return { model: backend.claudeModel, effort: backend.claudeEffort };
+  if (engine === 'codex')
+    return { model: backend.codexModel, effort: backend.codexEffort };
+  return { model: backend.grokModel, effort: backend.grokEffort };
 }
 
 /** What one Ask turn on `engine` carries: none while both are the CLI's
@@ -834,7 +846,7 @@ export function cliAskSettings(
   return choice.model || choice.effort ? choice : undefined;
 }
 
-/** The model Ask's menu names beside Claude or Codex ("Sonnet"), or null
+/** The model Ask's menu names beside a CLI ("Sonnet"), or null
  *  for the CLI's default. */
 export function cliModelLabel(
   engine: CliEngine,
@@ -843,6 +855,15 @@ export function cliModelLabel(
   const { model } = cliChoice(engine, backend);
   return model ? CLI_MODEL_LABELS[model] : null;
 }
+
+/** Every CLI's `cliModelLabel`, for Ask's menu (askModelGroups). */
+export const cliModelLabels = (
+  backend: OakboxBackend
+): Record<CliEngine, string | null> => ({
+  claude: cliModelLabel('claude', backend),
+  codex: cliModelLabel('codex', backend),
+  grok: cliModelLabel('grok', backend)
+});
 
 // ── Private AI setup (card a9bec1e7 step 10) ──
 

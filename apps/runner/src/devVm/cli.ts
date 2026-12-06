@@ -53,7 +53,8 @@ async function provision(settings: DevVmSettings): Promise<number> {
     runnerDir: CONFIG_DIR,
     spaceDirs: devVmSpaces().map((s) => s.spaceDir),
     claudeHome: homes.claude,
-    codexHome: homes.codex
+    codexHome: homes.codex,
+    grokHome: homes.grok
   });
   console.log(`Provisioning the dev VM (Colima profile "${settings.profile}")...`);
   const res = await vm.exec('admin', 'sudo -n bash -s', script);

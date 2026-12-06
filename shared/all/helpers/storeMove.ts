@@ -6,14 +6,14 @@ import type { RunnerStore, VaultStore } from './vaultSearchMerge';
 // automatic: copied there, then deleted where it was. A copy that does not
 // land leaves the original where it was.
 //
-// - Vault ⇄ Runner Cloud: on the runner, in one call (`vaultMove`).
-// - Runner Cloud → Cloud: the app pulls the file off the runner over the
-//   direct link and adds it to the Cloud as any added file goes (the storage
+// - Vault ⇄ Runner: on the runner, in one call (`vaultMove`).
+// - Runner → Factiii: the app pulls the file off the runner over the
+//   direct link and adds it to Factiii as any added file goes (the storage
 //   plan checked first, and again by the server), then deletes it on the
-//   runner once the Cloud holds the bytes.
-// - Cloud → Runner Cloud or Vault: the app fetches the Cloud copy, sends it
-//   to the runner over the direct link, then deletes it from the Cloud.
-// - Vault → Cloud is not offered: the Vault never leaves the runner (rule 3).
+//   runner once Factiii holds the bytes.
+// - Factiii → Runner or Vault: the app fetches the Factiii copy, sends it
+//   to the runner over the direct link, then deletes it from Factiii.
+// - Vault → Factiii is not offered: the Vault never leaves the runner (rule 3).
 // - A file synced from OneDrive does not move: its bytes are in the drive,
 //   and the next sync would write it back. It can be copied out instead
 //   ("Keep a copy in…", `copyItem`), and the original stays in OneDrive.
@@ -21,9 +21,9 @@ import type { RunnerStore, VaultStore } from './vaultSearchMerge';
 // The logic is here, the I/O is each app's (`MoveIO`), so web and phone move
 // the same way.
 
-/** Where an item can be moved to from `from`. Cloud → the runner only with a
- *  computer chosen; nothing from the Vault to the Cloud. Runner mode offers
- *  Move to Cloud too: it only stops anything going there by itself, and a
+/** Where an item can be moved to from `from`. Factiii → the runner only with a
+ *  computer chosen; nothing from the Vault to Factiii. Runner mode offers
+ *  Move to Factiii too: it only stops anything going there by itself, and a
  *  move is the person's own explicit choice (Jon, 2026-11-21). */
 export function moveTargets(
   from: VaultStore,
@@ -42,34 +42,34 @@ export function moveTargets(
 /** Each target's button in the mark's sheet. */
 export const MOVE_LABEL: Record<VaultStore, string> = {
   vault: 'Move to Vault',
-  runner: 'Move to Runner Cloud',
-  cloud: 'Move to Cloud'
+  runner: 'Move to Runner',
+  cloud: 'Move to Factiii'
 };
 
-/** Under a Move out of Cloud (Jon, 2026-11-29, accepting the 180 days):
+/** Under a Move out of Factiii (Jon, 2026-11-29, accepting the 180 days):
  *  what is left of the file at Factiii, said before it moves. */
 export const CLOUD_LEAVES_NOTE =
   'Removed from Factiii now. Our disaster backups let go of it within 7 days (the database) and 180 days (files).';
 
-/** Under the buttons on a Vault item: why the Cloud is not there. */
+/** Under the buttons on a Vault item: why Factiii is not there. */
 export const VAULT_STAYS_NOTE =
-  'A Vault item never goes to the Cloud. Move it to Runner Cloud first if you want it there.';
+  'A Vault item never goes to Factiii. Move it to Runner first if you want it there.';
 
 /** Under the buttons where nothing can be moved. */
 export const MOVE_NOT_YOURS = 'Only the person who added it can move it.';
 export const MOVE_PUBLISHED =
   'This file is published. Take the post down to move it.';
 export const MOVE_SYNCED =
-  'This file is synced from your OneDrive, so it stays in the Cloud.';
+  'This file is synced from your OneDrive, so it stays in Factiii.';
 export const MOVE_SYNCED_RUNNER =
-  'This file is synced from your OneDrive, so it stays in Runner Cloud.';
+  'This file is synced from your OneDrive, so it stays in Runner.';
 export const MOVE_NO_RUNNER =
-  'Add your computer in Account > Backend to keep files in Runner Cloud or your Vault.';
+  'Add your computer in Account > Backend to keep files in Runner or your Vault.';
 
-/** After a move to the Cloud in Runner mode, whose list shows only the
+/** After a move to Factiii in Runner mode, whose list shows only the
  *  computer's files. */
 export const MOVED_TO_CLOUD_HIDDEN =
-  'It shows in Organize when your default location is Cloud (Account > Backend).';
+  'It shows in Organize when your default location is Factiii (Account > Backend).';
 
 /** A runner file a post plays from: the post names it where it is, and a
  *  deleted post deletes it, so it stays put while the post exists. */
@@ -88,7 +88,7 @@ export const MOVE_BLOCK_NOTE: Record<MoveBlock, string> = {
   syncedRunner: MOVE_SYNCED_RUNNER
 };
 
-/** A Cloud file that cannot move: another account's in a shared vault, one
+/** A Factiii file that cannot move: another account's in a shared vault, one
  *  published (moving it would take a public post down), or one synced from
  *  OneDrive (the next sync would write it back). */
 export function cloudMoveBlock(file: {
@@ -115,8 +115,8 @@ export function runnerMoveBlock(hit: {
 }
 
 /** Where a file synced from OneDrive can be copied to, the original staying
- *  in the drive: from Cloud to the chosen computer's stores, from Runner
- *  Cloud to the Vault or the Cloud. Nothing else is copied this way. */
+ *  in the drive: from Factiii to the chosen computer's stores, from Runner
+ *  Factiii to the Vault or Factiii. Nothing else is copied this way. */
 export function copyTargets(
   block: MoveBlock | null | undefined,
   { runner }: { runner: boolean }
@@ -128,17 +128,17 @@ export function copyTargets(
 /** Each target's button for a copy. */
 export const COPY_LABEL: Record<VaultStore, string> = {
   vault: 'Keep a copy in Vault',
-  runner: 'Keep a copy in Runner Cloud',
-  cloud: 'Keep a copy in Cloud'
+  runner: 'Keep a copy in Runner',
+  cloud: 'Keep a copy on Factiii'
 };
 
-/** The Cloud's answer before a move there: no room on the plan. */
+/** Factiii's answer before a move there: no room on the plan. */
 export const cloudNoRoom = (bytes: number, leftBytes: number): string =>
   leftBytes <= 0
-    ? 'Your Cloud storage is full. Upgrade your storage plan, or free some space, to move this to the Cloud. Runner Cloud is free.'
-    : `This needs ${formatBytes(bytes)} and your Cloud storage has ${formatBytes(leftBytes)} left. Upgrade your storage plan to move it, or keep it in Runner Cloud, which is free.`;
+    ? 'Your Factiii storage is full. Upgrade your storage plan, or free some space, to move this to Factiii. Runner is free.'
+    : `This needs ${formatBytes(bytes)} and your Factiii storage has ${formatBytes(leftBytes)} left. Upgrade your storage plan to move it, or keep it in Runner, which is free.`;
 
-/** Room left in the Cloud from the storage answer (`onedriveEmbed.storage`):
+/** Room left in Factiii from the storage answer (`onedriveEmbed.storage`):
  *  what uploads are refused at, the plan plus its small overage. */
 export const cloudLeftBytes = (storage: {
   usedBytes: number;
@@ -155,8 +155,8 @@ export type MoveItem = {
 };
 
 /** The store on the runner an item is in, for the runner's own actions on
- *  it (download, delete): named, so a Runner Cloud item never waits on a
- *  locked Vault. None for a Cloud item. */
+ *  it (download, delete): named, so a Runner item never waits on a
+ *  locked Vault. None for a Factiii item. */
 export const runnerStoreOf = (item: MoveItem): RunnerStore | undefined =>
   item.store === 'cloud' ? undefined : item.store;
 
@@ -174,7 +174,7 @@ export type MoveIO = {
   /** The ids of this runner's files that a live post plays from. The whole
    *  list comes down and is matched here, so no Vault file's id is sent. */
   filesOnPosts: () => Promise<ReadonlySet<string>>;
-  /** Bytes left in the Cloud, or null when it cannot be told (the server
+  /** Bytes left in Factiii, or null when it cannot be told (the server
    *  still refuses at the ceiling). */
   cloudRoom: () => Promise<number | null>;
   copyToCloud: (item: MoveItem) => Promise<void>;
@@ -199,8 +199,8 @@ const copiedNotRemoved = (to: VaultStore, err: unknown): string =>
 
 const STORE_NAME: Record<VaultStore, string> = {
   vault: 'your Vault',
-  runner: 'Runner Cloud',
-  cloud: 'the Cloud'
+  runner: 'Runner',
+  cloud: 'Factiii'
 };
 
 /** Move each item to `to`, one at a time. What moved, and why any did not. */
@@ -260,7 +260,7 @@ export async function moveItems(
     }
   }
 
-  // To the Cloud: the plan is checked for the lot before anything is sent.
+  // To Factiii: the plan is checked for the lot before anything is sent.
   const toCloud = movable.filter(
     (item) => to === 'cloud' && item.store !== 'cloud'
   );
@@ -287,7 +287,7 @@ export async function moveItems(
     }
   }
 
-  // From the Cloud to the runner.
+  // From Factiii to the runner.
   const fromCloud = movable.filter((item) => item.store === 'cloud');
   for (const item of fromCloud) {
     try {
@@ -314,7 +314,7 @@ export async function copyItem(
   io: MoveIO
 ): Promise<void> {
   if (item.store === 'cloud') {
-    if (to === 'cloud') throw new Error('It is already in the Cloud.');
+    if (to === 'cloud') throw new Error('It is already in Factiii.');
     return io.copyToRunner(item, to);
   }
   if (to !== 'cloud') return io.copyOnRunner(item, to);
@@ -338,11 +338,11 @@ export function moveSummary(result: MoveResult, to: VaultStore): string {
   return result.failed[0]!.error;
 }
 
-/** A Cloud upload job as the drop queue answers it
+/** A Factiii upload job as the drop queue answers it
  *  (`onedriveEmbed.dropProgress.items`). */
 type DropJob = { jobId: string; phase: string; uploadId?: string | null };
 
-/** Whether the Cloud holds the bytes of the job a move added: past the
+/** Whether Factiii holds the bytes of the job a move added: past the
  *  upload (queued, being read, done) or with its row made. A job not in the
  *  answer, or still uploading, or failed with no row, does not count, so the
  *  original stays. */

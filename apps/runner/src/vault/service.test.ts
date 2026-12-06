@@ -25,7 +25,7 @@ const reported: string[][] = [];
 before(async () => {
   db = await openVaultDb({ dataDir: 'memory://', engineDir: ENGINE });
   const store = new FsObjectStore(fs.mkdtempSync(path.join(os.tmpdir(), 'runner-vault-svc-')));
-  // Runner Cloud: the store the owner shares. The Vault is the same code,
+  // Runner: the store the owner shares. The Vault is the same code,
   // the owner's only ('the Vault' below).
   vault = new RunnerVault(db, store, '1', (m) => reported.push(m), null, null, null, null, {
     storeName: 'runner'
@@ -215,7 +215,7 @@ describe('runner vault', () => {
 
 describe('the Vault', () => {
   // Owner only, never shared (.specs/vault.md rule 2): the same code as
-  // Runner Cloud, but nobody else is let in, whatever its table holds.
+  // Runner, but nobody else is let in, whatever its table holds.
   let own: RunnerVault;
   before(() => {
     const store = new FsObjectStore(fs.mkdtempSync(path.join(os.tmpdir(), 'runner-vault-own-')));

@@ -18,7 +18,7 @@ import {
 // the Vault key" → Migration): every Vault from before step 4 has its database
 // on disk in `parts/vault/db` and its files in `parts/vault/objects`.
 //
-// Runner Cloud is encrypted the same way, on its own root
+// Runner is encrypted the same way, on its own root
 // (`parts/runner-storage`), under the key the runner holds instead of one
 // wrapped by the owner's Vault key (runnerCloudSeal.ts): its key file is a
 // record of where that key is kept, nothing secret.
@@ -84,7 +84,7 @@ export type SealStep =
 type Journal = { v: 1; phase: 'staging' | 'committed'; vaultId: string };
 
 /** What the store's key file holds: the Vault's wrapped key (keyring.ts),
- *  or Runner Cloud's record of where its key is (runnerCloudSeal.ts). */
+ *  or Runner's record of where its key is (runnerCloudSeal.ts). */
 export type SealKeyFile = { vaultId: string };
 
 export type SealOptions = {

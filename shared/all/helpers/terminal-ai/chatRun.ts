@@ -1,9 +1,9 @@
 // The chat's own agent: the session's CLI (chatCli.ts) headless (`claude -p`,
-// `codex exec --json`), one run per turn, each resuming the session's
-// conversation. Structured where the terminal is a screen: nothing it asks
-// can sit unseen on a menu, and Stop ends the turn. The chat reads the turn
-// back from the CLI's transcript (chatTranscript.ts, codexTranscript.ts), the
-// same file whichever of the two ran it.
+// `codex exec --json`, `grok -p`), one run per turn, each resuming the
+// session's conversation. Structured where the terminal is a screen: nothing
+// it asks can sit unseen on a menu, and Stop ends the turn. The chat reads the
+// turn back from the CLI's transcript (chatTranscript.ts, codexTranscript.ts,
+// grokTranscript.ts), the same file whichever of the two ran it.
 //
 // The terminal is the backup (chatTerminal.ts, codexPane.ts): opening it
 // resumes the same conversation in the CLI's full screen, once any turn here
@@ -23,7 +23,7 @@ import {
 import { type ExecTarget, sessionToken } from '../board-agent-core/exec';
 import { killTree } from '../board-agent-core/host-env';
 import { sessionPortsEnv } from '../board-agent-core/port-blocks';
-import { CHAT_CLIS, type ChatCli, chatCli } from './chatCli';
+import { ALL_CHAT_CLIS, CHAT_CLIS, type ChatCli, chatCli } from './chatCli';
 import {
   commandSupport,
   MODEL_RE,
@@ -309,7 +309,7 @@ export class ChatRuns {
     // not raced: the two would be two CLIs on one transcript.
     await this.opening.get(postId)?.catch(() => 'no-tab');
     const open = await Promise.all(
-      Object.values(CHAT_CLIS).map((c) => c.findPane(target, postId))
+      ALL_CHAT_CLIS.map((c) => c.findPane(target, postId))
     );
     for (const pane of open) if (pane) await pane.stop();
     if (provider !== own.id) {
@@ -356,7 +356,7 @@ export class ChatRuns {
         return 'Compacting the conversation.';
       }
       // `codex exec` takes no slash commands: /compact is its full
-      // screen's, typed into the Codex open in the terminal.
+      // screen's, typed into the Codex (or Grok) open in the terminal.
       const pane = await cli.findPane(target, postId);
       if (!pane) {
         throw new ChatSendError(
@@ -373,10 +373,10 @@ export class ChatRuns {
     }
     const pane = await cli.findPane(target, postId);
     if (command === 'clear') {
-      // Open in the terminal: cleared there (Codex's /new). Claude's record
-      // names the new conversation, so the chat follows it; Codex keeps no
-      // record, so the chat lets go of the old one. Else the next message
-      // starts one.
+      // Open in the terminal: cleared there (Codex's and Grok's /new).
+      // Claude's record names the new conversation, so the chat follows it;
+      // Codex and Grok keep no record, so the chat lets go of the old one.
+      // Else the next message starts one.
       if (pane) await typeInPane(target, pane.paneId, cli.typed.clear);
       if (!pane?.conversation) this.forget(postId);
       return 'The next message starts a new conversation.';
@@ -422,8 +422,8 @@ export class ChatRuns {
         const prompt = run.queue.splice(0).join('\n\n');
         const resume = this.conversation(postId);
         // A first turn's conversation is known as it starts, so the chat
-        // reads it while it runs: Claude takes the id it is given; Codex
-        // names its thread first thing (onSessionId).
+        // reads it while it runs: Claude and Grok take the id they are
+        // given; Codex names its thread first thing (onSessionId).
         let fresh: string | undefined =
           resume || !cli.namesNewConversation ? undefined : randomUUID();
         if (fresh) this.conversations.set(postId, fresh);

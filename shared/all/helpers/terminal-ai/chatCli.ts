@@ -1,6 +1,6 @@
 // The CLIs a session's chat can run (.specs/card-sessions.md "Session chat"): what
 // the chat needs of each, so chatRun.ts and chatTranscript.ts never ask which
-// one it is. A session's chat runs the session's own CLI: headless, one run
+// one it is: Claude Code, Codex and Grok. A session's chat runs the session's own CLI: headless, one run
 // per turn, resuming its conversation, and reads the turn back from that
 // CLI's own session file. The terminal is the same conversation in the CLI's
 // full screen; only one of the two holds it at a time.
@@ -15,11 +15,18 @@ import type { SpawnAgentOptions } from '../board-agent-core/agent';
 import { codexPermissionArgs } from '../board-agent-core/codex-permissions';
 import type { ExecTarget } from '../board-agent-core/exec';
 import { claudeHome, findAgentPane, SESSION_ID_RE } from './chatPane';
-import { codexHome } from './chatHistory';
+import { codexHome, grokHome } from './chatHistory';
 import { startTerminalAgent, stopTerminalAgent } from './chatTerminal';
 import { parseTranscriptLine, type ChatEvent } from './chatTranscript';
-import { findCodexPane, startCodexAgent, stopCodexAgent } from './codexPane';
+import {
+  findCodexPane,
+  isGrokCommand,
+  startCodexAgent,
+  startGrokAgent,
+  stopCodexAgent
+} from './codexPane';
 import { parseCodexLine } from './codexTranscript';
+import { GROK_LINES_SCRIPT, parseGrokLine } from './grokTranscript';
 
 /** The CLI open in one of the session's tabs. */
 export type ChatPane = {
@@ -43,7 +50,7 @@ export type HeadlessOptions = Pick<
 
 export type ChatCli = {
   id: AgentProvider;
-  /** As the chat names it: "Claude", "Codex". */
+  /** As the chat names it: "Claude", "Codex", "Grok". */
   label: string;
   /** The session file of `conversation`, started in `cwd`; null when there
    *  is none yet. */
@@ -54,6 +61,9 @@ export type ChatCli = {
   ) => Promise<string | null>;
   /** The chat's events in one line of that file. */
   parseLine: (line: string) => ChatEvent[];
+  /** For a session file that is not lines (Grok's database): shell that
+   *  writes the lines of the file "$f" to the file "$t", read in its place. */
+  lines?: string;
   /** The tab it is open in, the lowest when several are; with `only` (a
    *  pane id), in that pane or null. */
   findPane: (
@@ -82,7 +92,7 @@ export type ChatCli = {
     holderRole: 'owner' | 'member';
   }) => HeadlessOptions;
   /** Whether a new conversation's id is picked here, before the run
-   *  (Claude's --session-id). Else the CLI names it as the run starts
+   *  (Claude's and Grok's --session-id). Else the CLI names it as the run starts
    *  (Codex's thread.started), through spawnAgent's onSessionId. */
   namesNewConversation: boolean;
   /** What the CLI says when told to resume a conversation it does not
@@ -197,7 +207,48 @@ const codex: ChatCli = {
   typed: { clear: '/new', compact: '/compact' }
 };
 
-export const CHAT_CLIS: Record<AgentProvider, ChatCli> = { claude, codex };
+const grok: ChatCli = {
+  id: 'grok',
+  label: 'Grok',
+  // `$GROK_HOME/agent-host/sessions/<id>/session.sqlite` (grok 2.0.13), one
+  // database per conversation whatever folder it ran in: a store of hashed
+  // records, read back as lines by GROK_LINES_SCRIPT (grokTranscript.ts).
+  transcriptFile: (target, _cwd, conversation) => {
+    const home = grokHome(target);
+    return Promise.resolve(
+      home && SESSION_ID_RE.test(conversation)
+        ? `${home}/agent-host/sessions/${conversation}/session.sqlite`
+        : null
+    );
+  },
+  parseLine: parseGrokLine,
+  lines: GROK_LINES_SCRIPT,
+  // Found as Codex is, by its process on a tab's tty: it records no pane.
+  findPane: async (target, postId, only) => {
+    const pane = await findCodexPane(target, postId, isGrokCommand);
+    return pane && (!only || pane.paneId === only)
+      ? { paneId: pane.paneId, stop: () => stopCodexAgent(target, pane) }
+      : null;
+  },
+  openInTab: (target, postId, conversation, { pane }) =>
+    startGrokAgent(target, postId, conversation, pane),
+  // As in the terminal: auto mode's safety check decides each action. Its
+  // configured model: the chat's /model is Claude's only (chatCommands.ts).
+  headless: () => ({ allowedTools: '', permissionMode: 'auto' }),
+  namesNewConversation: true,
+  noConversation: /no session found/i,
+  // Grok's /new, as Codex's; /clear is its alias.
+  typed: { clear: '/new', compact: '/compact' }
+};
+
+export const CHAT_CLIS: Record<AgentProvider, ChatCli> = {
+  claude,
+  codex,
+  grok
+};
+
+/** Every CLI with a chat, for walking all of them. */
+export const ALL_CHAT_CLIS: ChatCli[] = [claude, codex, grok];
 
 export const chatCli = (provider: AgentProvider | undefined): ChatCli =>
   CHAT_CLIS[provider ?? 'claude'] ?? claude;

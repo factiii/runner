@@ -15,7 +15,8 @@ const layout = {
   runnerDir: '/Users/o/.factiii-runner',
   spaceDirs: ['/Users/o/.factiii-runner/b1'],
   claudeHome: '/Users/o/.factiii-runner/agent-home/claude',
-  codexHome: '/Users/o/.factiii-runner/agent-home/codex'
+  codexHome: '/Users/o/.factiii-runner/agent-home/codex',
+  grokHome: '/Users/o/.factiii-runner/agent-home/grok'
 };
 
 /** bash -n: the script parses. */
@@ -52,10 +53,14 @@ describe('firewallScript', () => {
 describe('bootScript', () => {
   const boot = bootScript(layout);
 
-  it('refuses a VM with no session user, puts tokens on tmpfs, mounts Codex on tmpfs', () => {
+  it('refuses a VM with no session user, puts tokens on tmpfs, mounts Codex and Grok on tmpfs', () => {
     assert.ok(boot.includes(`id -u ${SESSION_USER}`));
     assert.ok(boot.includes(`install -d -m 700 -o ${SESSION_USER} -g ${SESSION_USER} ${VM_TOKEN_DIR}`));
-    assert.ok(boot.includes(`mount -t tmpfs`) && boot.includes(layout.codexHome));
+    for (const home of [layout.codexHome, layout.grokHome]) {
+      assert.match(boot, new RegExp(`mount -t tmpfs -o size=\\w+,mode=700,.* tmpfs '?${home}'?; fi`));
+    }
+    // Claude's home is on the VM's disk: only a tmpfs may hold a sign-in.
+    assert.ok(!boot.includes(`tmpfs ${layout.claudeHome}`));
     parses(boot);
   });
 
@@ -75,6 +80,13 @@ describe('provisionScript', () => {
 
   it('checks every download it installs', () => {
     assert.equal((script.match(/sha256sum -c -/g) ?? []).length, 2);
+  });
+
+  it('installs all three agent CLIs, grok outside its tmpfs home', () => {
+    assert.ok(script.includes('@anthropic-ai/claude-code @openai/codex'));
+    assert.match(script, /GROK_HOME=\/opt\/grok HOME=\/opt\/grok .*bash "\$T\/install\.sh"/);
+    assert.ok(!script.includes('| bash'));
+    assert.ok(script.includes('ln -sfn /opt/grok/bin/grok /usr/local/bin/grok'));
   });
 
   it('lets the narrow path replace a stale socket', () => {
