@@ -17,6 +17,11 @@ export const SCRATCHPAD_MAX_BYTES = 12_000_000;
  *  truncated (newest kept) rather than paged. */
 export const SCRATCHPAD_MAX_ITEMS = 200;
 
+/** How deep the listing goes: a file at `qa/ios/shot.png` is three levels.
+ *  Past this nothing is listed, so a dumped `node_modules` costs a bounded
+ *  walk rather than the whole tree. */
+export const SCRATCHPAD_MAX_DEPTH = 4;
+
 /** Bytes per range in a download. Base64 inflates by 4/3 and the transport
  *  frames at 14KB, so this is ~50 frames a round trip: big enough that the
  *  per-request overhead disappears, small enough to report progress against. */
@@ -134,6 +139,43 @@ export function isSafeScratchpadName(name: string): boolean {
   if (!name || name.length > 255) return false;
   if (name.startsWith('.')) return false;
   return /^[A-Za-z0-9][A-Za-z0-9._ -]*$/.test(name);
+}
+
+/**
+ * A path the runner will act on: one safe name per level, joined by `/`, at
+ * most SCRATCHPAD_MAX_DEPTH levels. Every segment passing the name check is
+ * what rules out `..`, `.` and empty segments, so a path can never leave the
+ * scratchpad by its spelling (symlinks are the store's to refuse).
+ */
+export function isSafeScratchpadPath(path: string): boolean {
+  const parts = path.split('/');
+  return parts.length <= SCRATCHPAD_MAX_DEPTH && parts.every(isSafeScratchpadName);
+}
+
+/** The folder an item sits in, relative to the scratchpad: '' at the top
+ *  level, `qa` for `qa/shot.png`. Its name carries it, so the wire does not. */
+export function scratchpadFolder(name: string): string {
+  const slash = name.lastIndexOf('/');
+  return slash === -1 ? '' : name.slice(0, slash);
+}
+
+/** Every folder holding an item, sorted, each parent listed too: a file at
+ *  `qa/ios/shot.png` gives `qa` and `qa/ios`. The top level is not one. */
+export function scratchpadFolders(names: string[]): string[] {
+  const folders = new Set<string>();
+  for (const name of names) {
+    for (let f = scratchpadFolder(name); f; f = scratchpadFolder(f)) {
+      folders.add(f);
+    }
+  }
+  return [...folders].sort();
+}
+
+/** Whether an item is inside `folder`, at any depth. '' is the top level
+ *  only, since every item is "inside" the scratchpad itself. */
+export function inScratchpadFolder(name: string, folder: string): boolean {
+  const own = scratchpadFolder(name);
+  return folder === '' ? own === '' : own === folder || own.startsWith(`${folder}/`);
 }
 
 /**

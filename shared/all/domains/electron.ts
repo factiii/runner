@@ -37,11 +37,11 @@ import type {
   LocalAiActPayload,
   LocalAiSearchPayload,
   MachineCleanupPayload,
-  RunnerModuleAction,
-  RunnerModuleId,
   RunnerMigrateExportPayload,
   RunnerMigrateImportPayload,
   RunnerMigrateServersPayload,
+  RunnerModuleAction,
+  RunnerModuleId,
   RunnerNukePayload,
   RunnerPartAction,
   RunnerPartId,
@@ -54,6 +54,12 @@ import type {
 import type { SessionOp } from '../validators/sessionRelay';
 import type { MachineScanReport } from './machineScan';
 import type {
+  RunnerActivityView,
+  RunnerJobHistoryPage,
+  RunnerJobLog
+} from './runnerActivity';
+import type { RunnerAutoUpdateState } from './runnerAutoUpdate';
+import type {
   SecureVaultAck,
   SecureVaultDeliver,
   SecureVaultFetch,
@@ -61,12 +67,6 @@ import type {
   SecureVaultSetup,
   SecureVaultStatus
 } from './secureChat';
-import type {
-  RunnerActivityView,
-  RunnerJobHistoryPage,
-  RunnerJobLog
-} from './runnerActivity';
-import type { RunnerAutoUpdateState } from './runnerAutoUpdate';
 import type { RelaySession, SessionOpAck } from './sessionRelay';
 
 export type {
@@ -1746,7 +1746,8 @@ export type ScratchpadKind =
 /** One file on a space's scratchpad. Contents are fetched per item, so a panel
  *  listing a 40MB video costs one small call until something asks to play it. */
 export type ScratchpadItem = {
-  /** Bare filename. The scratchpad is flat: no separators, ever. */
+  /** Path from the scratchpad: `chart.png`, or `qa/shot.png` for a file in a
+   *  folder (`scratchpadFolder` reads the folder back out). */
   name: string;
   kind: ScratchpadKind;
   size: number;
@@ -1846,7 +1847,11 @@ export type RunnerOneDriveState = {
   /** Microsoft refused the saved sign-in: the owner signs in again. */
   needsReconnect: boolean;
   /** A sign-in waiting for its code to be typed at Microsoft. */
-  signIn: { userCode: string; verificationUri: string; expiresAt: string } | null;
+  signIn: {
+    userCode: string;
+    verificationUri: string;
+    expiresAt: string;
+  } | null;
   /** Why the last sign-in ended without connecting. */
   signInError: string | null;
   folders: RunnerOneDriveFolder[];
@@ -1854,10 +1859,21 @@ export type RunnerOneDriveState = {
    *  `stage` (absent from older runners): asking the change feed what
    *  changed, or listing what it found. Reading the files comes after, as
    *  each folder's `pending`. */
-  sync: { folderId: string; folderName: string; found: number; stage?: 'checking' | 'listing' } | null;
+  sync: {
+    folderId: string;
+    folderName: string;
+    found: number;
+    stage?: 'checking' | 'listing';
+  } | null;
   /** What the last sync that changed anything did, for the banner's done
    *  line. In memory: gone after the runner restarts. */
-  lastRun?: { folderName: string; added: number; changed: number; removed: number; finishedAt: string } | null;
+  lastRun?: {
+    folderName: string;
+    added: number;
+    changed: number;
+    removed: number;
+    finishedAt: string;
+  } | null;
   /** Only on `browse`: the folders inside the one asked for. */
   browse?: { id: string; name: string }[];
   /** The runner takes `sync` with folderId `root`: the whole drive (absent
@@ -2382,7 +2398,12 @@ export type RunnerVaultSnapshots = {
   key?: string;
   /** What the last restore added (a restore merges). */
   restored?: { files: number; notes: number; missing: string[] };
-  snapshots: { name: string; createdAt: string; bytes: number; storeId?: string }[];
+  snapshots: {
+    name: string;
+    createdAt: string;
+    bytes: number;
+    storeId?: string;
+  }[];
 };
 
 export type BoardAgentActionMap = {
@@ -3825,6 +3846,8 @@ export type BoardAgentActionMap = {
   };
   scratchpadDelete: { payload: { name: string }; result: void };
   scratchpadClear: { payload: Record<string, never>; result: void };
+  /** A folder of the scratchpad and everything in it (`qa`, never the root). */
+  scratchpadDeleteFolder: { payload: { folder: string }; result: void };
 
   // ── Vault backups: the owner's phone vault, held by the runner ──
   //
@@ -4157,6 +4180,29 @@ export type BoardAgentActionMap = {
     };
     result: { jobId: string };
   };
+  /** A new video made from earlier recordings (.specs/screen-recording.md
+   *  → Make a video), owner only: each clip read from a store or a signed
+   *  Factiii URL and cut to its trim, joined, laid out vertical 9:16 and
+   *  captioned if asked, and written into `to` as a new file named `name`.
+   *  Answers at once; `recordingCopyStatus` follows the job. */
+  recordingCompose: {
+    payload: {
+      clips: {
+        from:
+          | { store: RunnerStoreName; uploadId: string }
+          | { url: string; size: number; name: string; contentType: string };
+        trim?: { startSec: number; endSec: number };
+        /** Timed words on the clip's own file's timeline. */
+        captions?: { startSec: number; endSec: number; text: string }[];
+      }[];
+      to: { store: RunnerStoreName };
+      name: string;
+      vertical: boolean;
+      captions: boolean;
+      transcript?: string;
+    };
+    result: { jobId: string };
+  };
   recordingCopyStatus: {
     payload: { jobId: string };
     result: RunnerRecordingCopyStatus;
@@ -4227,7 +4273,11 @@ export type BoardAgentActionMap = {
     result: RunnerVaultSnapshots;
   };
   vaultSnapshotSettings: {
-    payload: { store?: RunnerStoreName; dir: string | null; retentionDays: 7 | 30 | 90 };
+    payload: {
+      store?: RunnerStoreName;
+      dir: string | null;
+      retentionDays: 7 | 30 | 90;
+    };
     result: RunnerVaultSnapshots;
   };
   vaultSnapshotRun: {

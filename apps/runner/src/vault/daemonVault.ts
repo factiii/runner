@@ -1045,6 +1045,8 @@ export function createDaemonVault(
           return move(payload, scope);
         case 'recordingCopy':
           return recordings.start(payload, scope);
+        case 'recordingCompose':
+          return recordings.compose(payload, scope);
         case 'recordingCopyStatus':
           return recordings.status(payload);
         // OneDrive syncs into Runner, whatever the payload names. The

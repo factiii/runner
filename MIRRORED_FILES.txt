@@ -324,6 +324,7 @@ shared/all/domains/memberManager.ts
 shared/all/domains/oakbox.ts
 shared/all/domains/passwordCode.ts
 shared/all/domains/products.ts
+shared/all/domains/recordingCompose.ts
 shared/all/domains/recordingStore.ts
 shared/all/domains/reservedUsernames.ts
 shared/all/domains/runnerActivity.ts

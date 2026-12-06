@@ -9,6 +9,7 @@ import {
   TRANSCRIBE_MAX_SECONDS
 } from './domains/mediaTranscript';
 import { PASSWORD_CODE_LENGTH } from './domains/passwordCode';
+import { COMPOSE_MAX_CLIPS } from './domains/recordingCompose';
 import { POSTER_MAX_BYTES } from './domains/recordingStore';
 import {
   isUnclaimableUsername,
@@ -37,6 +38,7 @@ import {
   RECORDING_MAX_PARTS,
   RECORDING_PART_BYTES
 } from './uploadTypes';
+import { captionSegmentsSchema } from './validators/runnerVault';
 
 const usernameValidationRegex = /^[a-zA-Z0-9_]+$/;
 
@@ -357,6 +359,21 @@ export const prepareRecordingSchema = z.object({
   uploadId: z.string().guid(),
   trim: videoTrimSchema.optional(),
   transcript: mediaTranscriptSchema.optional()
+});
+
+// A new video from earlier Factiii recordings, made on the server.
+export const composeRecordingSchema = z.object({
+  clips: z
+    .array(
+      z.object({
+        uploadId: z.string().guid(),
+        captions: captionSegmentsSchema.optional()
+      })
+    )
+    .min(1)
+    .max(COMPOSE_MAX_CLIPS),
+  vertical: z.boolean(),
+  captions: z.boolean()
 });
 
 // Admin storage waiver (.specs/uploads.md → "Admin storage waiver"): the
@@ -1358,9 +1375,9 @@ export const shopRefundOrderSchema = z.object({
 });
 export * from './validators/aiConfirmations';
 export * from './validators/audioRooms';
+export * from './validators/business';
 export * from './validators/e2ee';
 export * from './validators/mcpApprovals';
 export * from './validators/reportSites';
 export * from './validators/secureChat';
 export * from './validators/spaceMembers';
-export * from './validators/business';

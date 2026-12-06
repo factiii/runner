@@ -188,6 +188,29 @@ export enum FactiiiRequirement {
   // POSTFACTIII_REQUIRED = 'POSTFACTIII_REQUIRED' // Requires specific factiii to be present on the post
 }
 
+/** Requirements a factiii keeps for life (.specs/factiiis.md → Editing
+ *  settings): each decides where it runs or what its tags mean, so the edit
+ *  form hides them and factiiis.update refuses adding or removing one. */
+export const LOCKED_REQUIREMENTS: readonly string[] = [
+  FactiiiRequirement.ROOT,
+  FactiiiRequirement.LIST,
+  FactiiiRequirement.REVIEW,
+  FactiiiRequirement.MEDIA_MATCH
+];
+
+/** The header's "What's needed to post": ROOT is how AI applies a factiii,
+ *  not something a poster does, so it is the AI_TAGS_BADGE instead. */
+export const postRequirementsOf = (requirements: string[]) =>
+  requirements.filter((r) => r !== FactiiiRequirement.ROOT);
+
+export const AI_TAGS_BADGE = {
+  text: 'AI tags with this',
+  title: 'AI reads files and posts and adds this tag when the description fits'
+};
+
+export const changesLockedRequirement = (before: string[], after: string[]) =>
+  LOCKED_REQUIREMENTS.some((r) => before.includes(r) !== after.includes(r));
+
 /** A REVIEW factiii's stars: validateFactiiis checks the range and the
  *  clients draw this many. */
 export const REVIEW_STARS = { min: 1, max: 5 } as const;
@@ -219,6 +242,23 @@ export const tagScopeSummary = (scope: FactiiiTagScope, hasSpace: boolean) =>
   scope !== 'ANYONE' && !hasSpace
     ? 'Only you'
     : FACTIII_TAG_SCOPES.find((option) => option.value === scope)!.label;
+
+/** The header's "Who can tag" chip ("Only owners", "Only its maker"); null
+ *  when anyone may tag. */
+export const tagScopeChip = (scope: FactiiiTagScope, hasSpace: boolean) => {
+  if (scope === 'ANYONE') return null;
+  if (!hasSpace) return 'Only its maker';
+  return `Only ${FACTIII_TAG_SCOPES.find((option) => option.value === scope)!.who}`;
+};
+
+/** Who owns a factiii, for its header: the space it lives in, else its maker. */
+export const factiiiOwnerLabel = (factiii: {
+  space: { slug: string } | null;
+  owner: { username: string | null } | null;
+}) => {
+  if (factiii.space) return `Owned by s/${factiii.space.slug}`;
+  return factiii.owner?.username ? `Owned by @${factiii.owner.username}` : null;
+};
 
 export enum FactiiiStatus {
   PENDING = 'PENDING',

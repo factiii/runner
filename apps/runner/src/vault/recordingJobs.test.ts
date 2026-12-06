@@ -5,6 +5,7 @@ import path from 'node:path';
 import { after, before, describe, it } from 'node:test';
 
 import type { RunnerRecordingCopyStatus, RunnerStoreName, RunnerVaultFile } from '@shared/all/domains/electron';
+import { RUNNER_NO_CAPTIONS } from '@shared/all/domains/recordingCompose';
 import { RUNNER_NO_FFMPEG } from '@shared/all/validators';
 import { FsObjectStore } from '@shared/vault-core/objectStore';
 
@@ -35,6 +36,8 @@ const jobs = new JobRegistry({ history: null });
  *  writes "CUT" as the cut and "JPEG" as the poster. */
 const fakeTools: RunTool = async (file, args) => {
   if (file === TOOLS.ffprobe) return args.includes('stream=width,height') ? '640,360\n' : '0.0,K_\n1.0,K_\n2.0,K_\n';
+  // Asked for its filters: none that draw captions.
+  if (args.includes('-filters')) return '';
   const output = args[args.length - 1]!;
   fs.writeFileSync(output, output.endsWith('.jpg') ? 'JPEG' : 'CUT');
   return '';
@@ -259,6 +262,55 @@ describe('a long recording edited on the runner', () => {
       ),
       /cut there/
     );
+  });
+
+  it('makes a new video from two clips, captioned, and keeps the clips', async () => {
+    const first = await save('runner', Buffer.from('ONE'));
+    const second = await save('runner', Buffer.from('TWO'));
+    const asked: string[][] = [];
+    const tools: RunTool = async (file, args) => {
+      asked.push(args);
+      if (args.includes('-filters')) return ' ... subtitles         V->V       Render text subtitles\n';
+      if (args.includes('json'))
+        return JSON.stringify({ streams: [{ codec_type: 'video', width: 1280, height: 720 }], format: { duration: '4' } });
+      return fakeTools(file, args, 0);
+    };
+    const recordings = jobsWith({ runTool: tools });
+    const { jobId } = await recordings.compose(
+      {
+        clips: [
+          { from: { store: 'runner', uploadId: first.id }, trim: { startSec: 1, endSec: 3 } },
+          { from: { store: 'runner', uploadId: second.id }, captions: [{ startSec: 0, endSec: 1, text: 'hello there' }] }
+        ],
+        to: { store: 'runner' },
+        name: 'new-video.mp4',
+        vertical: true,
+        captions: true
+      },
+      OWNER
+    );
+    const done = await finished(recordings, jobId);
+    assert.equal(done.status, 'done', done.error ?? '');
+    assert.equal(await bytesOf('runner', done.file!.id), 'CUT');
+    assert.deepEqual(await wordsOf('runner', done.file!.id), ['hello there']);
+    assert.ok(done.poster);
+    const encode = asked.find((args) => args.includes('-filter_complex'))!;
+    assert.match(encode.join(' '), /trim=start=1:end=3.*subtitles=/);
+    assert.equal(await bytesOf('runner', first.id), 'ONE');
+    assert.equal(await bytesOf('runner', second.id), 'TWO');
+  });
+
+  it('refuses captions an ffmpeg cannot draw', async () => {
+    const file = await save('runner', Buffer.from('ONE'));
+    const compose = {
+      clips: [{ from: { store: 'runner', uploadId: file.id } }],
+      to: { store: 'runner' },
+      name: 'new-video.mp4',
+      vertical: false,
+      captions: true
+    };
+    await assert.rejects(jobsWith().compose(compose, OWNER), (err: Error) => err.message === RUNNER_NO_CAPTIONS);
+    await assert.rejects(jobsWith().compose(compose, MEMBER), /owner/);
   });
 
   it('answers a job it does not know (a restart since) as failed', () => {

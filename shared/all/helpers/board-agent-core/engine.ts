@@ -3356,6 +3356,11 @@ export class BoardAgentEngine {
   scratchpadClear() {
     return this.scratchpad.clear();
   }
+  scratchpadDeleteFolder(
+    p: BoardAgentActionMap['scratchpadDeleteFolder']['payload']
+  ) {
+    return this.scratchpad.removeFolder(p.folder);
+  }
 
   simulatorList() {
     return this.simulator.list();
@@ -5130,6 +5135,11 @@ export class BoardAgentEngine {
         return undefined as BoardAgentActionMap[A]['result'];
       case 'scratchpadClear':
         await this.scratchpadClear();
+        return undefined as BoardAgentActionMap[A]['result'];
+      case 'scratchpadDeleteFolder':
+        await this.scratchpadDeleteFolder(
+          payload as BoardAgentActionMap['scratchpadDeleteFolder']['payload']
+        );
         return undefined as BoardAgentActionMap[A]['result'];
       case 'simulatorList':
         return (await this.simulatorList()) as BoardAgentActionMap[A]['result'];

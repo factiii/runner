@@ -109,7 +109,12 @@ function pruneModel(
     }
     if (trimmed.startsWith('@@')) {
       const names = attributeFields(trimmed);
-      if (names.some((name) => dropped.has(name))) {
+      // A trigram index needs pg_trgm, which the vault's PGlite does not load
+      // (only vector): its migration would fail on every runner.
+      if (
+        names.some((name) => dropped.has(name)) ||
+        trimmed.includes('gin_trgm_ops')
+      ) {
         comments = [];
         continue;
       }

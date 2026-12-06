@@ -349,6 +349,7 @@ export const OWNER_ONLY_ACTIONS: ReadonlySet<BoardAgentAction> =
     // owner's own takes.
     'recordingCopy',
     'recordingCopyStatus',
+    'recordingCompose',
     // Rename and move inside one store (VAULT_ACTIONS): Files on the
     // Runners page, the owner's alone.
     'vaultRename',
@@ -422,6 +423,7 @@ export const VAULT_ACTIONS: ReadonlySet<BoardAgentAction> =
     // Never on the relay. The owner's alone.
     'recordingCopy',
     'recordingCopyStatus',
+    'recordingCompose',
     // Rename and move inside one store: file names, never on the relay.
     // The owner's alone.
     'vaultRename',

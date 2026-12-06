@@ -1,5 +1,5 @@
-// The host side of a space's scratchpad: a flat directory an agent writes into
-// and the terminal window's right-hand panel draws. See .specs/scratchpad.md.
+// The host side of a space's scratchpad: a directory an agent writes into
+// (folders too, a few levels deep) and the terminal window's panel draws. See .specs/scratchpad.md.
 //
 // Shell commands rather than `fs`, like every other file op in this tree: this
 // module compiles under the web and mobile tsconfigs too, which have no
@@ -7,10 +7,12 @@
 
 import type { ScratchpadItem } from '../../domains/electron';
 import {
-  isSafeScratchpadName,
+  isSafeScratchpadPath,
   SCRATCHPAD_CHUNK_BYTES,
   SCRATCHPAD_MAX_BYTES,
+  SCRATCHPAD_MAX_DEPTH,
   SCRATCHPAD_MAX_ITEMS,
+  scratchpadFolder,
   scratchpadKind
 } from '../scratchpad';
 import { WorkspaceWatcher } from '../terminal-ai/watcher';
@@ -49,11 +51,14 @@ export class ScratchpadStore {
   }
 
   /**
-   * Everything on the scratchpad, newest first.
+   * Everything on the scratchpad, newest first, folders included down to
+   * SCRATCHPAD_MAX_DEPTH. An item's name is its path from the scratchpad
+   * (`qa/shot.png`), which is what lets a name be an id everywhere else in
+   * this file.
    *
-   * Dotfiles are skipped: the panel is a display surface, and `.DS_Store` is
-   * not something anyone drew. So are subdirectories: the scratchpad is flat,
-   * which is what lets a name be an id everywhere else in this file.
+   * Dotfiles and dot-folders are skipped: the panel is a display surface, and
+   * `.DS_Store` is not something anyone drew. `find` never follows a symlinked
+   * folder, so the walk stays inside the scratchpad.
    */
   async list(): Promise<ScratchpadItem[]> {
     const dir = this.dir();
@@ -62,10 +67,12 @@ export class ScratchpadStore {
     const out = await this.target().run([
       'sh',
       '-c',
-      `mkdir -p ${shEscape(dir)} && cd ${shEscape(dir)} && for f in *; do
+      `mkdir -p ${shEscape(dir)} && cd ${shEscape(dir)} &&
+        find . -mindepth 1 -maxdepth ${SCRATCHPAD_MAX_DEPTH} -name '.*' -prune -o '(' -type f -o -type l ')' -print |
+        while IFS= read -r f; do
           [ -f "$f" ] || continue
           meta=$(${STAT_META}) || continue
-          echo "$meta $f"
+          echo "$meta \${f#./}"
         done | LC_ALL=C sort -rn | head -n ${SCRATCHPAD_MAX_ITEMS}`
     ]);
     // After the run, not before: that shell is what creates the directory, and
@@ -79,11 +86,11 @@ export class ScratchpadStore {
     for (const line of out.split('\n')) {
       // `<mtime> <size> <name>`, name last because it is the only field that
       // can hold a space. A name holding a newline cannot be parsed back out
-      // of this and is dropped: `isSafeScratchpadName` rejects it anyway.
+      // of this and is dropped: `isSafeScratchpadPath` rejects it anyway.
       const match = /^(\d+) (\d+) (.+)$/.exec(line);
       if (!match) continue;
       const [, mtime, size, name] = match;
-      if (!isSafeScratchpadName(name)) continue;
+      if (!isSafeScratchpadPath(name)) continue;
       const bytes = Number(size);
       items.push({
         name,
@@ -114,7 +121,8 @@ export class ScratchpadStore {
         // Unquoted `$(wc -c)` on purpose: BSD wc pads its count with spaces,
         // which `[ -gt ]` will not parse. `base64 -w 0` is GNU-only (BSD
         // spells it -b), so unwrap with tr rather than asking it not to wrap.
-        `[ -f ${file} ] || exit 1
+        `${this.guard(scratchpadFolder(name))}
+         [ -f ${file} ] || exit 1
          if [ $(wc -c < ${file}) -gt ${SCRATCHPAD_MAX_BYTES} ]; then
            echo '${TOO_LARGE}' >&2; exit 1
          fi
@@ -155,7 +163,8 @@ export class ScratchpadStore {
     const content = await this.target()
       .sh(
         // `tail -c +N` counts from 1, so the first byte is offset 0 plus one.
-        `[ -f ${file} ] || exit 1
+        `${this.guard(scratchpadFolder(name))}
+         [ -f ${file} ] || exit 1
          tail -c +${offset + 1} ${file} | head -c ${length} | base64 | tr -d '\n'`
       )
       .catch(() => {
@@ -165,12 +174,37 @@ export class ScratchpadStore {
   }
 
   async remove(name: string): Promise<void> {
-    await this.target().run(['rm', '-f', '--', this.resolve(name)]);
+    const file = shEscape(this.resolve(name));
+    await this.target().sh(
+      `${this.guard(scratchpadFolder(name))}
+       rm -f -- ${file}`
+    );
   }
 
-  /** Files only, and only at the top level: whatever put a directory in there
-   *  is not something this panel drew, and `rm -rf` on an agent-writable path
-   *  is a worse tool than this job needs. */
+  /**
+   * One folder and everything in it, from the panel's folder menu. The only
+   * `rm -rf` here, so it is fenced three ways: the path is validated (never
+   * the root, never `..`), the folder must not itself be a symlink, and its
+   * real location must sit inside the scratchpad's real location.
+   */
+  async removeFolder(folder: string): Promise<void> {
+    if (!isSafeScratchpadPath(folder)) {
+      throw new Error('Invalid scratchpad folder.');
+    }
+    await this.target()
+      .sh(
+        `[ -L ${shEscape(`${this.dir()}/${folder}`)} ] && exit 1
+         ${this.guard(folder, true)}
+         rm -rf -- "$d"`
+      )
+      .catch(() => {
+        throw new Error('Could not delete that folder.');
+      });
+  }
+
+  /** Every file the panel lists, at every depth it lists, then the folders
+   *  that leaves empty. Files only otherwise: dotfiles stay, and `rm -rf` on
+   *  an agent-writable path is a worse tool than this job needs. */
   async clear(): Promise<void> {
     const dir = shEscape(this.dir());
     // `mkdir -p` first: clearing a scratchpad nothing has written to yet is a
@@ -178,7 +212,9 @@ export class ScratchpadStore {
     await this.target().run([
       'sh',
       '-c',
-      `mkdir -p ${dir} && cd ${dir} && find . -maxdepth 1 -type f -delete`
+      `mkdir -p ${dir} && cd ${dir} &&
+        find . -mindepth 1 -maxdepth ${SCRATCHPAD_MAX_DEPTH} -type f ! -path '*/.*' -delete &&
+        find . -mindepth 1 -type d -empty ! -path '*/.*' -delete`
     ]);
   }
 
@@ -199,10 +235,24 @@ export class ScratchpadStore {
     watcher.start();
   }
 
-  /** Absolute path for a name the agent chose. Flat by construction: the name
-   *  is validated, never joined with anything a caller supplied. */
+  /**
+   * Shell that exits unless `folder` ('' for the top level), symlinks
+   * resolved, is the scratchpad or inside it, leaving its real path in `$d`.
+   * A path spelled safely can still pass through a symlinked folder that
+   * points anywhere; this is what refuses it. `strict` refuses the root too.
+   */
+  private guard(folder: string, strict = false): string {
+    const root = shEscape(this.dir());
+    const at = shEscape(folder ? `${this.dir()}/${folder}` : this.dir());
+    return `r=$(cd ${root} && pwd -P) && d=$(cd ${at} && pwd -P) || exit 1
+         case "$d${strict ? '' : '/'}" in "$r"/*) ;; *) exit 1 ;; esac`;
+  }
+
+  /** Absolute path for a name the agent chose. The name is validated segment
+   *  by segment, never joined with anything a caller supplied unchecked; the
+   *  shell `guard` covers what spelling cannot (symlinked folders). */
   private resolve(name: string): string {
-    if (!isSafeScratchpadName(name)) {
+    if (!isSafeScratchpadPath(name)) {
       throw new Error('Invalid scratchpad item name.');
     }
     return `${this.dir()}/${name}`;

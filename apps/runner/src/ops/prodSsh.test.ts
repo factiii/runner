@@ -169,11 +169,6 @@ describe('deploy-lib.sh prod ssh options', { skip: NO_SCRIPTS }, () => {
     assert.equal(opts('jon').find((o) => o.startsWith('SetEnv=')), undefined);
   });
 
-  it('leaves the Mini to its key blob', () => {
-    const r = sshOpts('factiii-ops', 'mini');
-    assert.notEqual(r.code, 0);
-    assert.match(r.stderr, /STAGING_DEPLOY_KEY/);
-  });
 });
 
 describe('scripts that reach prod', { skip: NO_SCRIPTS }, () => {

@@ -4,6 +4,12 @@ import os from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
 
+import {
+  type ComposeClipInfo,
+  composeProbeArgs,
+  composeTimeoutMs,
+  parseComposeProbe
+} from '@shared/all/domains/recordingCompose';
 import { POSTER_MAX_BYTES, POSTER_MAX_SIDE } from '@shared/all/domains/recordingStore';
 import {
   parseKeyframeTimes,
@@ -28,6 +34,9 @@ export type FfmpegTools = { ffmpeg: string; ffprobe: string };
 /** Where Homebrew (Apple silicon, Intel) and Linux put them, after PATH: a
  *  launchd service's PATH is short. */
 const KNOWN_DIRS = ['/opt/homebrew/bin', '/usr/local/bin', '/usr/bin'];
+/** Homebrew's `ffmpeg-full` (keg-only), first when it is there: its libass
+ *  draws a new video's captions, which the plain `ffmpeg` cannot. */
+const FULL_DIRS = ['/opt/homebrew/opt/ffmpeg-full/bin', '/usr/local/opt/ffmpeg-full/bin'];
 
 /** The ffmpeg this runner can use, or null when it has none. */
 export function findFfmpeg(
@@ -40,7 +49,7 @@ export function findFfmpeg(
     }
   }
 ): FfmpegTools | null {
-  const dirs = [...(env.PATH ?? '').split(path.delimiter).filter(Boolean), ...KNOWN_DIRS];
+  const dirs = [...FULL_DIRS, ...(env.PATH ?? '').split(path.delimiter).filter(Boolean), ...KNOWN_DIRS];
   for (const dir of dirs) {
     const ffmpeg = path.join(dir, 'ffmpeg');
     const ffprobe = path.join(dir, 'ffprobe');
@@ -74,6 +83,28 @@ export async function trimRecordingFile(
   );
   const plan = planTrim(parseKeyframeTimes(csv), trim);
   await runner(tools.ffmpeg, trimArgs(source, output, plan), trimTimeoutMs(plan));
+}
+
+/** One clip of a new video, as ffprobe sees it (.specs/screen-recording.md
+ *  → Make a video). */
+export async function probeClip(file: string, tools: FfmpegTools, runner: RunTool = runTool): Promise<ComposeClipInfo> {
+  return parseComposeProbe(await runner(tools.ffprobe, composeProbeArgs(file), PROBE_TIMEOUT_MS));
+}
+
+/** Run `composeArgs`'s encode. */
+export async function composeFile(
+  args: string[],
+  seconds: number,
+  tools: FfmpegTools,
+  runner: RunTool = runTool
+): Promise<void> {
+  await runner(tools.ffmpeg, args, composeTimeoutMs(seconds));
+}
+
+/** Whether this ffmpeg can draw captions (libass's `subtitles` filter). */
+export async function drawsCaptions(tools: FfmpegTools, runner: RunTool = runTool): Promise<boolean> {
+  const filters = await runner(tools.ffmpeg, ['-hide_banner', '-filters'], PROBE_TIMEOUT_MS).catch(() => '');
+  return /\ssubtitles\s/.test(filters);
 }
 
 /** A private folder for one trim, removed by `done` whatever happened. The

@@ -93,12 +93,19 @@ export const RUNNER_FEATURES = [
   /** `recordingCopy` and `recordingCopyStatus`: a long recording cut or
    *  moved where its file is (.specs/screen-recording.md → Long recordings). */
   'recordingCopy',
+  /** `recordingCompose`: a new video made from earlier recordings
+   *  (.specs/screen-recording.md → Make a video), followed with
+   *  `recordingCopyStatus`. */
+  'recordingCompose',
   /** `runner:ai-prompt`: the server asks the owner's own AI for a feature it
    *  starts itself (a private post's auto-tag, .specs/auto-tag.md). */
   'serverAiPrompt',
   /** `runnerMigrateExport`, `runnerMigrateImport`, `runnerMigrateServers`:
    *  Move to a new runner from the app (.specs/runner-setup.md). */
-  'runnerMigrate'
+  'runnerMigrate',
+  /** The scratchpad lists files in folders (`qa/shot.png`) and
+   *  `scratchpadDeleteFolder` deletes one (.specs/scratchpad.md). */
+  'scratchpadFolders'
 ] as const;
 export type RunnerFeature = (typeof RUNNER_FEATURES)[number];
 
@@ -167,6 +174,7 @@ export const ACTION_FEATURE: Partial<Record<BoardAgentAction, RunnerFeature>> =
     vaultAudit: 'vaultChanges',
     recordingCopy: 'recordingCopy',
     recordingCopyStatus: 'recordingCopy',
+    recordingCompose: 'recordingCompose',
     vaultSnapshots: 'vaultSnapshots',
     vaultSnapshotSettings: 'vaultSnapshots',
     vaultSnapshotRun: 'vaultSnapshots',
@@ -182,7 +190,8 @@ export const ACTION_FEATURE: Partial<Record<BoardAgentAction, RunnerFeature>> =
     mailStatus: 'vaultMail',
     runnerMigrateExport: 'runnerMigrate',
     runnerMigrateImport: 'runnerMigrate',
-    runnerMigrateServers: 'runnerMigrate'
+    runnerMigrateServers: 'runnerMigrate',
+    scratchpadDeleteFolder: 'scratchpadFolders'
   };
 
 /** One side's announcement, as read off the wire. */

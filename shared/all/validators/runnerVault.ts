@@ -5,6 +5,7 @@ import {
   MAX_VAULT_FILE_BYTES,
   VAULT_SEARCH_MIN_CHARS
 } from '../domains/oakbox';
+import { COMPOSE_MAX_CLIPS } from '../domains/recordingCompose';
 import { AI_CLIS } from './aiSource';
 import {
   claudeAskSettingsSchema,
@@ -154,6 +155,24 @@ const recordingTranscriptSchema = z
     message: 'A transcript is plain text.'
   });
 
+// The timed words a new video's captions are drawn from, on the clip's own
+// file's timeline, heard on the device (.specs/screen-recording.md → Make a
+// video).
+export const captionSegmentsSchema = z
+  .array(
+    z.object({
+      startSec: z.number().finite().min(0),
+      endSec: z.number().finite().min(0),
+      text: z
+        .string()
+        .trim()
+        .min(1)
+        .max(300)
+        .refine((text) => !/[\u0000-\u0008\u000b-\u001f\u007f]/.test(text))
+    })
+  )
+  .max(20_000);
+
 const recordingTrimSchema = z
   .object({
     startSec: z.number().finite().min(0),
@@ -226,37 +245,79 @@ const signedUrl = z.string().url().max(4096).startsWith('https://');
  *  .specs/screen-recording.md → Long recordings). A trim is cut only into a
  *  store (a Factiii upload is cut on the server), and the old file is deleted
  *  only once the new one is stored there. */
+const recordingFromSchema = z.union([
+  z.object({ store: runnerStoreSchema, uploadId }),
+  z.object({
+    url: signedUrl,
+    size: z.number().int().positive().max(MAX_VAULT_FILE_BYTES),
+    name: vaultNameSchema,
+    contentType: z.string().min(1).max(255)
+  })
+]);
+
 export const recordingCopySchema = z
   .object({
-    from: z.union([
-      z.object({ store: runnerStoreSchema, uploadId }),
-      z.object({
-        url: signedUrl,
-        size: z.number().int().positive().max(MAX_VAULT_FILE_BYTES),
-        name: vaultNameSchema,
-        contentType: z.string().min(1).max(255)
-      })
-    ]),
+    from: recordingFromSchema,
     to: z.union([
       z.object({ store: runnerStoreSchema }),
       z.object({
         parts: z
-          .array(z.object({ partNumber: z.number().int().min(1).max(10_000), url: signedUrl }))
+          .array(
+            z.object({
+              partNumber: z.number().int().min(1).max(10_000),
+              url: signedUrl
+            })
+          )
           .min(1)
           .max(10_000),
-        partBytes: z.number().int().min(5 * 1024 * 1024).max(512 * 1024 * 1024)
+        partBytes: z
+          .number()
+          .int()
+          .min(5 * 1024 * 1024)
+          .max(512 * 1024 * 1024)
       })
     ]),
     trim: recordingTrimSchema.optional(),
     transcript: recordingTranscriptSchema.optional(),
     deleteSource: z.boolean().optional()
   })
-  .refine((copy) => 'store' in copy.to || (!copy.trim && !copy.transcript && !copy.deleteSource), {
-    message: 'A recording sent to Factiii is cut there, and its old file kept until Factiii has it.'
-  })
-  .refine((copy) => !copy.deleteSource || 'store' in copy.from, { message: 'Only a stored file is deleted.' });
+  .refine(
+    (copy) =>
+      'store' in copy.to ||
+      (!copy.trim && !copy.transcript && !copy.deleteSource),
+    {
+      message:
+        'A recording sent to Factiii is cut there, and its old file kept until Factiii has it.'
+    }
+  )
+  .refine((copy) => !copy.deleteSource || 'store' in copy.from, {
+    message: 'Only a stored file is deleted.'
+  });
 
 export const recordingCopyStatusSchema = z.object({ jobId: z.string().uuid() });
+
+/** A new video made on the runner from earlier recordings
+ *  (.specs/screen-recording.md → Make a video): each clip read from a store
+ *  or a signed Factiii URL and cut to its trim, joined, laid out vertical and
+ *  captioned if asked, and written into a store as a new file. Followed with
+ *  `recordingCopyStatus`. */
+export const recordingComposeSchema = z.object({
+  clips: z
+    .array(
+      z.object({
+        from: recordingFromSchema,
+        trim: recordingTrimSchema.optional(),
+        captions: captionSegmentsSchema.optional()
+      })
+    )
+    .min(1)
+    .max(COMPOSE_MAX_CLIPS),
+  to: z.object({ store: runnerStoreSchema }),
+  name: vaultNameSchema,
+  vertical: z.boolean(),
+  captions: z.boolean(),
+  transcript: recordingTranscriptSchema.optional()
+});
 
 /** Move to… between a runner's two stores (vaultMove). */
 export const vaultMoveSchema = z.object({

@@ -194,6 +194,47 @@ export function runnerJobTail(job: RunnerJob, now: number): string {
     .join(' · ');
 }
 
+/** The Hub tools a runner's running jobs group under in the AI sidebar, named
+ *  as in the Hub (.specs/ai-runs.md phase 1). Terminals (`coding`) and Ask
+ *  Board (`ask`) are left out: they are in the board groups. */
+export const RUNNER_JOB_TOOLS = [
+  { id: 'oakbox', name: 'Oakbox', type: 'research' },
+  { id: 'record', name: 'Record', type: 'recording' },
+  { id: 'ai-request', name: 'AI requests', type: 'ai-request' },
+  { id: 'models', name: 'Models', type: 'model-download' }
+] as const satisfies readonly {
+  id: string;
+  name: string;
+  type: RunnerJobType;
+}[];
+
+export type RunnerJobToolId = (typeof RUNNER_JOB_TOOLS)[number]['id'];
+
+/** A running job as a sidebar row: its title, engine and tail. */
+export type RunnerJobRailRow = { key: string; title: string; status: string };
+
+/** A runner's running jobs by Hub tool, and its Vault's apart (web's
+ *  RunnerJobsRail and the phone's). `now`: the runner's clock at the read. */
+export function runnerJobToolGroups(running: RunnerJob[], now: number) {
+  const rowOf = (job: RunnerJob): RunnerJobRailRow => ({
+    key: job.id,
+    title: job.title,
+    status: [
+      job.engine ? RUNNER_JOB_ENGINE_LABELS[job.engine] : null,
+      runnerJobTail(job, now)
+    ]
+      .filter(Boolean)
+      .join(' · ')
+  });
+  return {
+    tools: RUNNER_JOB_TOOLS.map((tool) => ({
+      ...tool,
+      rows: running.filter((j) => !j.vault && j.type === tool.type).map(rowOf)
+    })),
+    vault: running.filter((j) => j.vault).map(rowOf)
+  };
+}
+
 /** Each status's dot (helpers/statusDot.ts), on web and the phone. */
 export const RUNNER_JOB_STATUS_DOT: Record<
   RunnerJobStatus,

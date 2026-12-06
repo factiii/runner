@@ -19,6 +19,7 @@
 const ROUTE_SEGMENTS = [
   'about',
   'admin',
+  'ai',
   'analytics',
   'api',
   'audit',
@@ -69,6 +70,7 @@ const ROUTE_SEGMENTS = [
   's',
   'saved',
   'scheduled',
+  'scratchpad',
   'search',
   'settings',
   'shop',

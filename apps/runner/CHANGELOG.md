@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.6.0] - 2026-12-06
+
+### Added
+
+- **Scratchpad folders.** The scratchpad lists files in folders too, up to four levels deep (an item's `name` is its path, `qa/shot.png`), and `scratchpadDeleteFolder` (with `folder`) deletes one folder and what is in it, never the root and never through a symlink. Clearing the scratchpad clears every level. Announced as `scratchpadFolders`.
+- **Make a video from recordings.** `recordingCompose` joins a list of the owner's recordings, in order, into a new one on the runner: optionally vertical 9:16 over a blurred fill, with burned-in captions from the words the device heard. The originals are not changed. Announced as `recordingCompose`.
+
 ## [1.5.0] - 2026-12-06
 
 ### Added

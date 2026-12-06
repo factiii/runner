@@ -72,9 +72,13 @@ which on a phone means they cannot.
 
 ## Rules
 
-- **Flat, plain names.** Letters, numbers, dots, dashes, spaces and
-  underscores; no subdirectories, and never a leading dot. A name the panel
-  cannot show is a drawing the user never sees.
+- **Plain names.** Letters, numbers, dots, dashes, spaces and underscores,
+  and never a leading dot. A name the panel cannot show is a drawing the user
+  never sees.
+- **Folders are fine, up to four levels.** `$SCRATCHPAD/qa/login.png` shows
+  with a `qa/` label, and the panel's folder menu filters to one folder (or
+  deletes it). Group a batch, e.g. one folder per QA run; keep a lone file at
+  the top level. Dot-folders and anything deeper are not shown.
 - **Newest is shown first.** Rewriting a file under the same name replaces its
   card and moves it to the top, which is how you update a drawing rather than
   pile up `chart-2.png`, `chart-3.png`.

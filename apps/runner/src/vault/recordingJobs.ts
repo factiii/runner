@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
+import path from 'node:path';
 
 import type {
   BoardAgentActionMap,
@@ -9,18 +10,40 @@ import type {
   RunnerVaultFile
 } from '@shared/all/domains/electron';
 import type { VouchedScope } from '@shared/all/helpers/board-agent-core/runner-access';
+import type { TranscriptSegment } from '@shared/all/domains/mediaTranscript';
+import {
+  COMPOSE_MAX_SECONDS,
+  COMPOSE_TOO_LONG,
+  captionCues,
+  captionsSrt,
+  clipSeconds,
+  composeArgs,
+  RUNNER_NO_CAPTIONS
+} from '@shared/all/domains/recordingCompose';
+import type { TrimRange } from '@shared/all/domains/trimPlan';
 import { chunkPages } from '@shared/all/helpers/postContent';
 import {
   RUNNER_DISK_FULL,
   RUNNER_NO_FFMPEG,
   RUNNER_VAULT_READ_CHUNK_BYTES,
   RUNNER_VAULT_WRITE_CHUNK_BYTES,
+  recordingComposeSchema,
   recordingCopySchema,
   recordingCopyStatusSchema
 } from '@shared/all/validators';
 
 import type { StartJob } from '../activity/registry';
-import { type FfmpegTools, findFfmpeg, posterFrame, type RunTool, trimRecordingFile, trimWorkspace } from './recordingTrim';
+import {
+  composeFile,
+  drawsCaptions,
+  type FfmpegTools,
+  findFfmpeg,
+  posterFrame,
+  probeClip,
+  type RunTool,
+  trimRecordingFile,
+  trimWorkspace
+} from './recordingTrim';
 import { DISK_HEADROOM_BYTES, diskFreeBytes, type RecordingWords, type RunnerVault } from './service';
 
 // A long recording edited where its file already is, never through the
@@ -46,7 +69,10 @@ const PART_RETRY_MS = 2_000;
 export const COPY_GONE = 'This runner has restarted since. Try again.';
 
 type Copy = ReturnType<typeof recordingCopySchema.parse>;
+type Compose = ReturnType<typeof recordingComposeSchema.parse>;
 type Source = { store: RunnerStoreName; uploadId: string } | { url: string };
+type Opened = { size: number; name: string; contentType: string; ticket: string | null; source: Source };
+type ComposeClip = Opened & { trim: TrimRange | null; captions: TranscriptSegment[] | null };
 
 export type RecordingJobsOptions = {
   /** A store, opened (made, for the owner's first file in Runner).
@@ -74,43 +100,74 @@ export class RecordingJobs {
     const copy = recordingCopySchema.parse(payload);
     const tools = (this.options.ffmpeg ?? findFfmpeg)();
     if (copy.trim && !tools) throw new Error(RUNNER_NO_FFMPEG);
-    // A stored file's size, name and type, and a ticket to read it; a
-    // missing file or a locked Vault is refused here.
-    const from =
-      'store' in copy.from
-        ? {
-            ...((await this.options
-              .store(copy.from.store)
-              .handle('vaultDownload', { uploadId: copy.from.uploadId }, scope)) as BoardAgentActionMap['vaultDownload']['result']),
-            source: copy.from as Source
-          }
-        : { ...copy.from, ticket: null, source: { url: copy.from.url } as Source };
+    const from = await this.opened(copy.from, scope);
     // A locked Vault or a Runner being encrypted refuses here.
     if ('store' in copy.to) this.options.store(copy.to.store);
     else if (!partsFit(copy.to.parts, copy.to.partBytes, from.size)) {
       throw new Error('The Factiii parts do not match the file.');
     }
     // The take, its cut and the store's copy may all be on this disk at once.
-    const free = (this.options.freeBytes ?? (() => diskFreeBytes(os.tmpdir())))();
-    if (free !== null && free < from.size * (copy.trim ? 3 : 2) + DISK_HEADROOM_BYTES) throw new Error(RUNNER_DISK_FULL);
+    this.checkDisk(from.size * (copy.trim ? 3 : 2));
+    const intoVault = ('store' in copy.from && copy.from.store === 'vault') || ('store' in copy.to && copy.to.store === 'vault');
+    return this.track(copy.trim ? 'Trimming a screen recording' : 'Moving a screen recording', intoVault, (progress, signal) =>
+      this.run(copy, from, tools, scope, progress, signal)
+    );
+  }
 
+  /** A new video from earlier recordings (.specs/screen-recording.md → Make
+   *  a video): every clip read here, joined in one ffmpeg run, written into
+   *  a store as a new file. The clips stay as they are. */
+  async compose(payload: unknown, scope: VouchedScope): Promise<BoardAgentActionMap['recordingCompose']['result']> {
+    if (scope.role !== 'owner') throw new Error('Only the owner of this runner edits its recordings.');
+    const compose = recordingComposeSchema.parse(payload);
+    const tools = (this.options.ffmpeg ?? findFfmpeg)();
+    if (!tools) throw new Error(RUNNER_NO_FFMPEG);
+    if (compose.captions && !(await drawsCaptions(tools, this.options.runTool))) throw new Error(RUNNER_NO_CAPTIONS);
+    const clips: ComposeClip[] = [];
+    for (const clip of compose.clips) clips.push({ ...(await this.opened(clip.from, scope)), trim: clip.trim ?? null, captions: clip.captions ?? null });
+    this.options.store(compose.to.store);
+    const bytes = clips.reduce((sum, clip) => sum + clip.size, 0);
+    this.checkDisk(bytes * 3);
+    const vault = compose.to.store === 'vault' || compose.clips.some((clip) => 'store' in clip.from && clip.from.store === 'vault');
+    return this.track('Making a video from recordings', vault, (progress, signal) =>
+      this.runCompose(compose, clips, bytes, tools, scope, progress, signal)
+    );
+  }
+
+  /** A stored file's size, name and type, and a ticket to read it (a
+   *  missing file or a locked Vault is refused here), or a Factiii URL's. */
+  private async opened(from: Copy['from'], scope: VouchedScope): Promise<Opened> {
+    if ('store' in from) {
+      const found = (await this.options
+        .store(from.store)
+        .handle('vaultDownload', { uploadId: from.uploadId }, scope)) as BoardAgentActionMap['vaultDownload']['result'];
+      return { ...found, source: from };
+    }
+    return { ...from, ticket: null, source: { url: from.url } };
+  }
+
+  private checkDisk(bytes: number): void {
+    const free = (this.options.freeBytes ?? (() => diskFreeBytes(os.tmpdir())))();
+    if (free !== null && free < bytes + DISK_HEADROOM_BYTES) throw new Error(RUNNER_DISK_FULL);
+  }
+
+  /** Run `work` as a job: its status for `recordingCopyStatus`, its line in
+   *  Activity (stoppable there). */
+  private track(
+    title: string,
+    vault: boolean,
+    work: (progress: (value: number) => void, signal: AbortSignal) => Promise<Pick<RunnerRecordingCopyStatus, 'file' | 'poster'>>
+  ): { jobId: string } {
     const jobId = randomUUID();
     const state: RunnerRecordingCopyStatus = { status: 'running', progress: 0, file: null, poster: null, error: null };
     this.jobs.set(jobId, state);
     const abort = new AbortController();
-    const intoVault = ('store' in copy.from && copy.from.store === 'vault') || ('store' in copy.to && copy.to.store === 'vault');
-    const job =
-      this.options.startJob?.({
-        type: 'recording',
-        title: copy.trim ? 'Trimming a screen recording' : 'Moving a screen recording',
-        vault: intoVault,
-        stop: () => abort.abort()
-      }) ?? null;
+    const job = this.options.startJob?.({ type: 'recording', title, vault, stop: () => abort.abort() }) ?? null;
     const progress = (value: number) => {
       state.progress = value;
       job?.setProgress(value);
     };
-    void this.run(copy, from, tools, scope, progress, abort.signal)
+    void work(progress, abort.signal)
       .then((done) => {
         Object.assign(state, done, { status: 'done', progress: 1 });
         job?.end('done');
@@ -135,7 +192,7 @@ export class RecordingJobs {
 
   private async run(
     copy: Copy,
-    from: { size: number; name: string; contentType: string; ticket: string | null; source: Source },
+    from: Opened,
     tools: FfmpegTools | null,
     scope: VouchedScope,
     progress: (value: number) => void,
@@ -170,6 +227,48 @@ export class RecordingJobs {
       }
       // Runner's post shows a frame on Factiii; the Vault sends nothing.
       const poster = target === 'runner' && tools ? await posterFrame(take, work.poster, tools, this.options.runTool) : null;
+      return { file, poster };
+    } finally {
+      work.done();
+    }
+  }
+
+  private async runCompose(
+    compose: Compose,
+    clips: ComposeClip[],
+    bytes: number,
+    tools: FfmpegTools,
+    scope: VouchedScope,
+    progress: (value: number) => void,
+    signal: AbortSignal
+  ): Promise<Pick<RunnerRecordingCopyStatus, 'file' | 'poster'>> {
+    const work = trimWorkspace();
+    try {
+      // Reading is the first 40%, the encode the next 30%, the store the rest.
+      const inputs = [];
+      let read = 0;
+      for (const [i, clip] of clips.entries()) {
+        const file = path.join(path.dirname(work.source), `clip-${i}.mp4`);
+        const reading = (done: number) => progress(((read + done) / bytes) * 0.4);
+        if ('url' in clip.source) await this.download(clip.source.url, file, clip.size, reading, signal);
+        else await this.readStored(clip.source.store, clip.ticket!, file, clip.size, scope, reading, signal);
+        read += clip.size;
+        inputs.push({ file, info: await probeClip(file, tools, this.options.runTool), trim: clip.trim });
+      }
+      const seconds = inputs.reduce((sum, input) => sum + clipSeconds(input.info, input.trim), 0);
+      if (seconds > COMPOSE_MAX_SECONDS) throw new Error(COMPOSE_TOO_LONG);
+      const cues = compose.captions ? captionCues(inputs.map((input, i) => ({ ...input, segments: clips[i].captions }))) : [];
+      const srtFile = cues.length ? path.join(path.dirname(work.source), 'captions.srt') : null;
+      if (srtFile) fs.writeFileSync(srtFile, captionsSrt(cues), { mode: 0o600 });
+      signal.throwIfAborted();
+      await composeFile(composeArgs({ inputs, output: work.output, vertical: compose.vertical, srtFile }), seconds, tools, this.options.runTool);
+      progress(0.7);
+      const size = fs.statSync(work.output).size;
+      const target = compose.to.store;
+      const file = await this.writeStored(target, work.output, size, compose.name, 'video/mp4', scope, (done) => progress(0.7 + (done / size) * 0.3), signal);
+      const words = compose.transcript ?? cues.map((cue) => cue.text).join(' ');
+      await this.options.store(target).addRecordingWords(file.id, words ? chunkPages([{ text: words }]) : []);
+      const poster = target === 'runner' ? await posterFrame(work.output, work.poster, tools, this.options.runTool) : null;
       return { file, poster };
     } finally {
       work.done();

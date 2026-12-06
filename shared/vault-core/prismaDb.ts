@@ -353,14 +353,7 @@ export const prismaVaultDb = <T extends PrismaVaultTypes>(
           // report every file as having one chunk more than it does.
           posts: {
             where: vaultPostOf(caller.vaultUsers),
-            select: {
-              status: true,
-              _count: {
-                select: {
-                  contentRows: { where: { searchVector: { isNot: null } } }
-                }
-              }
-            },
+            select: { id: true, status: true },
             take: 1
           }
         },
@@ -369,10 +362,24 @@ export const prismaVaultDb = <T extends PrismaVaultTypes>(
           ? { skip: selection.offset, take: selection.limit }
           : {})
       });
+      // Counted for this page's posts only. Not a `_count` in the query above:
+      // for an id list Prisma joins a count grouped over the whole
+      // PostContent table, a full scan on every page.
+      const postIds = rows.flatMap(({ posts }) => posts.map((p) => p.id));
+      const counts = postIds.length
+        ? await client.$queryRaw<{ postId: number; chunks: number }[]>`
+            SELECT pc."postId", COUNT(*)::int AS "chunks"
+            FROM "PostContent" pc
+            JOIN "SearchVector" sv ON sv."postContentId" = pc."id"
+            WHERE pc."postId" IN (${join(postIds)})
+            GROUP BY pc."postId"
+          `
+        : [];
+      const chunksOf = new Map(counts.map((c) => [c.postId, c.chunks]));
       return rows.map(({ posts, ...file }) => ({
         ...file,
         published: posts[0]?.status === 'PUBLISHED',
-        chunks: posts[0]?._count.contentRows ?? 0
+        chunks: (posts[0] && chunksOf.get(posts[0].id)) ?? 0
       }));
     },
 

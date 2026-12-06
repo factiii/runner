@@ -1,6 +1,6 @@
 ---
 name: runner-onboarding
-description: Walk the owner of a runner that Factiii Desktop just set up through the rest - a board, a repository, secrets, keeping the Mac on - and install the tools a feature needs (git, sops, Ollama, Tailscale, Xcode) only when that feature is first wanted, asking first. TRIGGER when a session's first message says the runner was just set up, when the user asks to finish setting up this runner or this Mac, or asks what to do next with a new runner.
+description: Walk the owner of a runner that Factiii Desktop just set up through the rest - a board, a repository, secrets, keeping the Mac on - and install the tools a feature needs (git, sops, ffmpeg, Ollama, Tailscale, Xcode) only when that feature is first wanted, asking first. TRIGGER when a session's first message says the runner was just set up, when the user asks to finish setting up this runner or this Mac, or asks what to do next with a new runner.
 license: ISC
 ---
 
@@ -61,6 +61,7 @@ Only when the step or feature that needs it comes up, and only after a yes.
 | sops | the secrets store | `brew install sops` if `brew` is there. Else the official release: `sops-v<version>.darwin.<arm64\|amd64>` from github.com/getsops/sops/releases, checked against that release's `sops-v<version>.checksums.txt` with `shasum -a 256` before it is moved to `~/.local/bin/sops` and made executable. A mismatch: stop and say so. |
 | Ollama | Local AI (private models on this Mac) | Status > Features > Local AI adds it through Homebrew. Without Homebrew: the official app, ollama.com/download (Ollama.dmg, drag to Applications, open it once). Then the model step in Status picks a model that fits this Mac. |
 | Tailscale | reaching this Mac when Factiii is down, or from their other machines | The person installs it: the Mac App Store or tailscale.com/download, then signs in with their own account. You only check `tailscale status` afterwards. |
+| ffmpeg | trimming a recording kept on this runner, and Make a video from recordings; captions need the full build | `brew install ffmpeg-full` if `brew` is there (keg-only, about 70 Homebrew packages, a few minutes, no password). The runner finds it in `$(brew --prefix)/opt/ffmpeg-full/bin` before any other ffmpeg; the plain `ffmpeg` trims and joins but cannot draw captions. Check with `$(brew --prefix)/opt/ffmpeg-full/bin/ffmpeg -hide_banner -filters \| grep subtitles`. Without Homebrew: say captions and trims need it and offer Homebrew first. |
 | Xcode | iOS builds and the iOS simulator | The person installs it from the Mac App Store (many GB, a long download), then opens Xcode once to accept its license and add its components (macOS asks for their password). You check `xcodebuild -version` afterwards. |
 
 Anything else a feature needs: `factiii-runner doctor` names it and the
