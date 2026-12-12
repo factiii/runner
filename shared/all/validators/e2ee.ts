@@ -44,6 +44,11 @@ export const e2eeUploadKeysSchema = z.object({
   sealKey: z
     .object({ publicKey: e2eePublicKeySchema, signature: e2eeSignatureSchema })
     .optional(),
+  /** Its post-quantum seal key: an X-Wing public key (1,216 bytes), signed
+   *  by the device (e2eePqSealKeySigningText). */
+  pqSealKey: z
+    .object({ publicKey: b64Schema(1624), signature: e2eeSignatureSchema })
+    .optional(),
   /** Primary only: SHA-256 of the person's delivery key, base64. */
   deliveryVerifier: b64Schema(64).optional()
 });

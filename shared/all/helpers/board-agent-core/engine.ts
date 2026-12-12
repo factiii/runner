@@ -1674,25 +1674,28 @@ export class BoardAgentEngine {
   ensureSetup() {
     return this.core.ensureSetup();
   }
-  cardRemoteBranches() {
-    return this.core.cardRemoteBranches();
+  cardRemoteBranches(p?: { repo?: string } | void) {
+    return this.core.cardRemoteBranches(p?.repo);
   }
   bareWorkNames() {
     return this.core.bareWorkNames();
   }
   /** The repository's install and dev commands, from the names at the root
    *  of its default branch and its package.json. Clones first when the repo
-   *  was only just picked, so this is also what makes it ready. */
-  async repoDefaults(): Promise<RepoDefaults> {
+   *  was only just picked, so this is also what makes it ready. `repo`: an
+   *  extra repo; absent, the main one. */
+  async repoDefaults(p?: { repo?: string } | void): Promise<RepoDefaults> {
     const config = this.core.readConfig();
     if (!hasRepo(config)) {
       throw this.core.notConnectedError(
         'Pick a repository for this board first.'
       );
     }
+    const repo = this.core.resolveRepo(p?.repo);
     await this.core.ensureSetup();
-    const target = this.core.target();
-    const ref = `origin/${config.mainBranch || 'main'}`;
+    this.core.assertRepoReady(repo.id);
+    const target = this.core.repoTarget(repo.id);
+    const ref = `origin/${repo.mainBranch || 'main'}`;
     const files = (
       await gitInDir(target, target.paths.repo, 'ls-tree', '--name-only', ref)
     )
@@ -3448,7 +3451,8 @@ export class BoardAgentEngine {
       taskTitle,
       effort,
       mode,
-      worktree
+      worktree,
+      repo
     } = payload;
     const postId = String(rawPostId);
 
@@ -3508,7 +3512,8 @@ export class BoardAgentEngine {
     if (mode === 'bare') {
       this.terminal.start(base, {
         baseBranch: baseBranch ?? '',
-        worktree: worktree !== false
+        worktree: worktree !== false,
+        repo
       });
       // The board's first session opens on a task (`sessionOpeningMessage`).
       if (payload.message?.trim()) {
@@ -3656,7 +3661,8 @@ export class BoardAgentEngine {
     }
     const session = this.claude.get(id) ?? this.terminal.get(id);
     if (!session) return null;
-    return this.core.target();
+    // Its own repo's: Codex's writable roots name that clone's .git.
+    return this.core.targetForPath(session.workspacePath);
   }
 
   /** The card's agent cwd (its worktree) for the terminal bridge
@@ -3687,9 +3693,37 @@ export class BoardAgentEngine {
     }
   }
 
+  /** Remove an extra repo (repoRemove). Refused while any live session or
+   *  card record has its worktree in it: those are named. */
+  private async removeRepo(id: string, confirm: boolean) {
+    const base = `${this.core.repoTarget(id).paths.worktrees}/`;
+    const records = await listCards(this.core.target()).catch(
+      (): CardRecord[] => []
+    );
+    const held = [
+      ...Object.keys(this.cardSessions()).map((postId) => {
+        const s = this.claude.get(postId) ?? this.terminal.get(postId);
+        return { title: s?.taskTitle || postId, path: s?.workspacePath ?? '' };
+      }),
+      ...records.map((r) => ({
+        title: r.taskTitle || r.postId,
+        path: r.worktreePath
+      }))
+    ];
+    const running = [
+      ...new Set(
+        held.filter((h) => h.path.startsWith(base)).map((h) => h.title)
+      )
+    ];
+    return this.core.removeRepo(id, confirm, running);
+  }
+
   /** Tear a card down. See card-session.teardownSession. */
   private teardownSession(session: BaseSession): Promise<string[]> {
-    return teardownSession(session, this.core.target());
+    return teardownSession(
+      session,
+      this.core.targetForPath(session.workspacePath)
+    );
   }
 
   cardSessions(): Record<string, SessionSummary> {
@@ -3870,9 +3904,11 @@ export class BoardAgentEngine {
   private async sweepLeftovers(records: CardRecord[]): Promise<void> {
     // A function, not a snapshot: terminals can start while the sweep runs
     // (dispatch is not blocked on reattach), so each removal asks again.
-    await sweepLeftoverTerminals(this.core.target(), () =>
-      this.claimedWork(records)
-    ).catch(() => undefined);
+    for (const { id } of this.core.boardRepos()) {
+      await sweepLeftoverTerminals(this.core.repoTarget(id), () =>
+        this.claimedWork(records)
+      ).catch(() => undefined);
+    }
   }
 
   /** The stable board id this engine runs, if the caller provided one. */
@@ -3912,9 +3948,10 @@ export class BoardAgentEngine {
     const owner = this.owner(postId);
     let left: string[];
     if (owner) {
+      const session = owner.get(postId)!;
       left = await teardownSession(
-        owner.get(postId)!,
-        this.core.target(),
+        session,
+        this.core.targetForPath(session.workspacePath),
         opts
       );
       owner.remove(postId);
@@ -3938,7 +3975,11 @@ export class BoardAgentEngine {
         .map((id) => this.terminal.get(id))
         .filter((s): s is BaseSession => !!s);
     const view = (s: BaseSession): HypervisorSession => {
-      const code = isWorktreeSession(s, this.core.target());
+      const code = isWorktreeSession(
+        s,
+        this.core.targetForPath(s.workspacePath)
+      );
+      const repo = this.core.repoForPath(s.workspacePath);
       return {
         id: s.postId,
         title: s.taskTitle,
@@ -3946,6 +3987,7 @@ export class BoardAgentEngine {
         mode: code ? 'Code' : 'Chat',
         cardId: sessionCardId(s),
         worktree: code ? s.workspacePath : '',
+        ...(code && repo.id ? { repo: repo.id } : {}),
         agents: this.terminal.agents(s.postId).map((a) => ({
           tab: a.tab,
           paneId: a.paneId,
@@ -3962,6 +4004,14 @@ export class BoardAgentEngine {
       hasRepo: () => {
         const config = this.core.readConfig();
         return Boolean(config.repoUrl && config.githubToken);
+      },
+      repoRefusal: (repo) => {
+        try {
+          this.core.resolveRepo(repo);
+          return null;
+        } catch (err) {
+          return err instanceof Error ? err.message : String(err);
+        }
       },
       start: async (args) => {
         if (args.code) {
@@ -3983,7 +4033,8 @@ export class BoardAgentEngine {
             taskTitle: args.title,
             effort: 'high',
             mode: 'bare',
-            worktree: args.code
+            worktree: args.code,
+            ...(args.repo ? { repo: args.repo } : {})
           },
           {
             startedBy: args.startedBy,
@@ -4040,7 +4091,13 @@ export class BoardAgentEngine {
       },
       work: async (id) => {
         const session = this.terminal.get(id);
-        if (!session || !isWorktreeSession(session, this.core.target())) {
+        if (
+          !session ||
+          !isWorktreeSession(
+            session,
+            this.core.targetForPath(session.workspacePath)
+          )
+        ) {
           return null;
         }
         const cut = session.targetBranch;
@@ -4208,25 +4265,29 @@ export class BoardAgentEngine {
           mode: record.mode,
           workspacePath: record.worktreePath
         },
-        target,
+        this.core.targetForPath(record.worktreePath),
         opts
       );
     }
     const records = await listCards(target).catch((): CardRecord[] => []);
-    const workspacePath = await orphanWorkspaceFromPanes(
-      target,
-      postId,
-      this.claimedWork(records).paths
-    ).catch(() => '');
+    let workspacePath = '';
+    for (const { id } of this.core.boardRepos()) {
+      workspacePath ||= await orphanWorkspaceFromPanes(
+        this.core.repoTarget(id),
+        postId,
+        this.claimedWork(records).paths
+      ).catch(() => '');
+    }
+    const treeTarget = this.core.targetForPath(workspacePath);
     // Read off a pane, which may have `cd`'d into some other leftover: only a
     // tree that holds no work is taken on that evidence. One that does stays,
     // and End says so.
     if (
       workspacePath &&
       !(await isDisposableWorktree(
-        target,
+        treeTarget,
         workspacePath,
-        await worktreeBranch(target, workspacePath)
+        await worktreeBranch(treeTarget, workspacePath)
       ))
     ) {
       await teardownSession(
@@ -4237,7 +4298,7 @@ export class BoardAgentEngine {
     }
     return teardownSession(
       { postId, mode: 'bare', workspacePath },
-      target,
+      treeTarget,
       opts
     );
   }
@@ -4618,11 +4679,42 @@ export class BoardAgentEngine {
       case 'ensureSetup':
         return (await this.ensureSetup()) as BoardAgentActionMap[A]['result'];
       case 'cardRemoteBranches':
-        return (await this.cardRemoteBranches()) as BoardAgentActionMap[A]['result'];
+        return (await this.cardRemoteBranches(
+          payload as BoardAgentActionMap['cardRemoteBranches']['payload']
+        )) as BoardAgentActionMap[A]['result'];
       case 'bareWorkNames':
         return (await this.bareWorkNames()) as BoardAgentActionMap[A]['result'];
       case 'repoDefaults':
-        return (await this.repoDefaults()) as BoardAgentActionMap[A]['result'];
+        return (await this.repoDefaults(
+          payload as BoardAgentActionMap['repoDefaults']['payload']
+        )) as BoardAgentActionMap[A]['result'];
+      case 'repoAdd': {
+        if (!isOwnerContext(ctx)) {
+          throw new Error('Only the runner’s owner can add a repository.');
+        }
+        const p = payload as BoardAgentActionMap['repoAdd']['payload'];
+        // A public URL with no sign-in, checked with GitHub as setConfig does.
+        const repo = p.publicRepo ? await publicGithubRepo(p.repoUrl) : null;
+        return this.core.addRepo(
+          repo
+            ? {
+                repoUrl: repo.cloneUrl,
+                mainBranch: repo.defaultBranch,
+                publicRepo: true
+              }
+            : p
+        ) as BoardAgentActionMap[A]['result'];
+      }
+      case 'repoRemove': {
+        if (!isOwnerContext(ctx)) {
+          throw new Error('Only the runner’s owner can remove a repository.');
+        }
+        const p = payload as BoardAgentActionMap['repoRemove']['payload'];
+        return (await this.removeRepo(
+          p.id,
+          p.confirm === true
+        )) as BoardAgentActionMap[A]['result'];
+      }
       case 'deployStatus':
         return (await this.deployStatus()) as BoardAgentActionMap[A]['result'];
       case 'deployBranches':

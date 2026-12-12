@@ -16,9 +16,12 @@ import { PROCEDURES, type Api } from './api';
  *  imported, so the runner bundle does not pull in zod for one regex). */
 const SECRET_KEY = /^[A-Z][A-Z0-9_]*$/;
 const MAX_KEY_LENGTH = 128;
-/** A native age X25519 recipient (bech32, lowercase). Anything else is
- *  refused, which also keeps a hostile value from reading as an age flag. */
-const AGE_RECIPIENT = /^age1[02-9ac-hj-np-z]{58}$/;
+/** A native age recipient (bech32, lowercase): X25519, or age 1.3's
+ *  post-quantum hybrid (ML-KEM-768 + X25519, `age1pq1…`), which a board's key
+ *  is when the runner's age makes one. Anything else is refused, which also
+ *  keeps a hostile value from reading as an age flag. Must match
+ *  AGE_RECIPIENT_RE in apps/server/src/routers/runnerJobs.ts. */
+const AGE_RECIPIENT = /^age1(?:[02-9ac-hj-np-z]{58}|pq1[02-9ac-hj-np-z]{1952})$/;
 
 /** The server takes at most 1 MB of armor; age armor is ~1.36x the value. */
 const MAX_VALUE_BYTES = 720 * 1024;
@@ -122,7 +125,13 @@ export function ageEncrypt(
     });
     child.on('close', (code: number | null) => {
       if (code !== 0) {
-        reject(new Error(`age failed (${code}): ${Buffer.concat(errOut).toString().trim()}`));
+        // An age older than 1.3 cannot encrypt to a post-quantum key.
+        const upgrade = recipient.startsWith('age1pq1')
+          ? ' This runner has a post-quantum key, which needs age 1.3 or newer: brew upgrade age'
+          : '';
+        reject(
+          new Error(`age failed (${code}): ${Buffer.concat(errOut).toString().trim()}${upgrade}`)
+        );
         return;
       }
       const armor = Buffer.concat(out).toString('utf-8');

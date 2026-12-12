@@ -8,6 +8,7 @@ import {
   TITLE_TRANSCRIPT_CHARS,
   TRANSCRIBE_MAX_SECONDS
 } from './domains/mediaTranscript';
+import { MARKETING_BRANDS } from './domains/marketingEmail';
 import { PASSWORD_CODE_LENGTH } from './domains/passwordCode';
 import { COMPOSE_MAX_CLIPS } from './domains/recordingCompose';
 import { POSTER_MAX_BYTES } from './domains/recordingStore';
@@ -105,6 +106,16 @@ export const passwordCodeSchema = z.object({
   code: z.string().regex(new RegExp(`^\\d{${PASSWORD_CODE_LENGTH}}$`), {
     message: 'Enter the 6-digit code from the email.'
   })
+});
+
+// Marketing email consent (.specs/marketing-email.md). The sign-up checkbox
+// rides on the email sign-in request; absent leaves an earlier answer alone.
+export const marketingBrandSchema = z.object({ brand: z.enum(MARKETING_BRANDS) });
+export const marketingConsentSchema = marketingBrandSchema.extend({
+  optedIn: z.boolean()
+});
+export const marketingOptInFieldSchema = z.object({
+  marketingOptIn: z.boolean().optional()
 });
 
 export const createSourceSchema = z.object({

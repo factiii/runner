@@ -257,6 +257,7 @@ const BOARD_PARTS: Record<string, string> = {
   repo: 'clone',
   workspace: 'workspace',
   worktrees: 'worktrees (one per session)',
+  repos: 'extra repos (clones and their worktrees)',
   jobs: 'job checkout',
   builds: 'builds',
   backups: 'backups',

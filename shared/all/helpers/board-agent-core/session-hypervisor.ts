@@ -129,6 +129,9 @@ export type HypervisorSession = {
   cardId: string | null;
   /** The worktree's path, '' for a Chat session. */
   worktree: string;
+  /** The extra repo a Code session works in (its id). Absent: the board's
+   *  main repo. */
+  repo?: string;
   /** The agents open in its tabs, lowest tab first. */
   agents?: SessionAgent[];
   /** Absent: started before this was recorded, the owner's. */
@@ -143,6 +146,9 @@ export type StartArgs = {
   title: string;
   code: boolean;
   baseBranch: string;
+  /** Code only: the repo to work in (resolveRepo). '' or absent: the main
+   *  repo. */
+  repo?: string;
   cardId: string | null;
   message: string;
   startedBy: SessionStarter;
@@ -157,6 +163,9 @@ export interface HypervisorBoard {
   sessions(): HypervisorSession[];
   /** A Code session needs a repository (and the GitHub connection). */
   hasRepo(): boolean;
+  /** Why `repo` names none of the board's repos (the sentence lists them),
+   *  or null. Absent: a board with one repo. */
+  repoRefusal?(repo: string): string | null;
   /** Start the session; resolve with its id once it exists. The opening
    *  message goes in once its workspace is ready. */
   start(args: StartArgs): Promise<string>;
@@ -255,6 +264,7 @@ export type RemoteStart = {
   title?: string;
   cardId?: string;
   baseBranch?: string;
+  repo?: string;
 };
 
 /** The runner: its boards and its access levels. */
@@ -392,6 +402,11 @@ export const HYPERVISOR_TOOLS = [
           type: 'string',
           description:
             'Code only: the branch to cut from. Omit for the board’s main branch.'
+        },
+        repo: {
+          type: 'string',
+          description:
+            'Code only, on a board with more than one repository: which one (its name, owner/name or URL). Omit for the board’s main repository.'
         },
         runner: {
           type: 'string',
@@ -777,6 +792,7 @@ async function listSessions(
       mode: s.mode,
       card: s.cardId,
       worktree: s.worktree || null,
+      ...(s.repo ? { repo: s.repo } : {}),
       holder: holderOf(s.startedBy ?? host.owner()),
       ...(severalAgents(s).length > 0
         ? {
@@ -837,6 +853,10 @@ function startRefusal(
   if (code && !board.hasRepo()) {
     return `${slug} has no repository connected, so it cannot have a Code session. Start a chat instead.`;
   }
+  if (code && args.repo) {
+    const refused = board.repoRefusal?.(args.repo);
+    if (refused) return refused;
+  }
   if (args.cardId && !isCardPostId(args.cardId)) {
     return 'cardId must be a card uuid.';
   }
@@ -860,7 +880,8 @@ async function startSession(
     message: str(args.message),
     ...(str(args.title) ? { title: str(args.title) } : {}),
     ...(str(args.cardId) ? { cardId: str(args.cardId) } : {}),
-    ...(str(args.baseBranch) ? { baseBranch: str(args.baseBranch) } : {})
+    ...(str(args.baseBranch) ? { baseBranch: str(args.baseBranch) } : {}),
+    ...(str(args.repo) ? { repo: str(args.repo) } : {})
   };
   if (!isHere(host, runner)) {
     if (!host.remote) return fail(NO_RELAY);
@@ -904,6 +925,7 @@ async function startSession(
       title: start.title || 'Chat',
       code,
       baseBranch: start.baseBranch ?? '',
+      repo: start.repo,
       cardId: start.cardId ?? null,
       message: start.message,
       startedBy: starter,
@@ -1570,6 +1592,7 @@ export async function answerSessionOp(
         title,
         code,
         baseBranch: op.start.baseBranch ?? '',
+        repo: op.start.repo,
         cardId: op.start.cardId ?? null,
         message:
           op.from.session === SERVER_OP_SESSION

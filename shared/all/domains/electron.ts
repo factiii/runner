@@ -261,6 +261,9 @@ export type CardAISessionSummary = {
   /** A Code session's worktree folder, which names its branch
    *  (`terminal/<name>`). Absent for Chat and from an older runner. */
   worktree?: string;
+  /** The extra repo a Code session works in (its id, multiRepo). Absent: the
+   *  board's main repo. */
+  repo?: string;
   targetBranch: string;
   taskTitle: string;
   todos: CardAITodo[];
@@ -1455,6 +1458,15 @@ export type RepoDefaults = {
   devCommand: string;
 };
 
+/** A board's repo beside its main one, as getConfig sends it. `id` is what
+ *  `repo` names on cardExecute, cardRemoteBranches and repoDefaults. */
+export type BoardExtraRepo = {
+  id: string;
+  repoUrl: string;
+  mainBranch: string;
+  publicRepo?: boolean;
+};
+
 export type ConfigResponse = {
   repoUrl: string;
   mainBranch: string;
@@ -1492,6 +1504,9 @@ export type ConfigResponse = {
   // The repo is a public one added by URL, cloned with no token. Older
   // runners omit it.
   publicRepo?: boolean;
+  // The board's repos beside the main one (.specs/multi-repo-boards.md).
+  // Absent from an older runner and on a board with one repo.
+  repos?: BoardExtraRepo[];
   // Whether this host can encrypt connection tokens at rest right now. False
   // means it reported back that it CANNOT - a machine with no usable keychain,
   // or one still holding connection files locked behind an old connection
@@ -2484,6 +2499,9 @@ export type BoardAgentActionMap = {
        *  its workspace is ready, as start_session's is. A runner without the
        *  `sessionOpeningMessage` feature ignores it. */
       message?: string;
+      /** Terminal mode: the extra repo a Code session works in (its id).
+       *  Absent: the main repo. The `multiRepo` feature. */
+      repo?: string;
     };
     result: { taskId: string; postId: string };
   };
@@ -2533,7 +2551,8 @@ export type BoardAgentActionMap = {
    *  it is on the PATH; throws the installer's reason otherwise. Owner only. */
   environmentInstall: { payload: { id: string }; result: { success: boolean } };
   ensureSetup: { payload: void; result: { ready: boolean } };
-  cardRemoteBranches: { payload: void; result: string[] };
+  /** `repo`: an extra repo's id (multiRepo). Absent: the main repo. */
+  cardRemoteBranches: { payload: { repo?: string } | void; result: string[] };
   /** Worktree names already in use, so the terminal launcher can refuse a
    *  duplicate name up front instead of failing the launch. */
   bareWorkNames: { payload: void; result: string[] };
@@ -2541,7 +2560,21 @@ export type BoardAgentActionMap = {
    *  its default branch (cloning it first when it is not on the runner yet).
    *  Shown as defaults; the install command also runs by itself in a
    *  session's new worktree. The `repoDefaults` feature. */
-  repoDefaults: { payload: void; result: RepoDefaults };
+  repoDefaults: { payload: { repo?: string } | void; result: RepoDefaults };
+  /** Add a repo beside the main one, or change the branch of one already
+   *  added. `publicRepo`: a public URL added with no sign-in. Owner only.
+   *  The `multiRepo` feature (.specs/multi-repo-boards.md). */
+  repoAdd: {
+    payload: { repoUrl: string; mainBranch?: string; publicRepo?: boolean };
+    result: BoardExtraRepo;
+  };
+  /** Remove an extra repo and its folder. Refused while a session works in
+   *  it (`running`). Branches with commits GitHub does not have come back
+   *  in `unpushed` until it is asked again with `confirm`. Owner only. */
+  repoRemove: {
+    payload: { id: string; confirm?: boolean };
+    result: { removed: boolean; running: string[]; unpushed: string[] };
+  };
   // Deploy button entry: does the default branch carry the deploy contract
   // (.agents/skills/deploy/SKILL.md + required-variables.json)? Missing
   // pieces route the UI to the skill creator. See .specs/deploy.md.

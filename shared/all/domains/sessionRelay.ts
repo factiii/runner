@@ -140,6 +140,8 @@ export type RelaySession = {
   /** The person holding it, as its runner recorded it. Absent from an older
    *  runner or the desktop app. */
   holder?: { userId: string; name: string };
+  /** The extra repo a Code session works in. Absent: the board's main repo. */
+  repo?: string;
 };
 
 /** What a runner says it can do, for list_runners. Probed once at start

@@ -76,7 +76,7 @@ function writeJson(filePath: string, value: unknown): void {
   writeSecureJson(filePath, value);
 }
 
-function fillDefaults(config: Partial<CardAIConfig>): CardAIConfig {
+export function fillDefaults(config: Partial<CardAIConfig>): CardAIConfig {
   return {
     repoUrl: config.repoUrl || '',
     mainBranch: config.mainBranch || 'main',
@@ -97,7 +97,10 @@ function fillDefaults(config: Partial<CardAIConfig>): CardAIConfig {
     ...(config.terminalCommand !== undefined
       ? { terminalCommand: config.terminalCommand }
       : {}),
-    ...(config.publicRepo ? { publicRepo: true } : {})
+    ...(config.publicRepo ? { publicRepo: true } : {}),
+    // The extra repos (.specs/multi-repo-boards.md): dropped here, every save
+    // would lose them.
+    ...(config.repos?.length ? { repos: config.repos } : {})
   };
 }
 

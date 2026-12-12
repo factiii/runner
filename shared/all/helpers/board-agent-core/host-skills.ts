@@ -192,6 +192,24 @@ async function listGlobal(): Promise<SkillSummary[]> {
   );
 }
 
+/** This machine's own skills (`~/.agents/skills`), name and description, for
+ *  its owner's connected AI apps (`runner:skills`, .specs/skills.md "Any AI
+ *  app"). No repo: a machine skill is the person's, not a board's. */
+export async function listMachineSkills(): Promise<
+  { name: string; description: string }[]
+> {
+  return (await listGlobal()).map(({ name, description }) => ({
+    name,
+    description
+  }));
+}
+
+/** One machine skill's SKILL.md. */
+export async function readMachineSkill(name: string): Promise<string> {
+  const dir = resolveSkillDir(globalAgentsRoot(), name);
+  return fs.readFile(path.join(dir, 'SKILL.md'), 'utf-8');
+}
+
 /** Every skill in the host's archive. A missing archive is the usual case. */
 export async function listArchive(
   root: string = archiveRoot()

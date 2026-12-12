@@ -95,12 +95,12 @@ export function spaceKeyDir(spaceDir: string): string {
   return path.join(spaceDir, 'secrets');
 }
 
-/** A fresh age keypair. */
-async function generateKeypair(): Promise<{
+/** An age keypair from `age-keygen` with `args`. */
+async function ageKeygen(args: string[]): Promise<{
   identity: string;
   recipient: string;
 }> {
-  const { stdout } = await execFileAsync('age-keygen', [], {
+  const { stdout } = await execFileAsync('age-keygen', args, {
     env: await hostEnv()
   });
   const identity = stdout
@@ -115,6 +115,41 @@ async function generateKeypair(): Promise<{
     throw new Error('age-keygen returned no usable keypair.');
   }
   return { identity, recipient };
+}
+
+/** Whether sops here encrypts to `recipient` and decrypts with `identity`. */
+async function sopsTakes(identity: string, recipient: string): Promise<boolean> {
+  const env = { ...(await hostEnv()), SOPS_AGE_KEY: identity };
+  const sops = (args: string[], input: string) =>
+    new Promise<string>((resolve, reject) => {
+      const child = execFile(
+        'sops',
+        [...args, '--input-type', 'dotenv', '--output-type', 'dotenv', '/dev/stdin'],
+        { env },
+        (err, stdout) => (err ? reject(err) : resolve(stdout))
+      );
+      child.stdin?.end(input);
+    });
+  try {
+    const sealed = await sops(['-e', '--age', recipient], 'PROBE=1\n');
+    return (await sops(['-d'], sealed)).trim() === 'PROBE=1';
+  } catch {
+    return false;
+  }
+}
+
+/** A fresh age keypair: post-quantum (age 1.3's hybrid ML-KEM-768 + X25519,
+ *  `age1pq1…`) when this runner's age and sops both take it, so a store or
+ *  inbox update recorded today stays sealed against a quantum computer
+ *  later. Otherwise the classic X25519 key, as before. Existing boards keep
+ *  their key until a password change re-keys them. */
+async function generateKeypair(): Promise<{
+  identity: string;
+  recipient: string;
+}> {
+  const pq = await ageKeygen(['-pq']).catch(() => null);
+  if (pq && (await sopsTakes(pq.identity, pq.recipient))) return pq;
+  return ageKeygen([]);
 }
 
 async function exists(file: string): Promise<boolean> {

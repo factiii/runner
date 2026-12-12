@@ -12,6 +12,9 @@ export type SpacePaths = {
   repo: string;
   /** Parent dir holding one worktree per card. */
   worktrees: string;
+  /** The board's extra repos, each `repos/<id>/repo` and `repos/<id>/worktrees`
+   *  (repoPaths, .specs/multi-repo-boards.md). The main repo stays in `repo`. */
+  repos: string;
   /** Deploy's full checkout of the default branch. Distinct from `repo`
    *  because deploy resets and `git clean -fd`s it, which would blow away
    *  worktree bookkeeping if they shared a clone. */
@@ -45,6 +48,7 @@ export function hostSpacePaths(spaceDir: string): SpacePaths {
     root: spaceDir,
     repo: path.join(spaceDir, 'repo'),
     worktrees: path.join(spaceDir, 'worktrees'),
+    repos: path.join(spaceDir, 'repos'),
     workspace: path.join(spaceDir, 'workspace'),
     skills: path.join(spaceDir, 'skills'),
     state: path.join(spaceDir, 'state'),
@@ -59,4 +63,12 @@ export function hostSpacePaths(spaceDir: string): SpacePaths {
 /** A worktree dir, by work name (a card's task id, a terminal's slugged title). */
 export function worktreeFor(paths: SpacePaths, workName: string): string {
   return `${paths.worktrees}/${workName.replace(/[^a-zA-Z0-9._-]/g, '_')}`;
+}
+
+/** `paths` for one of the board's repos: unchanged for the main repo (id ''),
+ *  else with `repo` and `worktrees` under `repos/<id>`. */
+export function repoPaths(paths: SpacePaths, id: string): SpacePaths {
+  if (!id) return paths;
+  const dir = `${paths.repos}/${id}`;
+  return { ...paths, repo: `${dir}/repo`, worktrees: `${dir}/worktrees` };
 }

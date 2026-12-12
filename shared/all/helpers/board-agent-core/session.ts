@@ -106,17 +106,21 @@ export type BaseSession = {
 };
 
 /** A terminal's kind from where it works: every worktree is a folder directly
- *  under the space's `worktrees` directory (spacePaths.ts), so a session there
- *  is Code and any other is Chat, in the board's workspace. Card AI runs are
- *  not terminals and have no kind. */
+ *  under a `worktrees` directory (spacePaths.ts), so a session there is Code
+ *  and any other is Chat, in the board's workspace. One under
+ *  `repos/<id>/worktrees` is in that extra repo. Card AI runs are not
+ *  terminals and have no kind. */
 export function terminalKind(
   session: Pick<BaseSession, 'mode' | 'workspacePath'>
-): { kind?: 'chat' | 'code'; worktree?: string } {
+): { kind?: 'chat' | 'code'; worktree?: string; repo?: string } {
   if (session.mode !== 'bare') return {};
   const parts = (session.workspacePath || '').split(/[\\/]/).filter(Boolean);
-  return parts.at(-2) === 'worktrees'
-    ? { kind: 'code', worktree: parts.at(-1) }
-    : { kind: 'chat' };
+  if (parts.at(-2) !== 'worktrees') return { kind: 'chat' };
+  return {
+    kind: 'code',
+    worktree: parts.at(-1),
+    ...(parts.at(-4) === 'repos' ? { repo: parts.at(-3) } : {})
+  };
 }
 
 export function toSummary(session: BaseSession): SessionSummary {
@@ -311,7 +315,22 @@ export interface CardAIConfig {
    *  cloned and fetched with no token (publicGithubRepo). Nothing can be
    *  pushed back to it. */
   publicRepo?: boolean;
+  /** Repos beside the main one (repoUrl), each in <space>/repos/<id>
+   *  (.specs/multi-repo-boards.md). Absent: one repo. */
+  repos?: ExtraRepo[];
 }
+
+/** A board's repo beside its main one. `id` is its folder name and is unique
+ *  on the board. It uses the board's GitHub account, or none when public. */
+export type ExtraRepo = {
+  id: string;
+  repoUrl: string;
+  mainBranch: string;
+  publicRepo?: boolean;
+};
+
+export const extraRepoUsable = (c: CardAIConfig, r: ExtraRepo): boolean =>
+  Boolean(r.repoUrl && (c.githubToken || r.publicRepo));
 
 /** Whether the board has a repo to clone: one a token reads, or a public
  *  one added by URL. */

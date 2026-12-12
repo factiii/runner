@@ -10,6 +10,10 @@ import {
 } from '@shared/all/domains/electron';
 import { RUNNER_JOB_ENGINES, type RunnerJobEngine } from '@shared/all/domains/runnerActivity';
 import { isAgentProvider } from '@shared/all/helpers/board-agent-core/providers';
+import {
+  listMachineSkills,
+  readMachineSkill
+} from '@shared/all/helpers/board-agent-core/host-skills';
 import type {
   ClientToServerEvents,
   RTCIceCandidateInit,
@@ -79,6 +83,7 @@ import {
   isVaultLocked,
   keepAwakeSetSchema,
   routineDueFrameSchema,
+  runnerSkillsFrameSchema,
   sessionOpSchema,
   RUNNER_NO_SUCH_JOB_CALL,
   RUNNER_SLEEP_MAX_SESSIONS,
@@ -1877,6 +1882,28 @@ export async function startDaemon(config: RunnerConfig): Promise<void> {
       .catch((err: unknown) => ack({ error: err instanceof Error ? err.message : String(err) }));
   });
 
+  // The owner's connected AI app (ChatGPT, Claude...) lists this machine's
+  // own skills or reads one (.specs/skills.md "Any AI app"). The server sends
+  // it only to the owner's runners; a frame for anyone else is refused here.
+  socket.on('runner:skills', (raw, ack) => {
+    void (async () => {
+      try {
+        const frame = runnerSkillsFrameSchema.parse(raw);
+        const owner = hypervisor.owner();
+        if (owner.userId && String(frame.userId) !== owner.userId) {
+          throw new Error('Only this runner’s owner reads its skills.');
+        }
+        ack(
+          frame.op === 'list'
+            ? { skills: await listMachineSkills() }
+            : { content: await readMachineSkill(frame.name) }
+        );
+      } catch (err) {
+        ack(ackError(err));
+      }
+    })();
+  });
+
   // A Routine is due (.specs/routines.md): open a Chat session on its board
   // with the prompt, acting for the owner, the way start_session does
   // (session-hypervisor.ts). The server sends it only to the routine owner's
@@ -1922,8 +1949,12 @@ export async function startDaemon(config: RunnerConfig): Promise<void> {
           sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
           now: () => Date.now()
         })
-          .then((result) => {
+          .then(async (result) => {
             socket.emit('runner:routine-result', { runId: data.runId, sessionId, ...result });
+            // Its answer is the run's output now, so a finished run's session
+            // closes instead of piling up on the board, one per day. A failed
+            // one stays open for the owner to look into.
+            if (result.status === 'DONE') await board.end(sessionId, { deleteBranch: false });
           })
           .catch((err: unknown) => {
             console.error(

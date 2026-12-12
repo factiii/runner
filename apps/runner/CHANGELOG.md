@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.7.0] - 2026-12-11
+
+### Added
+- **More than one repository on a board** (.specs/multi-repo-boards.md). `repoAdd` adds a repo beside the main one (or changes its branch), cloned into `repos/<id>`; `repoRemove` (with `confirm`) removes it, refused while a session works in it and answering branches GitHub does not have first. Both owner only. getConfig carries `repos`; `repo` on `cardExecute`, `cardRemoteBranches`, `repoDefaults` and start_session picks one, and sessions report theirs. The main repo stays the default, and deploy, Skills and Chat stay on it. Announced as `multiRepo`. A dev VM needs `factiii-runner dev-vm mounts` and a restart before a Code session in an extra repo works there.
+- **`runner:skills`: an AI app the owner connected to Factiii reads this machine's skills** (.specs/skills.md "Any AI app"). The server asks with `op: list` or `op: read` and the owner's id; the runner answers from `~/.agents/skills` and refuses anyone but its owner.
+
+### Fixed
+- **A Routine's session closes when its run is done.** Its answer is kept on the run, so daily runs no longer leave one idle Chat session each on the board. A failed run's session stays open.
+
 ## [1.6.0] - 2026-12-06
 
 ### Added

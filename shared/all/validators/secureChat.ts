@@ -181,7 +181,14 @@ export const secureSendSealedSchema = z.object({
     .array(
       z.object({
         deviceId: e2eeDeviceIdSchema,
-        body: b64Schema(SECURE_LIMITS.maxSealedBytes),
+        // v1 is base64; v2 (post-quantum, X-Wing) is "2." + base64
+        // (shared/utils/e2ee/sealedSender.ts).
+        body: z
+          .string()
+          .max(SECURE_LIMITS.maxSealedBytes)
+          .regex(/^(2\.)?[A-Za-z0-9+/]+={0,2}$/, {
+            message: 'Expected a sealed body'
+          }),
         ref: envelopeSchema.shape.ref
       })
     )
@@ -222,10 +229,7 @@ export const secureVaultAddressSetSchema = z
 
 /** secure.vaultAddresses: the signed addresses of some people. */
 export const secureVaultAddressesSchema = z.object({
-  userIds: z
-    .array(userIdSchema)
-    .min(1)
-    .max(SECURE_LIMITS.maxMembers)
+  userIds: z.array(userIdSchema).min(1).max(SECURE_LIMITS.maxMembers)
 });
 
 /** secure.vaultRunnerSocket: one of the caller's own runners. */

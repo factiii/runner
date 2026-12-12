@@ -105,7 +105,11 @@ export const RUNNER_FEATURES = [
   'runnerMigrate',
   /** The scratchpad lists files in folders (`qa/shot.png`) and
    *  `scratchpadDeleteFolder` deletes one (.specs/scratchpad.md). */
-  'scratchpadFolders'
+  'scratchpadFolders',
+  /** More than one repo on a board (.specs/multi-repo-boards.md): `repoAdd`,
+   *  `repoRemove`, `repos` on getConfig, and `repo` on cardExecute,
+   *  cardRemoteBranches, repoDefaults and start_session. */
+  'multiRepo'
 ] as const;
 export type RunnerFeature = (typeof RUNNER_FEATURES)[number];
 
@@ -191,7 +195,9 @@ export const ACTION_FEATURE: Partial<Record<BoardAgentAction, RunnerFeature>> =
     runnerMigrateExport: 'runnerMigrate',
     runnerMigrateImport: 'runnerMigrate',
     runnerMigrateServers: 'runnerMigrate',
-    scratchpadDeleteFolder: 'scratchpadFolders'
+    scratchpadDeleteFolder: 'scratchpadFolders',
+    repoAdd: 'multiRepo',
+    repoRemove: 'multiRepo'
   };
 
 /** One side's announcement, as read off the wire. */

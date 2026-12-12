@@ -17,7 +17,9 @@ export const mcpApproveSchema = z.object({
   redirectUri: redirectUriSchema,
   // S256 of a 43-128 character verifier: 43 base64url characters.
   codeChallenge: z.string().regex(/^[A-Za-z0-9_-]{43}$/),
-  runnerId: z.number().int().positive()
+  // The runner it acts through, if any: without one every tool that does not
+  // run on a computer still works (cards, posts, skills, Trons routines).
+  runnerId: z.number().int().positive().optional()
 });
 
 export const mcpRevokeSchema = z.object({
@@ -49,5 +51,7 @@ export const mcpPhoneIdSchema = z.object({ id: phoneApprovalIdSchema });
 export const mcpPhoneAnswerSchema = z.object({
   id: phoneApprovalIdSchema,
   number: z.string().regex(/^\d{2}$/),
-  runnerId: z.number().int().positive()
+  // The runner it acts through, if any: without one every tool that does not
+  // run on a computer still works (cards, posts, skills, Trons routines).
+  runnerId: z.number().int().positive().optional()
 });

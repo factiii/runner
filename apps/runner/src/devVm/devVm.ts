@@ -64,12 +64,15 @@ const PUSH_TTL_MS = 60_000;
 /** How often the Codex and Grok sign-ins are compared and copied back. */
 const AUTH_SYNC_MS = 5 * 60_000;
 
-/** The Mac paths that are mounted into the VM for one space, and how. */
-export function spaceMounts(spaceDir: string): { path: string; writable: boolean }[] {
+/** The Mac paths that are mounted into the VM for one space, and how.
+ *  `optional`: a VM started before it was added still serves the board's
+ *  other sessions (the extra repos, .specs/multi-repo-boards.md). */
+export function spaceMounts(spaceDir: string): { path: string; writable: boolean; optional?: boolean }[] {
   const p = hostSpacePaths(spaceDir);
   return [
     { path: p.repo, writable: true },
     { path: p.worktrees, writable: true },
+    { path: p.repos, writable: true, optional: true },
     { path: p.scratchpad, writable: true },
     { path: p.drops, writable: false },
     { path: p.bin, writable: false }
@@ -295,6 +298,7 @@ export class DevVm {
     const mounted = new Set(res.stdout.split('\n').map((l) => l.trim().replace(/\/$/, '')));
     return spaces.filter((s) => {
       const missing = spaceMounts(s.spaceDir)
+        .filter((m) => !m.optional)
         .map((m) => m.path)
         .filter((p) => !mounted.has(p));
       if (missing.length) {

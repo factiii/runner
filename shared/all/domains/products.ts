@@ -117,6 +117,20 @@ type SalesPlatform = 'web' | 'ios' | 'android';
 export const foundersTokenSellableOn = (platform: SalesPlatform): boolean =>
   platform === 'web';
 
+// What a phone shows: the server's catalogue (`ProductSku.sellable`) AND the
+// store's own answer. A product the server sells is offered only once the store
+// returned its SKU — Apple returns nothing for a product that is not APPROVED
+// (MISSING_METADATA, READY_TO_SUBMIT), so the DB alone could offer a dead row.
+// A product that is not purchasable (owned, sold out, the plan in force) still
+// shows, for its status. Until the store answers (`storeSkus` undefined) the
+// server's word stands, so the list does not flash empty.
+export const shownOnPhone = (
+  product: { purchasable: boolean },
+  sku: string | null | undefined,
+  storeSkus: readonly string[] | undefined
+): boolean =>
+  !product.purchasable || !storeSkus || (!!sku && storeSkus.includes(sku));
+
 // Share of a subscription's price that comes back as a tron allowance; the
 // rest is margin. A percentage, not a number of trons, so the allowance
 // follows the price whenever a plan is repriced.

@@ -43,7 +43,8 @@ const relaySessionSchema = z.object({
   card: cardId.nullable(),
   holder: z
     .object({ userId: z.string().max(32), name: z.string().max(200) })
-    .optional()
+    .optional(),
+  repo: z.string().max(200).optional()
 });
 
 const relayBoardSchema = z.object({
@@ -98,7 +99,9 @@ const startArgs = z.object({
   message: text,
   title: z.string().trim().max(120).optional(),
   cardId: cardId.optional(),
-  baseBranch: z.string().trim().max(200).optional()
+  baseBranch: z.string().trim().max(200).optional(),
+  /** Code only: the board's repo to work in. Absent: its main repo. */
+  repo: z.string().trim().max(200).optional()
 });
 
 /** Runner -> server, `runner:session-relay` (acked): a hypervisor tool's
@@ -185,3 +188,16 @@ export const sessionOpSchema = z.discriminatedUnion('op', [
   })
 ]);
 export type SessionOp = z.infer<typeof sessionOpSchema>;
+
+/** Server → runner, `runner:skills`: an owner's connected AI app lists this
+ *  machine's skills or reads one (.specs/skills.md "Any AI app"). The server
+ *  sends it only to the owner's own runners; the runner checks `userId` too. */
+export const runnerSkillsFrameSchema = z.discriminatedUnion('op', [
+  z.object({ op: z.literal('list'), userId: z.number().int().positive() }),
+  z.object({
+    op: z.literal('read'),
+    userId: z.number().int().positive(),
+    name: z.string().min(1).max(128)
+  })
+]);
+export type RunnerSkillsFrame = z.infer<typeof runnerSkillsFrameSchema>;

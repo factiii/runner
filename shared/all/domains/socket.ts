@@ -9,6 +9,7 @@ import type { RunnerSleepSnapshot } from '../validators/runnerParts';
 import type {
   DesktopSessionsReport,
   RunnerSessionsReport,
+  RunnerSkillsFrame,
   SessionOp,
   SessionRelayRequest
 } from '../validators/sessionRelay';
@@ -669,6 +670,17 @@ export interface ServerToClientEvents {
         text: string;
         engine: AiCli | 'ollama';
         model: string | null;
+      }>
+    ) => void
+  ) => void;
+  /** The owner's connected AI app lists this machine's own skills or reads
+   *  one (.specs/skills.md "Any AI app"). Sent only to the owner's runners. */
+  'runner:skills': (
+    data: RunnerSkillsFrame,
+    ack: (
+      res: RunnerAck<{
+        skills?: { name: string; description: string }[];
+        content?: string;
       }>
     ) => void
   ) => void;

@@ -46,8 +46,9 @@ export const SECURE_LIMITS = {
   maxEnvelopesPerSend: 400,
   /** One Olm ciphertext, base64. A chat message, not a file. */
   maxEnvelopeBytes: 65_536,
-  /** One sealed envelope, base64: an Olm ciphertext and its sender, sealed. */
-  maxSealedBytes: 90_000,
+  /** One sealed envelope, base64: an Olm ciphertext and its sender, sealed.
+   *  Room for v2's X-Wing ciphertext (1,120 bytes) on top of v1. */
+  maxSealedBytes: 92_000,
   /** A mailbox row never collected is deleted after this: a year, so a
    *  device offline for months still gets everything. What does expire
    *  leaves a marker row, and the device says so (SECURE_EXPIRED_ROW_TYPE). */
@@ -152,6 +153,14 @@ export const e2eeSealKeySigningText = (
   curve25519: string,
   sealKey: string
 ): string => `factiii-e2ee-seal:v1|${userId}|${curve25519}|${sealKey}`;
+
+/** The same over the device's post-quantum seal key: an X-Wing (X25519 +
+ *  ML-KEM-768) public key that senders seal to instead, when it is signed. */
+export const e2eePqSealKeySigningText = (
+  userId: number,
+  curve25519: string,
+  pqSealKey: string
+): string => `factiii-e2ee-seal:v2|${userId}|${curve25519}|${pqSealKey}`;
 
 /** The sender certificate inside a sealed envelope: the sending device's
  *  signature that it is this user's device with this identity key. */
@@ -493,15 +502,14 @@ export interface SecureSealedContent {
  *  blocked whom. The same words as regular chat. */
 /** Disappearing messages (.specs/secure-chat.md): the timers a chat can
  *  have, in seconds, 0 = off. */
-export const SECURE_DISAPPEAR_OPTIONS: { seconds: number; label: string }[] =
-  [
-    { seconds: 0, label: 'Off' },
-    { seconds: 5 * 60, label: '5 minutes' },
-    { seconds: 60 * 60, label: '1 hour' },
-    { seconds: 24 * 60 * 60, label: '1 day' },
-    { seconds: 7 * 24 * 60 * 60, label: '1 week' },
-    { seconds: 28 * 24 * 60 * 60, label: '4 weeks' }
-  ];
+export const SECURE_DISAPPEAR_OPTIONS: { seconds: number; label: string }[] = [
+  { seconds: 0, label: 'Off' },
+  { seconds: 5 * 60, label: '5 minutes' },
+  { seconds: 60 * 60, label: '1 hour' },
+  { seconds: 24 * 60 * 60, label: '1 day' },
+  { seconds: 7 * 24 * 60 * 60, label: '1 week' },
+  { seconds: 28 * 24 * 60 * 60, label: '4 weeks' }
+];
 
 export const disappearLabel = (seconds: number): string =>
   SECURE_DISAPPEAR_OPTIONS.find((o) => o.seconds === seconds)?.label ??
@@ -589,7 +597,7 @@ export const SECURE_PREVIEW = 'New message';
 
 /** What the person reporting is told before they confirm. */
 export const SECURE_REPORT_NOTICE =
-  "Factiii will see who sent it, not what it says. They will also be blocked. Nobody in the chat is told.";
+  'Factiii will see who sent it, not what it says. They will also be blocked. Nobody in the chat is told.';
 
 /** What an admin reads where a regular report shows the text. */
 export const SECURE_REPORT_NO_CONTENT =
@@ -745,7 +753,8 @@ export const secureVaultReceiptSigningText = (
 /** What a delivery's digest is taken over: every envelope, in order. */
 export const secureVaultDigestText = (
   envelopes: readonly SecureEnvelopeInput[]
-): string => envelopes.map((e) => `${e.deviceId}:${e.type}:${e.body}`).join('\n');
+): string =>
+  envelopes.map((e) => `${e.deviceId}:${e.type}:${e.body}`).join('\n');
 
 /** The text a recipient's device signs to read or empty its Vault mailbox.
  *  Bound to the runner's key, the action and the time. */

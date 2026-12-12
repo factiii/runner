@@ -40,6 +40,8 @@ import {
 import {
   buildCloneUrl,
   ensurePrimaryClone,
+  gitInDir,
+  hasUnpublishedCommits,
   listRemoteBranches,
   listWorkNames,
   pruneWorktrees,
@@ -72,6 +74,7 @@ import {
   SECRETS_BIN
 } from './plugin';
 import { sessionPortBlocks } from './port-blocks';
+import { repoPaths } from './spacePaths';
 import {
   type AgentProvider,
   codexMcpName,
@@ -96,8 +99,13 @@ import {
 } from './secrets-permission';
 import { authorizeAndRun, containedCwd } from './secrets-run';
 import { SessionWindows, UnlockWindow } from './secrets-window';
-import type { AgentEventSink, CardAIConfig, ConfigProvider } from './session';
-import { ActivityTracker, hasRepo } from './session';
+import type {
+  AgentEventSink,
+  CardAIConfig,
+  ConfigProvider,
+  ExtraRepo
+} from './session';
+import { ActivityTracker, extraRepoUsable, hasRepo } from './session';
 import { type SessionLinks, withSessionCardTools } from './session-card-tools';
 import type { HypervisorHost } from './session-hypervisor';
 import { ensureRedis, ensureStateStore } from './state';
@@ -122,6 +130,25 @@ import { runnerDir } from './runner-dir';
 
 /** What the owner's prompt names as the asker for a session's token. */
 const SESSION_ORIGIN = 'A session on this board';
+/** The folder id for a repo added beside the main one: its GitHub name made
+ *  safe for a folder, then `<owner>-<name>`, then a number, until it is not
+ *  in `taken` (.specs/multi-repo-boards.md). */
+function repoFolderId(repoUrl: string, taken: string[]): string {
+  const [owner = '', name = ''] = repoIdentity(repoUrl).split('/').slice(-2);
+  const safe = (s: string) => s.replace(/[^a-z0-9._-]/g, '-');
+  const first = safe(name) || 'repo';
+  if (!taken.includes(first)) return first;
+  const second = safe(`${owner}-${name}`);
+  let id = second;
+  for (let n = 2; taken.includes(id); n++) id = `${second}-${n}`;
+  return id;
+}
+
+/** `owner/name` of a GitHub URL, for sentences. */
+export function repoName(repoUrl: string): string {
+  return repoIdentity(repoUrl).split('/').slice(-2).join('/');
+}
+
 /** What `factiii-expose` takes for a tunnel name. */
 const TUNNEL_NAME = /^[a-zA-Z0-9-]{1,80}$/;
 /** Thrown at a renewal whose tunnel is gone or was replaced. */
@@ -944,9 +971,11 @@ export class SpaceCore {
     terminalDefault: TerminalDefault;
     terminalCommand: string;
     publicRepo: boolean;
+    repos?: ExtraRepo[];
   }> {
     const config = this.configProvider.readConfig(this.spaceSlug);
     return {
+      ...(config.repos?.length ? { repos: config.repos } : {}),
       // Which runner Git connection (absent on a board not moved yet), the
       // ones it may pick from, and what its new terminals start.
       gitConnectionId: config.gitConnectionId,
@@ -1024,7 +1053,10 @@ export class SpaceCore {
         partial.publicRepo ??
         (partial.gitConnectionId || partial.githubToken
           ? false
-          : existing.publicRepo)
+          : existing.publicRepo),
+      // Never in a save: repoAdd and repoRemove change it. Without this, a
+      // save from any client would drop the extra repos.
+      repos: existing.repos
     };
     this.configProvider.writeConfig(this.spaceSlug, updated);
     // A different repo invalidates the clone and every worktree under it, and
@@ -1059,6 +1091,199 @@ export class SpaceCore {
     if (existing.gitConnectionId !== undefined) existing.gitConnectionId = '';
     this.configProvider.writeConfig(this.spaceSlug, existing);
     return { success: true };
+  }
+
+  // ── Repos (.specs/multi-repo-boards.md) ──
+
+  /** The board's repos: the main one first (id ''), then the extra ones. */
+  boardRepos(config = this.readConfig()): ExtraRepo[] {
+    return [
+      {
+        id: '',
+        repoUrl: config.repoUrl,
+        mainBranch: config.mainBranch || 'main',
+        publicRepo: config.publicRepo
+      },
+      ...(config.repos ?? [])
+    ];
+  }
+
+  /** The repos a session can work in: the main one when it is usable, and
+   *  every usable extra one. */
+  private usableRepos(config = this.readConfig()): ExtraRepo[] {
+    if (!hasRepo(config)) return [];
+    return this.boardRepos(config).filter(
+      (r) => !r.id || extraRepoUsable(config, r)
+    );
+  }
+
+  /** A repo by its id, name, `owner/name` or URL. Empty: the main repo. */
+  resolveRepo(ref?: string): ExtraRepo {
+    const repos = this.boardRepos();
+    const want = (ref ?? '').trim();
+    if (!want) return repos[0]!;
+    const key = repoIdentity(want);
+    const found =
+      repos.find((r) => r.id && r.id === want) ??
+      repos.find((r) => {
+        const id = repoIdentity(r.repoUrl);
+        return id === key || id.endsWith(`/${key}`);
+      });
+    if (found) return found;
+    throw new Error(
+      `This board has no repository "${want}". Its repositories: ${repos.map((r) => repoName(r.repoUrl)).join(', ')}.`
+    );
+  }
+
+  /** Each extra repo's target: the board's, with `repo` and `worktrees`
+   *  under `repos/<id>`. Kept once made. */
+  private repoTargets = new Map<string, ExecTarget>();
+  /** Why an extra repo's clone failed on the last git lane, by id. */
+  private repoErrors: Record<string, string> = {};
+
+  /** The target of one of the board's repos ('' is the main one). The git
+   *  helpers work on `paths.repo` and `paths.worktrees`, so this is all an
+   *  extra repo needs. */
+  repoTarget(id: string): ExecTarget {
+    if (!id) return this.target();
+    let target = this.repoTargets.get(id);
+    if (!target) {
+      const base = this.target();
+      const own: ExecTarget = {
+        ...base,
+        paths: repoPaths(base.paths, id),
+        // Its own clone: the main target's hook would look the branches up
+        // in the main clone and skip them.
+        fileKeptBranches: (branches) => this.queueKeptBranches(own, branches)
+      };
+      target = own;
+      this.repoTargets.set(id, target);
+    }
+    return target;
+  }
+
+  /** The target of the repo whose folder holds `p`; the main repo's for
+   *  anything else (the workspace, a Chat session, ''). */
+  targetForPath(p: string): ExecTarget {
+    return this.repoTarget(this.repoIdOfPath(p));
+  }
+
+  /** The repo whose folder holds `p`, else the main one. */
+  repoForPath(p: string): ExtraRepo {
+    const id = this.repoIdOfPath(p);
+    return this.boardRepos().find((r) => r.id === id) ?? this.boardRepos()[0]!;
+  }
+
+  private repoIdOfPath(p: string): string {
+    const base = `${this.target().paths.repos}/`;
+    return p.startsWith(base) ? (p.slice(base.length).split('/')[0] ?? '') : '';
+  }
+
+  /** Why an extra repo is not usable yet: its clone failed, or a dev VM
+   *  started before the repos folder cannot see it. Throws that sentence. */
+  assertRepoReady(id: string): void {
+    const error = id ? this.repoErrors[id] : undefined;
+    if (error) {
+      throw new Error(
+        `The repository ${repoName(this.resolveRepo(id).repoUrl)} could not be cloned: ${error}`
+      );
+    }
+  }
+
+  /** A worktree that could not be made in an extra repo. In the dev VM that
+   *  is most likely a VM started before the repos folder was mounted. */
+  extraRepoWorktreeError(err: unknown): Error {
+    const message = err instanceof Error ? err.message : String(err);
+    return new Error(
+      this.sessionTargetOf
+        ? `${message} The dev VM may not see this board's extra repos yet: run "factiii-runner dev-vm mounts" and restart it.`
+        : message
+    );
+  }
+
+  /** Add a repo beside the main one, or change the branch of one already
+   *  added. Cloned by the next git lane (its key changes). */
+  addRepo(add: {
+    repoUrl: string;
+    mainBranch?: string;
+    publicRepo?: boolean;
+  }): ExtraRepo {
+    const config = this.readConfig();
+    if (!hasRepo(config)) {
+      throw new Error('Pick the board’s main repository first.');
+    }
+    const key = repoIdentity(add.repoUrl);
+    if (!/^[^/]+\/[^/]+\/[^/]+$/.test(key)) {
+      throw new Error(
+        'Enter a repository URL like https://github.com/owner/name.'
+      );
+    }
+    if (key === repoIdentity(config.repoUrl)) {
+      throw new Error('That is already the board’s main repository.');
+    }
+    const repos = config.repos ?? [];
+    const same = repos.find((r) => repoIdentity(r.repoUrl) === key);
+    const repo: ExtraRepo = same
+      ? { ...same, mainBranch: add.mainBranch || same.mainBranch }
+      : {
+          id: repoFolderId(add.repoUrl, [
+            repoIdentity(config.repoUrl).split('/').pop() ?? '',
+            ...repos.map((r) => r.id)
+          ]),
+          repoUrl: add.repoUrl,
+          mainBranch: add.mainBranch || 'main',
+          ...(add.publicRepo ? { publicRepo: true } : {})
+        };
+    this.configProvider.writeConfig(this.spaceSlug, {
+      ...config,
+      repos: same ? repos.map((r) => (r === same ? repo : r)) : [...repos, repo]
+    });
+    return repo;
+  }
+
+  /** Remove an extra repo and its folder. `running`: the sessions working in
+   *  it, which refuse the remove. Without `confirm`, branches holding commits
+   *  no remote has are answered first. */
+  async removeRepo(
+    id: string,
+    confirm: boolean,
+    running: string[]
+  ): Promise<{ removed: boolean; running: string[]; unpushed: string[] }> {
+    const config = this.readConfig();
+    const repos = config.repos ?? [];
+    if (!id || !repos.some((r) => r.id === id)) {
+      throw new Error('That repository is not on this board.');
+    }
+    if (running.length) return { removed: false, running, unpushed: [] };
+    const target = this.repoTarget(id);
+    if (!confirm) {
+      const branches = (
+        await gitInDir(
+          target,
+          target.paths.repo,
+          'for-each-ref',
+          '--format=%(refname:short)',
+          'refs/heads/'
+        ).catch(() => '')
+      )
+        .split('\n')
+        .filter(Boolean);
+      const unpushed: string[] = [];
+      for (const branch of branches) {
+        if (await hasUnpublishedCommits(target, branch)) unpushed.push(branch);
+      }
+      if (unpushed.length) return { removed: false, running: [], unpushed };
+    }
+    // The config first: a folder that outlives it is only disk, while a repo
+    // in the config with no folder would be cloned again.
+    this.configProvider.writeConfig(this.spaceSlug, {
+      ...config,
+      repos: repos.filter((r) => r.id !== id)
+    });
+    this.repoTargets.delete(id);
+    delete this.repoErrors[id];
+    await target.run(['rm', '-rf', `${target.paths.repos}/${id}`]);
+    return { removed: true, running: [], unpushed: [] };
   }
 
   // ── Workspace ──
@@ -1102,7 +1327,8 @@ export class SpaceCore {
     return JSON.stringify([
       config.repoUrl,
       config.mainBranch,
-      config.githubToken
+      config.githubToken,
+      ...(config.repos?.length ? [config.repos] : [])
     ]);
   }
 
@@ -1111,7 +1337,15 @@ export class SpaceCore {
   private async repoChanged(): Promise<boolean> {
     const config = this.configProvider.readConfig(this.spaceSlug);
     if (!hasRepo(config)) return false;
-    const target = this.target();
+    return this.cloneHoldsOther(this.target(), config.repoUrl);
+  }
+
+  /** Whether the clone at `target.paths.repo` is of a repo other than
+   *  `repoUrl`. */
+  private async cloneHoldsOther(
+    target: ExecTarget,
+    repoUrl: string
+  ): Promise<boolean> {
     try {
       // By repo identity, so a token rotation isn't read as a repo change. A
       // missing clone isn't a mismatch; ensurePrimaryClone handles it.
@@ -1120,7 +1354,7 @@ export class SpaceCore {
           `git -C ${target.paths.repo} remote get-url origin 2>/dev/null || true`
         )
       ).trim();
-      return !!origin && repoIdentity(origin) !== repoIdentity(config.repoUrl);
+      return !!origin && repoIdentity(origin) !== repoIdentity(repoUrl);
     } catch {
       // no clone / git error: not a mismatch, ensurePrimaryClone handles it.
       return false;
@@ -1202,7 +1436,7 @@ export class SpaceCore {
         status('Preparing workspace…');
         const { paths } = target;
         await target.sh(
-          `mkdir -p ${paths.root} ${paths.worktrees} ${paths.state} ${paths.backups} ${paths.builds} ${paths.bin} ${paths.scratchpad}`
+          `mkdir -p ${paths.root} ${paths.worktrees} ${paths.repos} ${paths.state} ${paths.backups} ${paths.builds} ${paths.bin} ${paths.scratchpad}`
         );
         await allocateSpacePorts(this.spaceDir());
         // Before any lane can spawn a session: the socket has to exist by the
@@ -1293,6 +1527,39 @@ export class SpaceCore {
       config.gitEmail,
       target.paths.repo
     );
+    // The extra repos, the same way. Best effort: one that fails is kept as
+    // its own error (assertRepoReady) and never fails the board's setup.
+    const repoErrors: Record<string, string> = {};
+    for (const repo of this.usableRepos(config)) {
+      if (!repo.id) continue;
+      const own = this.repoTarget(repo.id);
+      try {
+        // A folder holding another repo (an id reused after a remove).
+        if (await this.cloneHoldsOther(own, repo.repoUrl)) {
+          await own.run(['rm', '-rf', own.paths.repo, own.paths.worktrees]);
+        }
+        await ensurePrimaryClone(
+          own,
+          buildCloneUrl(repo.repoUrl),
+          repo.mainBranch || 'main'
+        );
+        if (pluginRoot()) {
+          await setSessionCredentialHelper(
+            own,
+            path.join(own.paths.bin, SECRETS_BIN)
+          );
+        }
+        await setGitIdentity(
+          own,
+          config.gitName,
+          config.gitEmail,
+          own.paths.repo
+        );
+      } catch (err) {
+        repoErrors[repo.id] = err instanceof Error ? err.message : String(err);
+      }
+    }
+    this.repoErrors = repoErrors;
     // Only now: a throw above must leave the lane stale so the next call retries.
     this.gitLaneKey = key;
   }
@@ -1670,22 +1937,30 @@ export class SpaceCore {
     return { ready: true };
   }
 
+  /** Worktree names in use in every repo of the board: tmux session names
+   *  and the launcher's check are per board, so a name is too. */
   async bareWorkNames(): Promise<string[]> {
     const config = this.configProvider.readConfig(this.spaceSlug);
     // No repo, no worktrees: every name is free.
     if (!hasRepo(config)) return [];
     await this.ensureSpaceWorkspace();
-    return listWorkNames(this.target());
+    const names = await Promise.all(
+      this.usableRepos(config).map((r) => listWorkNames(this.repoTarget(r.id)))
+    );
+    return [...new Set(names.flat())];
   }
 
-  async cardRemoteBranches(): Promise<string[]> {
+  /** `repo`: an extra repo (resolveRepo). Absent: the main repo. */
+  async cardRemoteBranches(repo?: string): Promise<string[]> {
     const config = this.configProvider.readConfig(this.spaceSlug);
     if (!hasRepo(config)) return [];
+    const { id } = this.resolveRepo(repo);
     // Branches come from the primary clone's origin, so ensure the workspace
     // (and its clone) exist first, and refetch: a branch pushed since this
     // space was provisioned is otherwise missing from the picker.
     await this.ensureSpaceWorkspace(undefined, true);
-    const target = this.target();
+    this.assertRepoReady(id);
+    const target = this.repoTarget(id);
     return listRemoteBranches(target, target.paths.repo);
   }
 

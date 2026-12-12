@@ -13,6 +13,8 @@ overrides:
   '@prisma/config>effect': ^3.22.4
   engine.io-client>ws: ^8.23.0
   '@remotion/renderer>ws': ^8.23.0
+  app-builder-lib>tar: ^8.0.2
+  app-builder-lib>unzipper: ^0.12.5
 
 importers:
 

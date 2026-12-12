@@ -141,6 +141,24 @@ describe('ageEncrypt', () => {
       fs.rmSync(dir, { recursive: true, force: true });
     }
   });
+
+  it('round-trips to a post-quantum (age1pq1) key', { skip: !hasAge && 'age or age-keygen not installed' }, async (t) => {
+    const dir = tmpDir();
+    try {
+      const keyFile = path.join(dir, 'key.txt');
+      if (spawnSync('age-keygen', ['-pq', '-o', keyFile]).status !== 0) {
+        t.skip('age older than 1.3');
+        return;
+      }
+      const recipient = spawnSync('age-keygen', ['-y', keyFile], { encoding: 'utf-8' }).stdout.trim();
+      assert.match(recipient, /^age1pq1/);
+      const armor = await ageEncrypt(recipient, Buffer.from(VALUE));
+      const plain = spawnSync('age', ['-d', '-i', keyFile], { input: armor, encoding: 'utf-8' });
+      assert.equal(plain.stdout, VALUE);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
 });
 
 describe('checkRecipientPin', () => {

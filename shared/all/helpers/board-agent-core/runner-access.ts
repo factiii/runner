@@ -270,6 +270,10 @@ export const OWNER_ONLY_ACTIONS: ReadonlySet<BoardAgentAction> =
     // An extra of the environment (redis, OrbStack, …): software on the
     // machine, like a part. A password it needs travels by setupAuthorize.
     'environmentInstall',
+    // A board's repos beside its main one (.specs/multi-repo-boards.md):
+    // they use the owner's GitHub account and a remove deletes branches.
+    'repoAdd',
+    'repoRemove',
     // Free up space deletes what the runner made on the machine. A dry run
     // lists names and sizes; a run is refused on the relay
     // (relaySecretsRefusal).

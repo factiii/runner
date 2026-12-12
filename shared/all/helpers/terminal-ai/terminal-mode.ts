@@ -249,9 +249,10 @@ export class TerminalModeEngine implements ModeEngine {
   private gitWatchers = new Map<string, GitRefWatcher>();
   /** Test seam for the ref watchers' OS subscription (see GitRefWatcher). */
   private gitSubscribe?: Subscribe;
-  /** Worktree name each session claimed, keyed by postId. Covers the window
-   *  `claimWorkName`'s disk scan cannot: a name taken but not yet created. */
-  private reservedNames = new Map<string, string>();
+  /** Worktree name each session claimed, and the repo it is in ('' the
+   *  main one), keyed by postId. Covers the window `claimWorkName`'s disk
+   *  scan cannot: a name taken but not yet created. */
+  private reservedNames = new Map<string, { name: string; repo: string }>();
   /** Tail of the queue that names finished file drops (terminalDropFile). */
   private dropNaming: Promise<unknown> = Promise.resolve();
 
@@ -693,6 +694,7 @@ export class TerminalModeEngine implements ModeEngine {
             paths.bin,
             paths.worktrees,
             paths.repo,
+            paths.repos,
             paths.workspace,
             paths.scratchpad,
             paths.drops
@@ -794,7 +796,7 @@ export class TerminalModeEngine implements ModeEngine {
 
   start(
     base: BaseSession,
-    args: { baseBranch: string; worktree: boolean }
+    args: { baseBranch: string; worktree: boolean; repo?: string }
   ): void {
     const session: TerminalSession = {
       ...base,
@@ -812,7 +814,12 @@ export class TerminalModeEngine implements ModeEngine {
       this.emitter.emitSessionUpdate(session);
     };
 
-    this.runBareSession(session, args.baseBranch, args.worktree).catch(onError);
+    this.runBareSession(
+      session,
+      args.baseBranch,
+      args.worktree,
+      args.repo
+    ).catch(onError);
   }
 
   listSummaries(): Record<string, SessionSummary> {
@@ -891,9 +898,8 @@ export class TerminalModeEngine implements ModeEngine {
    *  its name before the tree exists, and has the tree before its record. The
    *  startup sweep must not take either. */
   claimedWorkspaces(): string[] {
-    const paths = this.core.target().paths;
-    const claimed = [...this.reservedNames.values()].map((name) =>
-      worktreeFor(paths, name)
+    const claimed = [...this.reservedNames.values()].map(({ name, repo }) =>
+      worktreeFor(this.core.repoTarget(repo).paths, name)
     );
     for (const s of this.sessions.values()) {
       if (s.workspacePath) claimed.push(s.workspacePath);
@@ -922,7 +928,10 @@ export class TerminalModeEngine implements ModeEngine {
     if (!session) return;
 
     this.stopWatching(session.postId);
-    await teardownSession(session, this.core.target());
+    await teardownSession(
+      session,
+      this.core.targetForPath(session.workspacePath)
+    );
 
     const removedPostId = session.postId;
     this.paneAgents.delete(removedPostId);
@@ -1052,13 +1061,16 @@ export class TerminalModeEngine implements ModeEngine {
   // ── workspace + Claude CLI, user drives ──
 
   /** `worktree`: a Code session's own worktree and branch, where the board
-   *  has a repository; a Chat session (false) runs in the workspace. */
+   *  has a repository; a Chat session (false) runs in the workspace. `repo`:
+   *  the extra repo a Code session works in; absent, the main one. */
   private async runBareSession(
     session: TerminalSession,
     baseBranch: string,
-    worktree: boolean
+    worktree: boolean,
+    repoRef?: string
   ): Promise<void> {
     const config = this.core.readConfig();
+    const repo = this.core.resolveRepo(repoRef);
 
     this.emitter.addLog(session, 'system', 'Preparing environment...');
 
@@ -1066,37 +1078,36 @@ export class TerminalModeEngine implements ModeEngine {
     await this.core.ensureSpaceWorkspace();
 
     if (worktree && hasRepo(config)) {
-      const branch = baseBranch || config.mainBranch || 'main';
+      this.core.assertRepoReady(repo.id);
+      const target = this.core.repoTarget(repo.id);
+      const branch = baseBranch || repo.mainBranch || 'main';
       // A launcher terminal is named by the user, so the tree and its branch
       // take that name instead of the random session id. A card opened in
       // terminal mode has only the card's title - not the user's to choose,
-      // and not unique - so it keeps the task id.
+      // and not unique - so it keeps the task id. The name is unique across
+      // the board's repos (bareWorkNames), as tmux names are per board.
       const workName = isCardPostId(session.postId)
         ? session.taskId
-        : await claimWorkName(
-            this.core.target(),
-            session.taskTitle,
-            this.reservedNames.values()
-          );
-      this.reservedNames.set(session.postId, workName);
+        : await claimWorkName(target, session.taskTitle, [
+            ...[...this.reservedNames.values()].map((r) => r.name),
+            ...(await this.core.bareWorkNames())
+          ]);
+      this.reservedNames.set(session.postId, { name: workName, repo: repo.id });
       const { path } = await addWorktree(
-        this.core.target(),
+        target,
         workName,
         branch,
         'terminal'
-      );
+      ).catch((err: unknown) => {
+        throw repo.id ? this.core.extraRepoWorktreeError(err) : err;
+      });
       session.workspacePath = path;
-      await setGitIdentity(
-        this.core.target(),
-        config.gitName,
-        config.gitEmail,
-        path
-      );
+      await setGitIdentity(target, config.gitName, config.gitEmail, path);
       this.emitter.addLog(session, 'system', 'Worktree ready.');
       // The repo's own install command, here where its output shows. A
       // failure is said and the session opens all the same.
       session.installError = await installInWorktree(
-        this.core.target(),
+        target,
         path,
         (line, failed) =>
           this.emitter.addLog(session, failed ? 'error' : 'system', line)
@@ -1674,7 +1685,7 @@ export class TerminalModeEngine implements ModeEngine {
     const own = this.sessions.get(String(rawPostId))?.workspacePath || '';
     const ownWorktree =
       !!own &&
-      isWorktreePath(this.core.target(), own) &&
+      isWorktreePath(this.core.targetForPath(own), own) &&
       !own.split('/').includes('..');
     if (ownWorktree && workdir === own) {
       return { writable: true, reason: '', ownWorktree };
@@ -1689,10 +1700,13 @@ export class TerminalModeEngine implements ModeEngine {
     };
   }
 
-  /** The repository policy the panel's writes follow: the space's default
-   *  branch, which no commit or push from the panel lands on. */
-  private gitPolicy(): GitPanelPolicy {
-    return { defaultBranch: this.core.readConfig().mainBranch || 'main' };
+  /** The repository policy the panel's writes follow: the default branch of
+   *  the repo `workdir` is in, which no commit or push from the panel lands
+   *  on. */
+  private gitPolicy(workdir: string): GitPanelPolicy {
+    return {
+      defaultBranch: this.core.repoForPath(workdir).mainBranch || 'main'
+    };
   }
 
   /** The panel's read plus what it may write, for every answer it gets. */
@@ -1705,7 +1719,7 @@ export class TerminalModeEngine implements ModeEngine {
     const panel = await readPanelInfo(
       target,
       workdir,
-      this.gitPolicy(),
+      this.gitPolicy(workdir),
       this.gitWriteAccess(rawPostId, workdir)
     ).catch(() => undefined);
     return { ...state, ...(panel ? { panel } : {}) };
@@ -1751,7 +1765,7 @@ export class TerminalModeEngine implements ModeEngine {
     const result = await runGitPanelOp(
       this.core.target(),
       workdir,
-      this.gitPolicy(),
+      this.gitPolicy(workdir),
       op
     ).catch((err: unknown) => {
       // Without the board's GitHub connection there is no token to send, and

@@ -13,11 +13,12 @@ import { vmHandle } from './ssh';
 describe('colimaStartArgv', () => {
   const argv = colimaStartArgv('default', ['/U/.fr/b1'], { cpus: 6, memoryGiB: 16, diskGiB: 100 }, { activate: true });
 
-  it('mounts only each board’s five folders, so not the home', () => {
+  it('mounts only each board’s six folders, so not the home', () => {
     const mounts = argv.flatMap((a, i) => (argv[i - 1] === '--mount' ? [a] : []));
     assert.deepEqual(mounts, [
       '/U/.fr/b1/repo:w',
       '/U/.fr/b1/worktrees:w',
+      '/U/.fr/b1/repos:w',
       '/U/.fr/b1/scratchpad:w',
       '/U/.fr/b1/drops',
       '/U/.fr/b1/bin'

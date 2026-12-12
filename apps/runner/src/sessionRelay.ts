@@ -149,7 +149,8 @@ export function sessionsReport(
         state: s.state,
         mode: s.mode,
         card: s.cardId,
-        holder: holderOf(s.startedBy ?? host.owner())
+        holder: holderOf(s.startedBy ?? host.owner()),
+        ...(s.repo ? { repo: s.repo } : {})
       }))
     })),
     offers,

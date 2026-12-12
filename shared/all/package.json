@@ -9,6 +9,7 @@
     "./domains/desktopStaging": "./domains/desktopStaging.ts",
     "./domains/electron": "./domains/electron.ts",
     "./domains/factiiis": "./domains/factiiis.ts",
+    "./domains/marketingEmail": "./domains/marketingEmail.ts",
     "./domains/mediaTranscript": "./domains/mediaTranscript.ts",
     "./domains/memberManager": "./domains/memberManager.ts",
     "./domains/oakbox": "./domains/oakbox.ts",
