@@ -127,7 +127,7 @@ before(async () => {
   db = await openVaultDb({ dataDir: 'memory://', engineDir: ENGINE });
   // Runner: the store a member is let into (the Vault is never
   // shared, vault.md rule 2). The tools are the same code on either.
-  vault = new RunnerVault(db, new FsObjectStore(path.join(tmp, 'objects')), '1', () => {}, null, embedder, null, null, {
+  vault = new RunnerVault(db, new FsObjectStore(path.join(tmp, 'objects')), '1', () => {}, null, embedder, null, {
     storeName: 'runner'
   });
   await vault.handle('vaultShareSet', { memberId: '2', shared: true }, OWNER);

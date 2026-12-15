@@ -265,7 +265,6 @@ describe('a run on the Vault', () => {
       null,
       null,
       categorize,
-      null,
       { storeName: 'runner' }
     );
     await cloud.handle('vaultShareSet', { memberId: '2', shared: true }, OWNER);

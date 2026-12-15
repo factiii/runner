@@ -4,6 +4,7 @@ import type { Command } from 'commander';
 
 import { agentHomes } from '@shared/all/helpers/board-agent-core/agent-homes';
 
+import { readOpsSettings } from '../ops/settings';
 import { CONFIG_DIR } from '../paths';
 import { promptPassword } from '../promptPassword';
 import { colimaStartArgv } from './devVm';
@@ -90,6 +91,11 @@ export function registerDevVmCommands(program: Command): void {
     .description('Run sessions in the dev VM from the next runner start')
     .option('--profile <name>', 'Colima profile', 'default')
     .action((opts: { profile: string }) => {
+      // One wall, not two (.specs/ops-user.md "Modes").
+      if (readOpsSettings(CONFIG_DIR).enabled) {
+        console.error('The ops user is on (ops.json). Turn it off first: factiii-runner ops off');
+        process.exit(1);
+      }
       writeDevVmSettings(CONFIG_DIR, { enabled: true, profile: opts.profile });
       console.log(`Dev VM on (profile "${opts.profile}"). Restart the runner for it to take effect.`);
     });

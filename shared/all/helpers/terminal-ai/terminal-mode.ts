@@ -31,7 +31,6 @@ import {
   readPanelInfo,
   runGitPanelOp
 } from '../board-agent-core/git-panel-write';
-import type { ModeEngine } from '../board-agent-core/mode';
 import type {
   AgentEventSink,
   BaseSession,
@@ -237,7 +236,7 @@ function panelGitDir(session: TerminalSession): string {
 /** The panel's writes that talk to origin. */
 const REMOTE_OPS: ReadonlySet<string> = new Set(['fetch', 'pull', 'push']);
 
-export class TerminalModeEngine implements ModeEngine {
+export class TerminalModeEngine {
   private sessions = new Map<string, TerminalSession>();
   /** Sessions with a chat turn running (setChatRunning). */
   private chatRunning = new Set<string>();
@@ -792,7 +791,7 @@ export class TerminalModeEngine implements ModeEngine {
     this.watchers.get(postId)?.expectWrite(posixNormalize(path));
   }
 
-  // ── Lifecycle / ModeEngine ──
+  // ── Lifecycle ──
 
   start(
     base: BaseSession,

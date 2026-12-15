@@ -3,7 +3,5 @@ packages:
   - "shared/*"
   - "configs/*"
 onlyBuiltDependencies:
-  - "@prisma/engines"
-  - prisma
   - esbuild
   - node-datachannel

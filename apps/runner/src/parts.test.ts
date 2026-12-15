@@ -202,14 +202,15 @@ describe('the buttons a part offers', () => {
     assert.deepEqual(partActions(part, manualOnly, [], null), []);
   });
 
-  it('starts a stopped service and stops only its own', () => {
+  it('starts a stopped service, stops only its own and unloads any running Ollama', () => {
     const part = findPart('local-ai');
     const res = resolveRequirements(part, allMet());
     assert.deepEqual(partActions(part, res, [], service(false, false)), ['start']);
-    assert.deepEqual(partActions(part, res, [], service(true, true)), ['stop']);
-    assert.deepEqual(partActions(part, res, [], service(true, false)), []);
+    assert.deepEqual(partActions(part, res, [], service(true, true)), ['stop', 'unload']);
+    assert.deepEqual(partActions(part, res, [], service(true, false)), ['unload']);
     assert.deepEqual(partActions(part, res, ['ollama'], service(true, true)), [
       'stop',
+      'unload',
       'remove'
     ]);
   });
@@ -230,6 +231,10 @@ function fakeMachine(gone: string[], ledger: string[] = [], broken: string[] = [
     stop: async () => {
       svc.running = false;
       calls.push('stop');
+    },
+    unload: async (onLine) => {
+      calls.push('unload');
+      onLine('Unloaded qwen2.5:14b.');
     }
   };
   const machine: PartsMachine = {
@@ -353,14 +358,16 @@ describe('PartsManager', () => {
     assert.deepEqual(calls, ['stop', 'uninstall ollama']);
   });
 
-  it('starts and stops the Local AI service, and measures it', async () => {
-    const { machine } = fakeMachine([]);
+  it('starts, unloads and stops the Local AI service, and measures it', async () => {
+    const { machine, calls } = fakeMachine([]);
     const manager = new PartsManager(machine);
     assert.equal(await manager.run('local-ai', 'start'), true);
     const running = (await manager.list()).parts.find((p) => p.id === 'local-ai');
     assert.equal(running?.running, true);
     assert.equal(running?.memoryNowMb, 210);
-    assert.deepEqual(running?.actions, ['stop']);
+    assert.deepEqual(running?.actions, ['stop', 'unload']);
+    assert.equal(await manager.run('local-ai', 'unload'), true);
+    assert.deepEqual(calls, ['unload']);
     assert.equal(await manager.run('local-ai', 'stop'), true);
   });
 

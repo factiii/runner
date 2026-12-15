@@ -50,7 +50,7 @@ export const locationFromLegacyMode = (
 
 /** What `claude --model` takes as an alias for the latest of each. */
 export const CLAUDE_ASK_MODELS = ['opus', 'sonnet', 'haiku'] as const;
-/** `claude --effort`, as card AI offers it (cardAIModalReducer). */
+/** `claude --effort`. */
 export const CLAUDE_ASK_EFFORTS = ['low', 'medium', 'high', 'max'] as const;
 /** `codex -m`: the current models in Codex's own catalog
  *  (`codex debug models`). */
@@ -65,8 +65,9 @@ export const CODEX_ASK_EFFORTS = ['low', 'medium', 'high'] as const;
 export const GROK_ASK_MODELS = ['grok-4.7'] as const;
 /** `grok --reasoning-effort`: none yet. Grok 4.7 has no effort levels and
  *  ignores the flag (grok 2.0.13), so Grok's effort is always its own
- *  (`grokAskSettingsSchema`) and its menu has no Thinking group. The
- *  `grokEffort` column waits for a model that takes one. */
+ *  (`grokAskSettingsSchema`) and its menu has no Thinking group. No column
+ *  keeps it (Jon, 2026-12-13: no column kept speculatively); a model that
+ *  takes one adds it then. */
 
 export const claudeAskSettingsSchema = z
   .object({
@@ -212,6 +213,7 @@ export const oakboxBackendSetSchema = z.object({
   codexModel: z.enum(CODEX_ASK_MODELS).nullable().optional(),
   codexEffort: z.enum(CODEX_ASK_EFFORTS).nullable().optional(),
   grokModel: z.enum(GROK_ASK_MODELS).nullable().optional(),
+  // Taken from older apps and ignored: Grok has no effort levels.
   grokEffort: z.null().optional(),
   /** Factiii's AI features run on the runner by default, not on Trons.
    *  Absent from an app from before it: the saved one is kept. */

@@ -9,7 +9,7 @@ import type {
   RunnerVaultFile
 } from '@shared/all/domains/electron';
 import {
-  RELAY_VAULT_REFUSAL,
+  RELAY_STORE_REFUSAL,
   relaySecretsRefusal,
   type VouchedScope
 } from '@shared/all/helpers/board-agent-core/runner-access';
@@ -82,7 +82,7 @@ beforeEach(async () => {
   const store = new FsObjectStore(fs.mkdtempSync(path.join(os.tmpdir(), 'runner-vault-search-')));
   // Runner, where a member is let in (the Vault never is, vault.md
   // rule 2); the search is the same code on either store.
-  vault = new RunnerVault(db, store, '1', () => {}, null, embedder, null, null, { storeName: 'runner' });
+  vault = new RunnerVault(db, store, '1', () => {}, null, embedder, null, { storeName: 'runner' });
 });
 
 async function add(name: string, vector?: number[], scope: VouchedScope = OWNER) {
@@ -217,7 +217,7 @@ describe('runner vault search', () => {
   });
 
   it('is never carried by the relay', () => {
-    assert.equal(relaySecretsRefusal('socket', 'vaultSearch', { query: 'x' }), RELAY_VAULT_REFUSAL);
+    assert.equal(relaySecretsRefusal('socket', 'vaultSearch', { query: 'x' }), RELAY_STORE_REFUSAL);
     assert.equal(relaySecretsRefusal('webrtc', 'vaultSearch', { query: 'x' }), null);
   });
 });

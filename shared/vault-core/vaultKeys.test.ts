@@ -4,10 +4,10 @@ import os from 'node:os';
 import path from 'node:path';
 import { after, describe, it } from 'node:test';
 
-import { relaySecretsRefusal, RELAY_VAULT_REFUSAL } from '@shared/all/helpers/board-agent-core/runner-access';
+import { relaySecretsRefusal, RELAY_STORE_REFUSAL } from '@shared/all/helpers/board-agent-core/runner-access';
 import { isVaultLocked, VAULT_KEY_PENDING_MS, VAULT_LOCKED, WRONG_VAULT_KEY } from '@shared/all/validators';
 
-import { SLOT_KEYRING } from './keyring';
+import { KEY_FILE_COPY_DAMAGED, SLOT_KEYRING, unwrapKeyFileCopy } from './keyring';
 import { ALREADY_SEALED, KEY_NOT_SAVED, NO_PENDING_KEY, type VaultKeysOptions, VaultKeys } from './vaultKeys';
 
 // The Vault's key as the runner holds it (.specs/vault.md "Encryption and
@@ -234,6 +234,25 @@ describe('changing the Vault key', () => {
   });
 });
 
+describe('a device’s copy of the key file', () => {
+  it('opens the master key with that Vault’s key, before and after a change', async () => {
+    const { keys, root } = keysAt('copy');
+    const oldKey = await setUp(keys);
+    const vk = Buffer.from(keys.key());
+    const oldCopy = fs.readFileSync(path.join(root, 'keys.json'), 'utf-8');
+    assert.deepEqual(await unwrapKeyFileCopy(oldCopy, oldKey), vk);
+
+    const shown = await keys.changeStart({});
+    await keys.change(shown);
+    const newCopy = fs.readFileSync(path.join(root, 'keys.json'), 'utf-8');
+    assert.notEqual(newCopy, oldCopy);
+    assert.deepEqual(await unwrapKeyFileCopy(newCopy, shown.vaultKey), vk);
+    await assert.rejects(() => unwrapKeyFileCopy(newCopy, oldKey), { message: WRONG_VAULT_KEY });
+    await assert.rejects(() => unwrapKeyFileCopy('not json', oldKey), { message: KEY_FILE_COPY_DAMAGED });
+    await assert.rejects(() => unwrapKeyFileCopy(JSON.stringify({ v: 1 }), oldKey), { message: KEY_FILE_COPY_DAMAGED });
+  });
+});
+
 describe('a key file from the slot build', () => {
   it('is refused with a clear message, and the Vault stays sealed', async () => {
     const root = path.join(tmp, 'slots');
@@ -264,8 +283,15 @@ describe('the relay', () => {
       'vaultKeyChangeStart',
       'vaultKeyChange'
     ] as const) {
-      assert.equal(relaySecretsRefusal('socket', action, {}), RELAY_VAULT_REFUSAL, action);
+      assert.equal(relaySecretsRefusal('socket', action, {}), RELAY_STORE_REFUSAL, action);
       assert.equal(relaySecretsRefusal('webrtc', action, {}), null, action);
     }
+    // The key file the owner's devices keep, and a restore that carries it,
+    // never pass through Factiii's server either.
+    assert.equal(relaySecretsRefusal('socket', 'vaultSnapshots', { withKey: true }), RELAY_STORE_REFUSAL);
+    assert.equal(
+      relaySecretsRefusal('socket', 'vaultSnapshotRestore', { name: 'vault-20261201T000000Z', key: 'k', keyFile: '{}' }),
+      RELAY_STORE_REFUSAL
+    );
   });
 });

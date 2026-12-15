@@ -47,7 +47,7 @@ import {
 import { DISK_HEADROOM_BYTES, diskFreeBytes, type RecordingWords, type RunnerVault } from './service';
 
 // A long recording edited where its file already is, never through the
-// device (.specs/screen-recording.md → Long recordings): `recordingCopy`.
+// device (.specs/screen-recording-places.md → Long recordings): `recordingCopy`.
 // One pipeline for every path: the take is read onto this machine (from one
 // of its stores, a range at a time, or from a signed Factiii URL), cut with
 // ffmpeg if a trim is asked (trimPlan.ts, the server's own plan), then

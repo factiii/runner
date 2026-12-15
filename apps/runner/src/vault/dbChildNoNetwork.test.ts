@@ -130,8 +130,7 @@ describe("the Vault's database process and the network", () => {
     ]);
   });
 
-  /** Write, read, search by words and by meaning, the Prisma driver's path,
-   *  and a dump: what the daemon asks of the process. */
+  /** Write, read, search by words and by meaning, and a dump: what the daemon asks of the process. */
   const work = async (db: VaultDb) => {
     await db.batch([
       { sql: 'CREATE TABLE "Probe" ("id" INT PRIMARY KEY, "text" TEXT, "embedding" vector(3))', exec: true },
@@ -146,7 +145,6 @@ describe("the Vault's database process and the network", () => {
       ['[0,0.9,0.1]']
     );
     assert.deepEqual(byMeaning, [{ id: 2 }]);
-    await db.driver({ op: 'queryRaw', query: { sql: 'SELECT COUNT(*) FROM "Probe"', args: [], argTypes: [] } });
     assert.ok((await db.dump()).length > 0);
   };
 

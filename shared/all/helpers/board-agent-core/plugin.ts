@@ -28,6 +28,11 @@ export const SECRETS_BIN = 'factiii-secrets';
  *  spelling both CLIs resolve, and it is the same on every machine. */
 export const BOARD_MCP_BIN = 'factiii-board-mcp';
 
+/** Factiii's session text (`bin/session-context.sh`, the SessionStart hook),
+ *  staged on the agent's PATH under this name for a CLI that takes it as a
+ *  launch flag instead (clis/grok.ts). */
+export const SESSION_CONTEXT_BIN = 'factiii-session-context';
+
 /** Candidate marketplace roots, nearest first.
  *
  *  The published runner is one bundled `dist/cli.js` with `plugin/` beside it

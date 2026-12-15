@@ -9,13 +9,19 @@
 // and types /new or /compact into it while it is open. Grok records no pane
 // either, and is found the same way: its `grok` on the tab's tty (its shared
 // background service runs on no tty, and is never closed).
+//
+// Which conversation a tab's Codex or Grok holds comes from its own hooks:
+// report-state.sh keeps each pane's last hook input in the space's redis
+// (`agent-activity:<pane>`), and that carries `session_id`. So one agent of
+// several in a session has a transcript of its own, as a Claude tab does.
 
-import { shellQuote } from '../board-agent-core/codex-permissions';
+import { CLIS, type LaunchInput } from '../board-agent-core/clis';
 import type { ExecTarget } from '../board-agent-core/exec';
+import { redisCliCommand, redisSocketPath } from '../board-agent-core/state';
+import { agentActivityKey, hookSessionId } from './agentActivity';
 import { tmuxCli } from '../board-agent-core/tmux';
 import { SESSION_ID_RE } from './chatPane';
 import { idleShellPane, typeInPane } from './chatTerminal';
-import { newAgentCommand } from './initScript';
 import { tmuxName } from './terminal';
 
 type CodexPane = {
@@ -44,12 +50,14 @@ export const isGrokCommand = (command: string): boolean =>
 
 /** The card's lowest-numbered tab running Codex (or the CLI `isCommand`
  *  matches), from tmux's pane list (`session pane_id pane_tty`) and
- *  `ps -A -o tty=,pid=,command=`. */
+ *  `ps -A -o tty=,pid=,command=`. With `only` (a pane id), that tab or
+ *  none. */
 export function pickCodexPane(
   postId: string,
   panes: string,
   ps: string,
-  isCommand: (command: string) => boolean = isCodexCommand
+  isCommand: (command: string) => boolean = isCodexCommand,
+  only?: string
 ): CodexPane | null {
   const prefix = `${tmuxName(postId)}-`;
   const byTty = new Map<string, number[]>();
@@ -69,6 +77,7 @@ export function pickCodexPane(
     // Digits after the prefix: `abc-1`, not another card `abc-def`'s tab.
     const tab = session.slice(prefix.length);
     if (!/^\d+$/.test(tab) || !/^%\d+$/.test(paneId)) continue;
+    if (only && paneId !== only) continue;
     const pids = byTty.get(tty.replace(/^\/dev\//, ''));
     if (pids) found.push({ session, paneId, pids, tab: parseInt(tab, 10) });
   }
@@ -82,7 +91,8 @@ export function pickCodexPane(
 export async function findCodexPane(
   target: ExecTarget,
   postId: string,
-  isCommand: (command: string) => boolean = isCodexCommand
+  isCommand: (command: string) => boolean = isCodexCommand,
+  only?: string
 ): Promise<CodexPane | null> {
   const [panes, ps] = await Promise.all([
     target
@@ -92,7 +102,23 @@ export async function findCodexPane(
       .catch(() => ''),
     target.run(['ps', '-A', '-o', 'tty=,pid=,command=']).catch(() => '')
   ]);
-  return pickCodexPane(postId, panes, ps, isCommand);
+  return pickCodexPane(postId, panes, ps, isCommand, only);
+}
+
+/** The conversation open in a tab, as its CLI's last hook said
+ *  (`session_id`); undefined when it has not reported or redis is down. */
+export async function paneConversation(
+  target: ExecTarget,
+  paneId: string
+): Promise<string | undefined> {
+  if (!/^%\d+$/.test(paneId)) return undefined;
+  const raw = await target
+    .sh(
+      `${redisCliCommand()} -s ${redisSocketPath(target)} get '${agentActivityKey(paneId)}'`
+    )
+    .catch(() => '');
+  const id = hookSessionId(raw.trim());
+  return id && SESSION_ID_RE.test(id) ? id : undefined;
 }
 
 /** Close the Codex open in a tab, as stopTerminalAgent closes Claude: TERM,
@@ -115,20 +141,20 @@ export async function startCodexAgent(
   target: ExecTarget,
   postId: string,
   conversation: string | undefined,
-  // The board's access as Codex flags (codex-permissions.ts), so the tab
-  // opens as a terminal launch would.
-  flags: string[] = [],
+  // The board's access and the holder (clis/index.ts), so the tab opens as
+  // a terminal launch would.
+  launch: LaunchInput,
   pane?: string
 ): Promise<boolean> {
   // Validated rather than quoted: an id is a uuid, anything else is refused.
   if (conversation && !SESSION_ID_RE.test(conversation)) return false;
   const shell = await idleShellPane(target, postId, pane);
   if (!shell) return false;
-  const codex = ['codex', ...flags.map(shellQuote)].join(' ');
+  const codex = CLIS.codex.launch(launch);
   await typeInPane(
     target,
     shell,
-    conversation ? `${codex} resume ${conversation}` : codex
+    conversation ? `${codex} ${CLIS.codex.resume(conversation)}` : codex
   );
   return true;
 }
@@ -140,17 +166,18 @@ export async function startGrokAgent(
   target: ExecTarget,
   postId: string,
   conversation: string | undefined,
+  launch: LaunchInput,
   pane?: string
 ): Promise<boolean> {
   // Validated rather than quoted: an id is a uuid, anything else is refused.
   if (conversation && !SESSION_ID_RE.test(conversation)) return false;
   const shell = await idleShellPane(target, postId, pane);
   if (!shell) return false;
-  const grok = newAgentCommand('grok');
+  const grok = CLIS.grok.launch(launch);
   await typeInPane(
     target,
     shell,
-    conversation ? `${grok} --resume ${conversation}` : grok
+    conversation ? `${grok} ${CLIS.grok.resume(conversation)}` : grok
   );
   return true;
 }

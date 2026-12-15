@@ -18,7 +18,7 @@ import { machineNukeHost, stopTmuxSessionsIn, unpairFromConfig } from './nukeHos
 import { CONFIG_DIR } from './paths';
 import { promptLine } from './promptPassword';
 
-// `factiii-runner nuke` (.specs/runner-setup.md "Nuke a runner"). Shows the
+// `factiii-runner nuke` (.specs/runner-lifecycle.md "Nuke a runner"). Shows the
 // plan, then asks for the phrase on the terminal. `--confirm "<phrase>"` is
 // the scripted road; there is no --yes. The phrase is compared exactly as
 // typed. Last, and only here, it offers to uninstall the npm package.

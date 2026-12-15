@@ -17,7 +17,7 @@ import type {
 import type { ExecTarget } from '@shared/all/helpers/board-agent-core/exec';
 import { isVaultOllamaOnly, VAULT_OLLAMA_ONLY } from '@shared/all/validators';
 import {
-  RELAY_VAULT_REFUSAL,
+  RELAY_STORE_REFUSAL,
   relaySecretsRefusal,
   type VouchedScope
 } from '@shared/all/helpers/board-agent-core/runner-access';
@@ -213,7 +213,7 @@ before(async () => {
   db = await openVaultDb({ dataDir: 'memory://', engineDir: ENGINE });
   const objects = new FsObjectStore(path.join(tmp, 'objects'));
   vault = new RunnerVault(db, objects, '1', () => {});
-  storage = new RunnerVault(db, objects, '1', () => {}, null, null, null, null, {
+  storage = new RunnerVault(db, objects, '1', () => {}, null, null, null, {
     storeName: 'runner'
   });
   // Who is let in reaches Runner only: the Vault is the owner's.
@@ -272,7 +272,7 @@ after(async () => {
 describe('Ask on a runner', () => {
   it('is never carried by the relay', () => {
     for (const action of ['vaultAskModels', 'vaultAsk', 'vaultAskPoll'] as const) {
-      assert.equal(relaySecretsRefusal('socket', action, {}), RELAY_VAULT_REFUSAL);
+      assert.equal(relaySecretsRefusal('socket', action, {}), RELAY_STORE_REFUSAL);
       assert.equal(relaySecretsRefusal('webrtc', action, {}), null);
     }
   });
@@ -775,7 +775,7 @@ describe('Runner chats', () => {
 
   it('are never carried by the relay', () => {
     for (const action of ['vaultChats', 'vaultChat', 'vaultChatDelete'] as const) {
-      assert.equal(relaySecretsRefusal('socket', action, {}), RELAY_VAULT_REFUSAL);
+      assert.equal(relaySecretsRefusal('socket', action, {}), RELAY_STORE_REFUSAL);
     }
   });
 
@@ -925,7 +925,7 @@ describe('Stopping a turn', () => {
   });
 
   it('is never carried by the relay', () => {
-    assert.equal(relaySecretsRefusal('socket', 'vaultAskCancel', {}), RELAY_VAULT_REFUSAL);
+    assert.equal(relaySecretsRefusal('socket', 'vaultAskCancel', {}), RELAY_STORE_REFUSAL);
     assert.equal(relaySecretsRefusal('webrtc', 'vaultAskCancel', {}), null);
   });
 });

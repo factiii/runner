@@ -6,7 +6,8 @@
 // Every row is Ollama's default tag, a 4-bit (Q4_K_M) build. `minMemoryGb`
 // leaves room for the context and for everything else the machine runs: on
 // Apple silicon the GPU shares the memory, and macOS lets it wire about two
-// thirds of it.
+// thirds of it. `numCtx` is the context window the runner asks Ollama for on
+// every call (ollamaNumCtx), so a long chat keeps its start.
 
 export const LOCAL_AI_MODELS = [
   {
@@ -14,28 +15,32 @@ export const LOCAL_AI_MODELS = [
     title: 'Llama 3.2 1B',
     params: '1B',
     diskGb: 1.3,
-    minMemoryGb: 4
+    minMemoryGb: 4,
+    numCtx: 8192
   },
   {
     id: 'llama3.2:3b',
     title: 'Llama 3.2 3B',
     params: '3B',
     diskGb: 2.0,
-    minMemoryGb: 8
+    minMemoryGb: 8,
+    numCtx: 8192
   },
   {
     id: 'llama3.1:8b',
     title: 'Llama 3.1 8B',
     params: '8B',
     diskGb: 4.9,
-    minMemoryGb: 16
+    minMemoryGb: 16,
+    numCtx: 8192
   },
   {
     id: 'qwen2.5:14b',
     title: 'Qwen 2.5 14B',
     params: '14B',
     diskGb: 9.0,
-    minMemoryGb: 24
+    minMemoryGb: 24,
+    numCtx: 16384
   },
   // The first model to pass the folder-chat test, 10 of 10 in three runs on
   // the 32 GB runner Mac (.specs/runner-chat-files.md, Jon 2026-11-29).
@@ -44,21 +49,24 @@ export const LOCAL_AI_MODELS = [
     title: 'Gemma 3 27B',
     params: '27B',
     diskGb: 17,
-    minMemoryGb: 32
+    minMemoryGb: 32,
+    numCtx: 16384
   },
   {
     id: 'qwen2.5:32b',
     title: 'Qwen 2.5 32B',
     params: '32B',
     diskGb: 20,
-    minMemoryGb: 48
+    minMemoryGb: 48,
+    numCtx: 32768
   },
   {
     id: 'llama3.3:70b',
     title: 'Llama 3.3 70B',
     params: '70B',
     diskGb: 43,
-    minMemoryGb: 96
+    minMemoryGb: 96,
+    numCtx: 32768
   }
 ] as const;
 
@@ -78,6 +86,15 @@ export const modelParamsB = (tag: string): number | null => {
   return size ? Number(size[1]) : null;
 };
 export type LocalAiModelId = LocalAiModel['id'];
+
+/** The context window for a model not in the table. */
+const DEFAULT_NUM_CTX = 8192;
+
+/** The `num_ctx` the runner sends Ollama for `model`: the table's, else
+ *  DEFAULT_NUM_CTX. One value per model, so Ask and Categorize never make
+ *  Ollama reload it with another window. */
+export const ollamaNumCtx = (model: string): number =>
+  LOCAL_AI_MODELS.find((m) => m.id === model)?.numCtx ?? DEFAULT_NUM_CTX;
 
 export const LOCAL_AI_MODEL_IDS = LOCAL_AI_MODELS.map((m) => m.id) as [
   LocalAiModelId,

@@ -3,11 +3,10 @@
   // compiles each file by its nearest tsconfig, so ES2022 here keeps the
   // class-field semantics these files had inside apps/runner. Node only: the
   // core runs on the runner, never in a browser; the server imports only the
-  // vault router's files (index.ts, prismaDb.ts, skippedFolders.ts) and
+  // shared inputs (index.ts, inputs.ts, like.ts, skippedFolders.ts) and
   // compiles them with its own settings. No path alias to apps/server, unlike
   // shared/all: this package runs on the server and on the runner, and must
-  // not reach either one's code. Each backend hands the router what it needs
-  // through the ports (ports.ts).
+  // not reach either one's code.
   "extends": "@configs/typescript/base.json",
   "compilerOptions": {
     "target": "ES2022",

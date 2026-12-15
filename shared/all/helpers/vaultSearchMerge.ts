@@ -27,6 +27,21 @@ export type VaultStore = 'vault' | 'runner' | 'cloud';
 /** The stores a runner answers from. */
 export type RunnerStore = Exclude<VaultStore, 'cloud'>;
 
+/**
+ * Organize's store filter (.specs/oakbox-stores.md → One view of every
+ * store): the one flat list, narrowed to one place. `onedrive` is Factiii's
+ * files whose bytes are in OneDrive, `cloud` the rest of Factiii's.
+ */
+export type StoreFilter = 'all' | 'cloud' | 'onedrive' | 'runner' | 'vault';
+
+export const STORE_FILTER_LABELS: Record<StoreFilter, string> = {
+  all: 'All',
+  cloud: 'Factiii Storage',
+  onedrive: 'OneDrive',
+  runner: 'Runner',
+  vault: 'Vault'
+};
+
 /** What a runner's row is from when the runner does not say: a runner from
  *  before Runner has only its Vault. */
 export const RUNNER_HIT_STORE: RunnerStore = 'vault';

@@ -7,7 +7,7 @@ import type { RunnerStoreName } from './electron';
 import type { RecordingPostOptions, Trim } from './screenRecording';
 
 // Where a screen recording's video and transcript live
-// (.specs/screen-recording.md → Where a recording is stored): the standard
+// (.specs/screen-recording-places.md → Where a recording is stored): the standard
 // three places of .specs/vault.md, starting on the account's default
 // location (`OakboxBackend.defaultLocation`). Pure, for the web, the desktop
 // app and the phone alike.
@@ -199,7 +199,7 @@ export const uploadSourceOfStore = (
 // ── Playback of a recording kept on a runner ──
 
 /** The words a post shows over its poster frame when the video cannot play
- *  (.specs/screen-recording.md → Where a recording is stored). */
+ *  (.specs/screen-recording-places.md → Where a recording is stored). */
 export const RUNNER_RECORDING_OFFLINE =
   "This video lives on the poster's computer, which is offline right now.";
 export const RUNNER_RECORDING_RETRY = 'Try again';

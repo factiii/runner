@@ -9,7 +9,7 @@ import { runnerNukeSchema } from '@shared/all/validators';
 import { readNukePlan, runNuke, type NukeHost } from './nuke';
 
 // "Nuke this runner" from Runner Settings (web, mobile, desktop), as the
-// daemon answers it (.specs/runner-setup.md "Nuke a runner"). The runner
+// daemon answers it (.specs/runner-lifecycle.md "Nuke a runner"). The runner
 // decides: the owner by id, a direct link, and the phrase exactly as typed,
 // checked here again whatever the app showed. The answer goes back first;
 // the erase then reports `runner-nuke` frames and the process exits, and

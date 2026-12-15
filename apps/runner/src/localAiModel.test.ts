@@ -8,6 +8,7 @@ import {
   fitModels,
   type LocalAiMachine,
   modelReason,
+  ollamaNumCtx,
   recommendModel
 } from '@shared/all/helpers/localAiModels';
 
@@ -47,6 +48,15 @@ const pc = (memoryGb: number, gpu: LocalAiMachine['gpu'] = null): LocalAiMachine
 });
 
 describe('the model table', () => {
+  it('gives each model its context window, 8K for one not in the table', () => {
+    assert.equal(ollamaNumCtx('llama3.1:8b'), 8192);
+    assert.equal(ollamaNumCtx('qwen2.5:14b'), 16384);
+    assert.equal(ollamaNumCtx('gemma3:27b'), 16384);
+    assert.equal(ollamaNumCtx('qwen2.5:32b'), 32768);
+    assert.equal(ollamaNumCtx('llama3.3:70b'), 32768);
+    assert.equal(ollamaNumCtx('mistral:7b'), 8192);
+  });
+
   it('picks the largest model each machine size fits', () => {
     const pick = (m: LocalAiMachine) => recommendModel(m)?.id ?? null;
     assert.equal(pick(mac(4)), 'llama3.2:1b');

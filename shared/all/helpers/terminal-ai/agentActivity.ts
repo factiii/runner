@@ -227,6 +227,13 @@ export function hookEvent(raw: string): string | undefined {
   return field(parseLenient(raw), raw, 'hook_event_name');
 }
 
+/** The conversation a hook fired in (`session_id`, which Claude, Codex and
+ *  Grok all send), so a tab's CLI is tied to its own conversation even when
+ *  the CLI records no pane itself. */
+export function hookSessionId(raw: string): string | undefined {
+  return field(parseLenient(raw), raw, 'session_id');
+}
+
 /** One agent in one tab of a session, as its hooks last reported it. */
 export type PaneAgent = {
   state?: AgentState;

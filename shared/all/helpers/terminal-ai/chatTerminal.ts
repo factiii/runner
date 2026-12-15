@@ -9,6 +9,7 @@
 // A tab is only ever typed into at its shell prompt, found on the runner: a
 // tab running a dev server, or Claude itself, is never typed over.
 
+import { CLIS, type LaunchInput } from '../board-agent-core/clis';
 import type { ExecTarget } from '../board-agent-core/exec';
 import { tmuxCli } from '../board-agent-core/tmux';
 import {
@@ -17,7 +18,6 @@ import {
   findAgentPane,
   SESSION_ID_RE
 } from './chatPane';
-import { CLAUDE_PERMISSION_MODE, claudeHolderFlags } from './initScript';
 import { tmuxName } from './terminal';
 
 /** A chat message is a prompt, not a document. */
@@ -107,8 +107,8 @@ export async function startTerminalAgent(
   target: ExecTarget,
   postId: string,
   conversation: string | undefined,
-  pane?: string,
-  holderRole: 'owner' | 'member' = 'owner'
+  pane: string | undefined,
+  launch: LaunchInput
 ): Promise<boolean> {
   const shell = await idleShellPane(target, postId, pane);
   if (!shell) return false;
@@ -117,9 +117,10 @@ export async function startTerminalAgent(
   // conversation.
   const resume =
     conversation && SESSION_ID_RE.test(conversation)
-      ? ` --resume ${conversation}`
+      ? ` ${CLIS.claude.resume(conversation)}`
       : '';
-  await typeInPane(target, shell, `claude ${claudeHolderFlags(holderRole)} ${CLAUDE_PERMISSION_MODE}${resume}`);
+  const claude = CLIS.claude.launch(launch);
+  await typeInPane(target, shell, `${claude}${resume}`);
   return true;
 }
 

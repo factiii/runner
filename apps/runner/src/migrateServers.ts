@@ -5,7 +5,7 @@ import path from 'node:path';
 
 import type { RunnerMigrateServer, RunnerService } from '@shared/all/domains/electron';
 
-// The servers of a migration (.specs/runner-setup.md "Moving to a new
+// The servers of a migration (.specs/runner-lifecycle.md "Moving to a new
 // machine"): what the old runner ran, with enough to start each again, and
 // on the new runner a checklist the owner confirms one item at a time. Never
 // started by themselves: each Recreate is the owner's press.

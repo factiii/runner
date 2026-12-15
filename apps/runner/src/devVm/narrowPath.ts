@@ -20,7 +20,7 @@ import path from 'node:path';
 //
 // Token-checked here, before the request is served: the token must be a live
 // session's, which only the space's bridge knows (each session has its own,
-// .specs/runner-link.md "Runner credential service"), so this asks it
+// .specs/runner-token.md "Runner credential service"), so this asks it
 // (`whoami`, askBridgeWhoami). The bridge checks it again on the op itself.
 
 /** Ops passed through to the space's bridge. */

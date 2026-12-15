@@ -6,7 +6,7 @@
 // ends import this, so the runner's listing and the panel's renderer can never
 // disagree about what a name means.
 
-import type { ScratchpadKind } from '../domains/electron';
+import type { ScratchpadKind, ScratchpadReview } from '../domains/electron';
 
 /** Inlined over the data channel at 14KB a frame, so this is the point past
  *  which a read costs more than the panel can justify. Bigger files still get
@@ -31,6 +31,33 @@ export const SCRATCHPAD_CHUNK_BYTES = 512 * 1024;
  *  are held in memory until the Blob is assembled. Past this the panel says no
  *  rather than killing the page. */
 export const SCRATCHPAD_MAX_DOWNLOAD_BYTES = 512 * 1024 * 1024;
+
+/** Where the user's Approved ticks and comments live, inside the scratchpad.
+ *  A dot-file, so the listing never shows it as an item. */
+export const SCRATCHPAD_REVIEWS_FILE = '.reviews.json';
+
+/** A comment is a line or two of feedback, not a document. */
+export const SCRATCHPAD_MAX_COMMENT = 2000;
+
+/** An agent's question to the user is a file in `ask/` (.specs/scratchpad.md
+ *  "Questions"): the panel gives it an answer form, and each answer goes to
+ *  the session that asked. */
+export const isScratchpadQuestion = (name: string): boolean =>
+  name.startsWith('ask/');
+
+/** The session a question names on its first line (`from: <FACTIII_SESSION>`),
+ *  '' when it names none. */
+export const scratchpadAsker = (text: string): string =>
+  /^from:\s*([\w-]+)\s*$/.exec(text.split('\n', 1)[0] ?? '')?.[1] ?? '';
+
+/** What the asking session is told when its question is answered. */
+export const scratchpadAnswerText = (
+  name: string,
+  review: ScratchpadReview
+): string =>
+  `${review.by} answered ${name}: ${review.approved ? 'approved' : 'not approved'}.` +
+  (review.comment ? ` "${review.comment}"` : '') +
+  ` (Also in $SCRATCHPAD/${SCRATCHPAD_REVIEWS_FILE}; delete the question once acted on.)`;
 
 /** The ranges a download walks, in order. Its own function so the arithmetic
  *  is testable without a runner: an off-by-one here is a corrupt file, and a

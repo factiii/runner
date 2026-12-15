@@ -4,8 +4,13 @@ import type { CodexAccess } from '../../domains/electron';
 import type { SpacePaths } from './spacePaths';
 
 // What Codex may do in a session on this runner: the sandbox it runs in and
-// when it stops to ask. One builder for the terminal tab (`codex`, interactive)
-// and the headless runs (`codex exec`), so the two cannot drift apart.
+// when it stops to ask. The board's level is one setting for Claude, Codex
+// and Grok (Jon 2026-12-13): still stored and sent as `codexAccess`, the name
+// it began with, so older apps and runners read and set the same one. Claude
+// and Grok take it as their permission mode (clis/claude.ts
+// claudePermissionMode): standard is `auto`, full is `bypassPermissions`.
+// One builder for the terminal tab (`codex`, interactive) and the headless
+// runs (`codex exec`), so the two cannot drift apart.
 // (.specs/codex-permissions.md)
 //
 // Two levels, picked per board in Settings > General and saved in the board's
@@ -17,7 +22,7 @@ import type { SpacePaths } from './spacePaths';
 //   is told to write to ($BUILDS_DIR, $SCRATCHPAD, $BACKUPS_DIR). Codex still
 //   asks before anything else outside the sandbox.
 // - full: no sandbox and no prompts (`danger-full-access` with approvals
-//   `never`), the same reach Claude has in a terminal. Codex documents these
+//   `never`), the same reach Claude and Grok have in bypassPermissions. Codex documents these
 //   two settings together as its full-access mode.
 
 export type { CodexAccess };
@@ -88,6 +93,13 @@ export function codexPermissionArgs(opts: {
   args.push(...approval(opts.interactive ? 'on-request' : 'never'));
   return args;
 }
+
+/** A member's session limits, as Claude's claudeHolderFlags: Codex's own
+ *  board between sessions (`agent_message_board`, under development and off
+ *  in codex-cli 0.167) stays off for a member, so what crosses between
+ *  people goes through message_session, which checks holders. A `-c`
+ *  override, which `exec` and the terminal both take. */
+export const CODEX_MEMBER_CONFIG = 'features.agent_message_board=false';
 
 /** One argument as a single-quoted shell word, for the terminal's init script. */
 export function shellQuote(arg: string): string {

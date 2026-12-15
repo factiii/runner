@@ -106,8 +106,10 @@ export type RunnerJob = {
 /** The runner's one background `ollama serve`: a service, not a job. */
 export type RunnerOllamaService = {
   running: boolean;
-  /** The models loaded now, with their memory. */
-  models: { name: string; memoryMb: number }[];
+  /** The models loaded now, with their memory, and the speed of the last
+   *  answer the runner had from each (absent before one, and from an older
+   *  runner). */
+  models: { name: string; memoryMb: number; tokensPerSecond?: number }[];
 };
 
 export type RunnerActivityView = {

@@ -13,6 +13,7 @@ import type {
   SessionOp,
   SessionRelayRequest
 } from '../validators/sessionRelay';
+import type { YoutubeTranscriptFrame } from '../validators/youtubeTranscript';
 import type {
   AudioRoomAck,
   AudioRoomRole,
@@ -602,6 +603,12 @@ export interface ServerToClientEvents {
     name?: string;
   }) => void;
 
+  // Server -> runner: `userId` is not a joined member of the board with slug
+  // `board` (they left, were removed, or the space is gone), and the runner
+  // reports a level for them there. The runner sets that level to None. It
+  // carries no level and can raise none; a runner from before it ignores it.
+  'runner:member-removed': (data: { userId: string; board: string }) => void;
+
   // Server -> runner: the access token this connection came in with is past
   // its `exp`, so the connection is good for `runner:token-refresh` and
   // nothing else. Sent once, on connect. The runner refreshes with its refresh
@@ -672,6 +679,13 @@ export interface ServerToClientEvents {
         model: string | null;
       }>
     ) => void
+  ) => void;
+  /** Fetch one YouTube video's transcript with the runner's own yt-dlp and
+   *  keep it there, never on Factiii (.specs/scrapers.md → "YouTube on the
+   *  runner"). Sent only to the owner's runner. The ack names the file. */
+  'runner:youtube-transcript': (
+    data: YoutubeTranscriptFrame,
+    ack: (res: RunnerAck<{ path: string }>) => void
   ) => void;
   /** The owner's connected AI app lists this machine's own skills or reads
    *  one (.specs/skills.md "Any AI app"). Sent only to the owner's runners. */
@@ -1010,7 +1024,7 @@ export interface ClientToServerEvents {
   ) => void;
 
   // Runner → server: a tunnel credential for one `factiii-expose`
-  // (.specs/runner-link.md "Tunnels"). Good for the frp hook only, and for
+  // (.specs/runner-token.md "Tunnels"). Good for the frp hook only, and for
   // RUNNER_TUNNEL_TOKEN_TTL_SECONDS; it dies with the runner's pairing like
   // the access token. Needs a live identity (not refresh-only). A server from
   // before it does not announce `tunnelToken`, and the runner then hands
@@ -1040,7 +1054,7 @@ export interface ClientToServerEvents {
     ack: (res: RunnerAck<{ id: number; slug: string }>) => void
   ) => void;
 
-  // Runner → server: "I am being nuked: unpair me" (.specs/runner-setup.md
+  // Runner → server: "I am being nuked: unpair me" (.specs/runner-lifecycle.md
   // "Nuke a runner"). The runner's row is revoked and removed, so it leaves
   // every rail and its tokens stop working. Its other connections are cut;
   // the caller gets the ack, then is cut too. `removed: false` = there was no
@@ -1110,6 +1124,10 @@ export interface ClientToServerEvents {
     callId: string;
     state: RunnerJobEndState;
     exitCode: number | null;
+    /** Where that space's audit log ends: its line count and the sha256 of
+     *  its last line. Absent from an older runner; an older server ignores
+     *  it. */
+    audit?: { count: number; hash: string };
   }) => void;
   // Runner -> server: a call changed phase before it ended (e.g. it now waits
   // on the secrets gate). The end arrives as `runner:job-end`. A secret

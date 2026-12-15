@@ -24,6 +24,7 @@ import {
 import { linuxSetupScript, type MacMigration, macSetupScript } from './setup';
 import { linuxTeardownScript, macTeardownScript } from './teardown';
 import { defaultOpsHome, defaultRunDir, writeOpsSettings } from './settings';
+import { readDevVmSettings } from '../devVm/settings';
 import { printOpsStatus, opsStatusReport } from './status';
 import { verifyMacApp } from './updateVerify';
 
@@ -35,6 +36,16 @@ import { verifyMacApp } from './updateVerify';
  *  Factiii Desktop replaces it with Electron's Node from /Applications. */
 function serveProgram(opsHome: string, runDir: string): string[] {
   return [process.execPath, path.resolve(process.argv[1] ?? 'factiii-runner'), 'ops', 'serve', '--home', opsHome, '--run', runDir];
+}
+
+/** The setup script for a runner with no board yet: no stage, no app, no
+ *  own account (`factiii-runner setup`'s offer). */
+export function plainSetupScript(user: string = os.userInfo().username): string {
+  const args = { user, opsHome: defaultOpsHome(), runDir: defaultRunDir(), identity: opsIdentity() ?? PROD_OPS };
+  const program = serveProgram(args.opsHome, args.runDir);
+  return process.platform === 'linux'
+    ? linuxSetupScript({ ...args, serveProgram: program })
+    : macSetupScript({ ...args, serveProgram: program });
 }
 
 /** What Factiii Dev's identity may not run: the machine's servers and the
@@ -81,6 +92,11 @@ export function registerOpsCommands(program: Command): void {
       .description(`Turn the ops user ${name} for this runner (takes effect at the next start)`)
       .option('--run <dir>', 'the ops run dir', defaultRunDir())
       .action((opts: { run: string }) => {
+        // One wall, not two (.specs/ops-user.md "Modes").
+        if (enabled && readDevVmSettings(CONFIG_DIR).enabled) {
+          console.error('The dev VM is on (devvm.json). Turn it off first: factiii-runner devvm off');
+          process.exit(1);
+        }
         // Dev's run dir is its identity's, whatever the flag says.
         const runDir = opsIdentity() === PROD_OPS ? opts.run : defaultRunDir();
         writeOpsSettings(CONFIG_DIR, { enabled, runDir });

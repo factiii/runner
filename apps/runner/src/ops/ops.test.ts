@@ -25,7 +25,7 @@ import { assertRunDir } from './serve';
 import { type OpsServer, startOpsServer } from './server';
 import { MACHINE_SERVERS, renderLaunchDaemon, serverPlists } from './servers';
 import { macSetupScript } from './setup';
-import { readOpsSettings, writeOpsSettings } from './settings';
+import { bothOnRefusal, opsSetupOffer, readOpsSettings, writeOpsSettings } from './settings';
 import { type Exec, installRelease, verifyAuthenticode, verifyLinuxTarball, verifyMacApp } from './updateVerify';
 
 // The ops user's pieces (.specs/ops-user.md), with temp dirs and mocks: the
@@ -624,6 +624,32 @@ describe('servers registry and setup script', () => {
     assert.equal(readOpsSettings(dir, 'win32').enabled, false);
     fs.writeFileSync(path.join(dir, 'ops.json'), '{nope');
     assert.equal(readOpsSettings(dir, 'darwin').enabled, false);
+  });
+
+  it('a runner with the ops user and the dev VM both on is refused, naming both settings', () => {
+    const dir = tmp('ops-both-');
+    writeOpsSettings(dir, { enabled: true, runDir: '/r' });
+    assert.equal(bothOnRefusal(dir, 'darwin'), null);
+    fs.writeFileSync(path.join(dir, 'devvm.json'), JSON.stringify({ enabled: true }));
+    assert.match(bothOnRefusal(dir, 'darwin') ?? '', /ops\.json.*devvm\.json/);
+    // The dev VM is never on off a Mac.
+    assert.equal(bothOnRefusal(dir, 'linux'), null);
+    writeOpsSettings(dir, { enabled: false, runDir: '/r' });
+    assert.equal(bothOnRefusal(dir, 'darwin'), null);
+  });
+
+  it('setup offers the ops user on a new Mac or Linux runner with neither wall on', () => {
+    const dir = tmp('ops-offer-');
+    assert.equal(opsSetupOffer(dir, 0, 'darwin'), 'offer');
+    assert.equal(opsSetupOffer(dir, 0, 'linux'), 'offer');
+    assert.equal(opsSetupOffer(dir, 0, 'win32'), null);
+    // Boards keep their stores here until Desktop moves them.
+    assert.equal(opsSetupOffer(dir, 2, 'darwin'), 'boards');
+    fs.writeFileSync(path.join(dir, 'devvm.json'), JSON.stringify({ enabled: true }));
+    assert.equal(opsSetupOffer(dir, 0, 'darwin'), null);
+    fs.rmSync(path.join(dir, 'devvm.json'));
+    writeOpsSettings(dir, { enabled: true, runDir: '/r' });
+    assert.equal(opsSetupOffer(dir, 0, 'darwin'), null);
   });
 });
 

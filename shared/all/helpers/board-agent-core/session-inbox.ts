@@ -13,11 +13,14 @@
 // target's terminal (chatRun.ts takes the conversation from a terminal CLI
 // by stopping it) even in the middle of a turn: card 6336db91.
 //
-// Kept in memory: a message waits here only while its session is busy, and
-// a runner restart drops what is still waiting (the session is restarted
-// too). One held for an offline runner waits on the server instead.
+// Saved to a file (`file`) on every change and read back at start, so a
+// message that waits survives a runner restart: its sender was already told
+// `waiting`. The engine tries them again once its sessions are back. One
+// held for an offline runner waits on the server instead.
 
 import { randomUUID } from 'crypto';
+import fs from 'fs';
+import path from 'path';
 
 import {
   type RelayMessageHold,
@@ -84,6 +87,9 @@ export type SessionInboxOptions = {
   retryMs?: number;
   /** A message was delivered or gave up. */
   onSettled?: (entry: InboxEntry) => void;
+  /** Where the inbox is saved (0600: waiting text is in clear, like the
+   *  session transcripts). Absent: memory only. */
+  file?: string;
 };
 
 /** How often a waiting message is tried again. A turn's end is seen within
@@ -101,6 +107,17 @@ export class SessionInbox {
 
   constructor(private readonly opts: SessionInboxOptions) {
     this.now = opts.now ?? Date.now;
+    if (!opts.file) return;
+    try {
+      const saved = JSON.parse(fs.readFileSync(opts.file, 'utf-8')) as {
+        waiting: InboxEntry[];
+        settled: InboxEntry[];
+      };
+      this.waiting = saved.waiting;
+      this.settled = new Map(saved.settled.map((e) => [e.id, e]));
+    } catch {
+      // No file yet, or an unreadable one: an empty inbox.
+    }
   }
 
   /** Put `text` in `postId`'s inbox and try it at once. Resolves with the
@@ -145,6 +162,7 @@ export class SessionInbox {
     };
     this.waiting.push(entry);
     await this.flush();
+    this.save();
     this.arm();
     return { ...entry };
   }
@@ -177,6 +195,7 @@ export class SessionInbox {
     }
     delete entry.approvalFrom;
     delete entry.hold;
+    this.save();
     await this.flush();
     this.arm();
     return true;
@@ -244,6 +263,8 @@ export class SessionInbox {
       }
     }
     if (this.waiting.length === 0) this.close();
+    // What was read back at start has no timer yet.
+    else this.arm();
   }
 
   private settle(entry: InboxEntry, state: InboxState): void {
@@ -258,7 +279,29 @@ export class SessionInbox {
       if (oldest === undefined) break;
       this.settled.delete(oldest);
     }
+    this.save();
     this.opts.onSettled?.({ ...entry });
+  }
+
+  /** Temp name then rename: a crash mid-write leaves the last whole file. */
+  private save(): void {
+    const { file } = this.opts;
+    if (!file) return;
+    try {
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      const tmp = `${file}.tmp`;
+      fs.writeFileSync(
+        tmp,
+        JSON.stringify({
+          waiting: this.waiting,
+          settled: [...this.settled.values()]
+        }),
+        { mode: 0o600 }
+      );
+      fs.renameSync(tmp, file);
+    } catch {
+      // Unwritable: the inbox still works, in memory.
+    }
   }
 
   private arm(): void {

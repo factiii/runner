@@ -21,14 +21,16 @@ export const PART_ACTION_LABELS: Record<RunnerPartAction, string> = {
   add: 'Add',
   remove: 'Remove',
   start: 'Start',
-  stop: 'Stop'
+  stop: 'Stop',
+  unload: 'Unload'
 };
 
 const BUSY_LABELS: Record<RunnerPartAction, string> = {
   add: 'Installing…',
   remove: 'Removing…',
   start: 'Starting…',
-  stop: 'Stopping…'
+  stop: 'Stopping…',
+  unload: 'Unloading…'
 };
 
 /** Installing… while a job runs, then Running, Installed or Not added. */

@@ -20,7 +20,7 @@ import {
 } from '@shared/all/domains/trimPlan';
 
 // A screen recording kept on this runner is trimmed here, not on Factiii's
-// server (.specs/screen-recording.md → Where a recording is stored): the same
+// server (.specs/screen-recording-places.md → Where a recording is stored): the same
 // plan as the server's (shared/all/domains/trimPlan.ts: a stream copy from the
 // keyframe at or before the start, an encode only where the keyframes are
 // too sparse), run with the ffmpeg installed on this machine. A runner with

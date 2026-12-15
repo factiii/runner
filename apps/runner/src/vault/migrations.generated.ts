@@ -67,4 +67,8 @@ export const VAULT_MIGRATIONS: { id: string; sql: string }[] = [
     id: "0016_2026-12-01",
     sql: "-- AlterTable\nALTER TABLE \"Post\" ADD COLUMN     \"researchedById\" INTEGER;\n\n-- CreateIndex\nCREATE INDEX \"Post_researchedById_createdAt_idx\" ON \"Post\"(\"researchedById\", \"createdAt\");"
   },
+  {
+    id: "0017_2026-12-13",
+    sql: "-- AlterTable\nALTER TABLE \"VaultFolder\" ADD COLUMN     \"skippedItemIds\" TEXT[] DEFAULT ARRAY[]::TEXT[];"
+  },
 ];

@@ -15,7 +15,7 @@ import { COPY_GONE, RecordingJobs, type RecordingJobsOptions } from './recording
 import type { RunTool } from './recordingTrim';
 import { RunnerVault } from './service';
 
-// A long recording edited where its file is (.specs/screen-recording.md →
+// A long recording edited where its file is (.specs/screen-recording-places.md →
 // Long recordings): `recordingCopy` cuts a stored file into a new one, pulls
 // a Factiii file into a store, sends a stored one to Factiii in parts, and moves
 // one between the Vault and Runner. The old copy stays unless asked,
@@ -119,7 +119,6 @@ before(async () => {
       new FsObjectStore(fs.mkdtempSync(path.join(os.tmpdir(), `runner-long-${name}-`))),
       '1',
       () => undefined,
-      null,
       null,
       null,
       null,

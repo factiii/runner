@@ -57,6 +57,13 @@ if [ "$state" = started ]; then
   esac
   state=idle
 fi
+# Grok fires Notification `task_complete` as a turn ends (Claude never sends
+# it): that is a turn over, not a prompt waiting on the person.
+if [ "$state" = blocked ]; then
+  case "$input" in
+    *'"notification_type":"task_complete"'* | *'"notification_type": "task_complete"'*) state=idle ;;
+  esac
+fi
 # The pane is the identity; the runner resolves it to a session. Keeping that
 # mapping on the runner is what stops this script from having to know how tmux
 # sessions are named.

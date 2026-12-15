@@ -1,6 +1,6 @@
 import type { RunnerFeature } from './runnerProtocol';
 
-// Software > "Update automatically" (.specs/runner-setup.md "Install and
+// Software > "Update automatically" (.specs/runner-update.md "Install and
 // update"): the runner's own automatic-update switch, the one
 // `factiii-runner update auto on|off` writes, and the last update's outcome
 // in plain words. The runner answers `autoUpdateGet` / `autoUpdateSet`

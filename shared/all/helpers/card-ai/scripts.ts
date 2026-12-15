@@ -87,7 +87,7 @@ fi
 `;
 }
 
-// The credential frps wants is a tunnel credential (runner-link.md "Tunnel
+// The credential frps wants is a tunnel credential (runner-token.md "Tunnel
 // credential"). It is not in the env file and not in the toml:
 // `factiii-expose` asks the runner for it when it opens a tunnel
 // (`factiii-secrets tunnel-token --tunnel <name>`, authenticated by the

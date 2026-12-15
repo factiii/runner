@@ -416,7 +416,6 @@ describe('a runner from before Runner was encrypted and the Vault owner only', (
       null,
       null,
       null,
-      null,
       { storeName: 'runner' }
     );
     const bytes = Buffer.from('OLD-CLOUD-MARKER in the clear');

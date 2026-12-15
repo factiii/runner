@@ -10,6 +10,7 @@ import {
 import { type ExecTarget, hostTarget } from '@shared/all/helpers/board-agent-core/exec';
 import type { AskImage } from '@shared/all/domains/electron';
 import { killTree } from '@shared/all/helpers/board-agent-core/host-env';
+import { ollamaNumCtx } from '@shared/all/helpers/localAiModels';
 import {
   AGENT_PROVIDERS,
   type AgentProvider,
@@ -202,9 +203,15 @@ const toolArgs = (raw: unknown): Record<string, unknown> => {
   return raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {};
 };
 
+/** Each model's speed in its last answer, tokens per second, from the last
+ *  streamed line's `eval_count` and `eval_duration` (ns). In memory only:
+ *  Activity's Ollama row shows it (readOllamaService). */
+export const ollamaSpeeds = new Map<string, number>();
+
 /** One streamed `/api/chat` call: the text, written to `onText` as it
  *  comes, and any tool calls in it. `signal` aborts the request, which
- *  closes the connection, and Ollama stops generating. */
+ *  closes the connection, and Ollama stops generating. Sent with the
+ *  model's `num_ctx`, so a long chat is not cut to Ollama's default. */
 async function ollamaRound(
   baseUrl: string,
   body: { model: string; messages: OllamaMessage[]; tools?: unknown[] },
@@ -215,7 +222,7 @@ async function ollamaRound(
   const res = await fetchImpl(`${baseUrl}/api/chat`, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ ...body, stream: true }),
+    body: JSON.stringify({ ...body, stream: true, options: { num_ctx: ollamaNumCtx(body.model) } }),
     signal
   });
   if (!res.ok || !res.body) {
@@ -231,8 +238,13 @@ async function ollamaRound(
     const event = JSON.parse(line) as {
       message?: { content?: string; tool_calls?: OllamaToolCall[] };
       error?: string;
+      eval_count?: number;
+      eval_duration?: number;
     };
     if (event.error) throw new Error(`Ollama: ${event.error}`);
+    if (event.eval_count && event.eval_duration) {
+      ollamaSpeeds.set(body.model, event.eval_count / (event.eval_duration / 1e9));
+    }
     const piece = event.message?.content ?? '';
     if (piece) {
       text += piece;

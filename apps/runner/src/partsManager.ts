@@ -41,6 +41,8 @@ export type PartService = {
   status(): Promise<ServiceState>;
   start(onLine: (line: string) => void): Promise<void>;
   stop(onLine: (line: string) => void): Promise<void>;
+  /** Free what it holds in memory and keep running (Ollama's models). */
+  unload?(onLine: (line: string) => void): Promise<void>;
 };
 
 /** The machine behind the manager. runnerParts.ts is the real one; the tests
@@ -449,6 +451,11 @@ export class PartsManager {
     if (action === 'start' || action === 'stop') {
       if (!service) throw new Error(`${part.title} has nothing to ${action}.`);
       await (action === 'start' ? service.start(line) : service.stop(line));
+      return true;
+    }
+    if (action === 'unload') {
+      if (!service?.unload) throw new Error(`${part.title} has nothing to unload.`);
+      await service.unload(line);
       return true;
     }
     if (action === 'add') return this.add(part, line);

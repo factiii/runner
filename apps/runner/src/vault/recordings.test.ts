@@ -15,7 +15,7 @@ import { FsObjectStore } from '@shared/vault-core/objectStore';
 import { findFfmpeg, type RunTool } from './recordingTrim';
 import { DISK_HEADROOM_BYTES, RunnerVault, type RunnerVaultOptions } from './service';
 
-// A screen recording kept on this runner (.specs/screen-recording.md → Where
+// A screen recording kept on this runner (.specs/screen-recording-places.md → Where
 // a recording is stored): refused before a byte is sent when the disk has no
 // room or a trim has no ffmpeg; trimmed here when asked; its words stored as
 // its own rows, so the runner embeds and searches them; its save in Activity
@@ -44,7 +44,6 @@ const vaultWith = (options: RunnerVaultOptions) =>
     new FsObjectStore(fs.mkdtempSync(path.join(os.tmpdir(), 'runner-rec-'))),
     '1',
     () => undefined,
-    null,
     null,
     null,
     null,
@@ -164,7 +163,6 @@ describe('recordings kept on the runner', () => {
       new FsObjectStore(fs.mkdtempSync(path.join(os.tmpdir(), 'runner-rec-vault-'))),
       '1',
       () => undefined,
-      null,
       null,
       null,
       null,

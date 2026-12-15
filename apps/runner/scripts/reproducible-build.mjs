@@ -20,7 +20,7 @@ import { fileURLToPath } from 'node:url';
 import { build } from 'esbuild';
 
 /** What build.mjs writes, as package.json `files` ships it (maps beside). */
-const OUTPUTS = ['dist/cli.js', 'dist/cli.js.map', 'dist/vault-db.js', 'dist/vault-db.js.map', 'dist/vault-client.js'];
+const OUTPUTS = ['dist/cli.js', 'dist/cli.js.map', 'dist/vault-db.js', 'dist/vault-db.js.map'];
 
 const sha256 = (data) => createHash('sha256').update(data).digest('hex');
 

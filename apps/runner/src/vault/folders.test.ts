@@ -9,7 +9,7 @@ import type {
   RunnerVaultFile
 } from '@shared/all/domains/electron';
 import {
-  RELAY_VAULT_REFUSAL,
+  RELAY_STORE_REFUSAL,
   relaySecretsRefusal,
   type VouchedScope
 } from '@shared/all/helpers/board-agent-core/runner-access';
@@ -143,7 +143,6 @@ before(async () => {
     null,
     null,
     null,
-    null,
     {
       storeName: 'runner'
     }
@@ -228,7 +227,7 @@ describe('Files on the Runners page', () => {
     );
     assert.equal(
       relaySecretsRefusal('socket', 'vaultRename', {}),
-      RELAY_VAULT_REFUSAL
+      RELAY_STORE_REFUSAL
     );
   });
 });

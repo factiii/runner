@@ -238,7 +238,8 @@ export function registerPartsCommands(program: Command): void {
     ['add', 'Install a module, or what one part needs (tools only; the rest is printed)'],
     ['remove', 'Uninstall what the runner installed for a module or a part'],
     ['start', 'Start a part that runs a process'],
-    ['stop', 'Stop a part the runner started']
+    ['stop', 'Stop a part the runner started'],
+    ['unload', "Free the memory of Ollama's loaded models (local-ai), leaving it running"]
   ];
   for (const [action, description] of verbs) {
     const command = parts

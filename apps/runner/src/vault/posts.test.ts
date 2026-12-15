@@ -79,7 +79,7 @@ describe('the Vault’s posts', () => {
     const store = new FsObjectStore(fs.mkdtempSync(path.join(os.tmpdir(), 'runner-vault-posts-')));
     // Runner, so a member is let in and still refused the owner's
     // reading; the Vault refuses them outright (vault.md rule 2).
-    vault = new RunnerVault(db, store, '1', () => {}, null, null, null, null, { storeName: 'runner' });
+    vault = new RunnerVault(db, store, '1', () => {}, null, null, null, { storeName: 'runner' });
     await vault.handle('vaultShareSet', { memberId: '2', shared: true }, OWNER);
   });
   after(async () => {

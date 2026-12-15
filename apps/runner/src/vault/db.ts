@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 import { ASK_CHAT_MIGRATIONS } from './askChats';
-import type { DbLoad, DbReply, DbRequest, DriverOp, Statement } from './dbProtocol';
+import type { DbLoad, DbReply, DbRequest, Statement } from './dbProtocol';
 import { ENGAGEMENT_MIGRATIONS } from './engagement';
 import { ONEDRIVE_MIGRATIONS } from './oneDriveMigrations';
 import { VAULT_MIGRATIONS } from './migrations.generated';
@@ -17,9 +17,8 @@ export type VaultDb = {
   query<T>(sql: string, params?: unknown[]): Promise<T[]>;
   /** Every statement in one transaction: all or none. */
   batch(statements: Statement[]): Promise<unknown[][]>;
-  /** One call of the Prisma driver adapter in the database process
-   *  (prismaIpc.ts). A database error rejects with its `driverError`. */
-  driver(op: DriverOp): Promise<unknown>;
+  /** The database process's resident memory, in bytes. */
+  rss(): Promise<number>;
   close(): Promise<void>;
   /** The database process is still there to answer. */
   alive(): boolean;
@@ -126,7 +125,7 @@ export async function openVaultDb(options: VaultDbOptions): Promise<VaultDb> {
     pending.delete(reply.id);
     clearTimeout(request.timer);
     if (reply.ok) request.resolve(reply);
-    else request.reject(Object.assign(new Error(reply.error), { driverError: reply.driverError }));
+    else request.reject(new Error(reply.error));
   });
   child.on('exit', () => failAll('The vault database stopped.'));
 
@@ -150,9 +149,9 @@ export async function openVaultDb(options: VaultDbOptions): Promise<VaultDb> {
     query: async <T>(sql: string, params?: unknown[]) =>
       (results(await send({ op: 'batch', statements: [{ sql, params }] }))[0] ?? []) as T[],
     batch: async (statements) => results(await send({ op: 'batch', statements })),
-    driver: async (op) => {
-      const reply = await send({ op: 'driver', driver: op });
-      return 'value' in reply ? reply.value : undefined;
+    rss: async () => {
+      const reply = await send({ op: 'rss' });
+      return 'value' in reply ? (reply.value as number) : 0;
     },
     close: async () => {
       if (!child.connected) return;
@@ -218,11 +217,8 @@ export function lazyVaultDb(
   idleMs: number,
   closedError: () => Error = () => new Error(DB_CLOSED)
 ): VaultDb & { isOpen(): boolean } {
-  // The process held now, and the interactive transactions the driver holds
-  // open in it: several calls apart, so nothing is busy between them, and
-  // the idle close must not end the process under one. The count is the
-  // process's own, so one that died takes its transactions with it.
-  type Held = { db: Promise<VaultDb>; openTx: number };
+  // The process held now.
+  type Held = { db: Promise<VaultDb> };
   let current: Held | null = null;
   let timer: NodeJS.Timeout | null = null;
   let busy = 0;
@@ -231,7 +227,7 @@ export function lazyVaultDb(
   const idle = () => {
     if (timer) clearTimeout(timer);
     timer = setTimeout(() => {
-      if (busy > 0 || !current || current.openTx > 0) return;
+      if (busy > 0 || !current) return;
       const closing = current;
       current = null;
       void closing.db.then((db) => db.close()).catch(() => undefined);
@@ -254,7 +250,7 @@ export function lazyVaultDb(
     // Closed while this call waited on a process that died.
     if (closed) throw closedError();
     if (!current) {
-      const opening: Held = { db: open(), openTx: 0 };
+      const opening: Held = { db: open() };
       current = opening;
       // A failed start is not kept: the next call tries again.
       opening.db.catch(() => {
@@ -264,11 +260,10 @@ export function lazyVaultDb(
     return current;
   };
 
-  const use = async <T>(fn: (db: VaultDb, held: Held) => Promise<T>): Promise<T> => {
+  const use = async <T>(fn: (db: VaultDb) => Promise<T>): Promise<T> => {
     busy += 1;
     try {
-      const held = await hold();
-      return await fn(await held.db, held);
+      return await fn(await (await hold()).db);
     } finally {
       busy -= 1;
       idle();
@@ -279,19 +274,7 @@ export function lazyVaultDb(
     query: <T>(sql: string, params?: unknown[]) =>
       use((db) => db.query<T>(sql, params)),
     batch: (statements) => use((db) => db.batch(statements)),
-    driver: (op) =>
-      use(async (db, held) => {
-        try {
-          const value = await db.driver(op);
-          if (op.op === 'begin') held.openTx += 1;
-          return value;
-        } finally {
-          // Ended either way: a failed commit has no transaction left behind.
-          if (op.op === 'commit' || op.op === 'rollback') {
-            held.openTx = Math.max(0, held.openTx - 1);
-          }
-        }
-      }),
+    rss: () => use((db) => db.rss()),
     close: async () => {
       closed = true;
       if (timer) clearTimeout(timer);

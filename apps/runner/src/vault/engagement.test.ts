@@ -6,7 +6,7 @@ import { after, before, describe, it } from 'node:test';
 
 import {
   relaySecretsRefusal,
-  RELAY_VAULT_REFUSAL
+  RELAY_STORE_REFUSAL
 } from '@shared/all/helpers/board-agent-core/runner-access';
 
 import { openVaultDb, type VaultDb } from './db';
@@ -201,8 +201,8 @@ describe('the Vault’s viewing data', () => {
       vault.handle('engagementQuery', { kind: 'intervals', range: { start: 0, end: 1 } }, PEER),
       /a Vault is never shared/
     );
-    assert.equal(relaySecretsRefusal('socket', 'engagementPush', {}), RELAY_VAULT_REFUSAL);
-    assert.equal(relaySecretsRefusal('socket', 'engagementQuery', {}), RELAY_VAULT_REFUSAL);
+    assert.equal(relaySecretsRefusal('socket', 'engagementPush', {}), RELAY_STORE_REFUSAL);
+    assert.equal(relaySecretsRefusal('socket', 'engagementQuery', {}), RELAY_STORE_REFUSAL);
   });
 
   it('refuses a malformed row before touching the database', async () => {

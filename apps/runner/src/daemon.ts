@@ -55,7 +55,7 @@ import {
   type RelayedCall,
   relayedCallRefusal,
   relaySecretsRefusal,
-  VAULT_ACTIONS,
+  STORE_ACTIONS,
   LOCAL_AI_ACTIONS,
   RUNNER_ACTIVITY_ACTIONS,
   RUNNER_AI_ACTIONS,
@@ -78,6 +78,7 @@ import {
   chunkWire,
   makeChunkReassembler
 } from '@shared/all/helpers/wireChunk';
+import { youtubeTranscriptFrameSchema } from '@shared/all/validators/youtubeTranscript';
 import {
   autoUpdateSetSchema,
   isVaultLocked,
@@ -154,8 +155,8 @@ import { machineNukeHost, stopTmuxSessionsIn, unpairOverSocket } from './nukeHos
 import { watchProcessCount } from './processWatch';
 import { watchMachineHealth } from './healthWatch';
 import { daemonDevVm } from './devVm';
-import { daemonOps } from './ops';
-import { KeepAwake } from './keepAwake';
+import { daemonOps, opsEnabled } from './ops';
+import { KeepAwake, workFromActivity } from './keepAwake';
 import { LidHold, readThermal } from './lidHold';
 import { localAiMachine, run } from './machine';
 import { runningServices } from './machineHealthIo';
@@ -165,7 +166,7 @@ import { CONFIG_DIR, safeSlug } from './paths';
 import { serverReadiness } from './serverReadinessIo';
 import { startStatusHeartbeat } from './statusPage';
 import { promptPassword } from './promptPassword';
-import { watchRoutineSession } from './routineWatch';
+import { reportedRoutineSessions, watchRoutineSession } from './routineWatch';
 import {
   createRelayRemote,
   sessionFilesConfig,
@@ -241,11 +242,12 @@ import {
   watchForUnlock
 } from './unlockPrompt';
 import {
-  runVaultBackupAction,
-  VAULT_BACKUP_ACTIONS,
-  VaultBackupStore
-} from './vaultBackupStore';
+  runAuthenticatorBackupAction,
+  AUTHENTICATOR_BACKUP_ACTIONS,
+  AuthenticatorBackupStore
+} from './authenticatorBackupStore';
 import { sendFrameToHolder, type VideoSink } from './video-fanout';
+import { saveYoutubeTranscript } from './youtubeTranscript';
 
 /** How often a runner that started locked looks for an unlock done outside it
  *  (`factiii-runner password` in another process). Only while it is locked. */
@@ -315,10 +317,10 @@ type ChannelAccess = {
   screenFailed: (scope: ChannelScope, kind: ScreenHold<ChannelScope>['kind']) => void;
 };
 
-// ── Vault backups (.specs/mobile-vault.md "Runner backup") ──
+// ── Vault backups (.specs/authenticator.md "Runner backup") ──
 // The owner's phone vault, held runner-wide in `vault-backups/`. Nothing is
 // created on disk until the first package arrives.
-const vaultBackups = new VaultBackupStore(CONFIG_DIR);
+const authenticatorBackups = new AuthenticatorBackupStore(CONFIG_DIR);
 
 /** The actor and road for an action arriving on this channel. `dangerous` is
  *  whether the channel runs dangerous jobs on the action's board without
@@ -1093,20 +1095,13 @@ export async function startDaemon(config: RunnerConfig): Promise<void> {
     'bare-review'
   ]);
 
-  // A pipeline run's phases while its agent works (automatic keep-awake).
-  const WORKING_PHASES = new Set<string>([
-    'starting',
-    'research',
-    'implement',
-    'review'
-  ]);
 
   // postId → last phase seen; only a CHANGE into an end phase is a finish.
   // The first summary reads as state, so a restart doesn't buzz about old news.
   const lastPhase = new Map<string, string>();
 
   // postId → last agent state seen, under the same first-sighting rule. A
-  // terminal holds `bare-active` for its whole life, so a pipeline phase never
+  // terminal holds `bare-active` for its whole life, so its phase never
   // marks the moment its agent stops — this map is what does.
   const lastAgentState = new Map<string, AgentState | undefined>();
 
@@ -1142,26 +1137,19 @@ export async function startDaemon(config: RunnerConfig): Promise<void> {
   // work.
   const runningJobCalls = new Set<string>();
 
-  /** The runner's work right now, for automatic keep-awake: sessions whose
-   *  agent is working (the factiii plugin's state) or whose pipeline is in a
-   *  working phase, from the summaries above; and jobs, from the Running
-   *  jobs rows (deploys, installs, indexing) and the job calls running. A
-   *  plain shell with no AI in it is not counted. */
+  /** The runner's work right now, the one "busy" that automatic keep-awake,
+   *  the automatic update and the sleep snapshot read: everything running in
+   *  the Activity registry (sessions with a live turn as `coding`, and Ask,
+   *  Categorize, Findings, a model pull, an `aiPrompt`...), plus the non-AI
+   *  work it does not hold, the Running jobs rows (deploys, installs,
+   *  indexing) and the job calls running. A plain shell with no AI in it is
+   *  not counted. */
   const runnerWork = (): { sessions: number; jobs: number } => {
-    let sessions = 0;
-    for (const [postId, phase] of lastPhase) {
-      if (
-        lastAgentState.get(postId) === 'working' ||
-        WORKING_PHASES.has(phase)
-      ) {
-        sessions++;
-      }
-    }
-    let jobs = runningJobCalls.size;
+    let other = runningJobCalls.size;
     for (const engine of engines.values()) {
-      jobs += engine.activity.list().filter((a) => a.state === 'working').length;
+      other += engine.activity.list().filter((a) => a.state === 'working').length;
     }
-    return { sessions, jobs };
+    return workFromActivity(activity.registry.running(), other);
   };
 
   // postId → the board and title its last summary named, and when, for the
@@ -1412,9 +1400,17 @@ export async function startDaemon(config: RunnerConfig): Promise<void> {
         },
         onJobEnd: (callId, state, exitCode) => {
           runningJobCalls.delete(callId);
-          if (socket.connected) {
-            socket.emit('runner:job-end', { callId, state, exitCode });
-          }
+          // The audit log's head goes along, so the server holds a record
+          // of the log this machine cannot rewrite. A head that cannot be
+          // read sends the end without one.
+          void getEngine(spaceSlug)
+            .auditHead()
+            .catch(() => undefined)
+            .then((audit) => {
+              if (socket.connected) {
+                socket.emit('runner:job-end', { callId, state, exitCode, audit });
+              }
+            });
         },
         // A session on this runner that calls a job acts as the owner.
         ownerActor: () => ownerActor,
@@ -1570,15 +1566,29 @@ export async function startDaemon(config: RunnerConfig): Promise<void> {
     if (userId === ownerUserId) {
       throw new Error('The owner of this runner already has everything.');
     }
+    applyLevel(ownerUserId, spaceSlug, userId, level, ctx);
+  };
+
+  /** The change itself, for the owner's call above and for the server's word
+   *  that a member left the board (`runner:member-removed`), whose audit line
+   *  ends in `why`. */
+  const applyLevel = (
+    owner: string,
+    spaceSlug: string,
+    userId: string,
+    level: RunnerAccessLevel,
+    ctx: ActionContext,
+    why = ''
+  ): void => {
     const before = grantedLevel(grants, spaceSlug, userId);
     if (before === level) return;
     const next = withGrant(grants, spaceSlug, userId, level);
-    writeRunnerGrants(CONFIG_DIR, ownerUserId, next);
+    writeRunnerGrants(CONFIG_DIR, owner, next);
     grants = next;
     // The server refuses a job call and a link early by this; the runner
     // still checks on its own (relayedCallRefusal, channelLevel).
     if (socket.connected) socket.emit('runner:access-state', { grants, vault: vault.members() });
-    const detail = `user ${userId} on ${boardName(spaceSlug)}: ${before} -> ${level}`;
+    const detail = `user ${userId} on ${boardName(spaceSlug)}: ${before} -> ${level}${why}`;
     const cuts = levelChangeCuts(before, level);
     // Below Shell, every AI session they started on this board stops too (a
     // shell as the runner user each). No engine yet: nothing of theirs runs.
@@ -1882,6 +1892,24 @@ export async function startDaemon(config: RunnerConfig): Promise<void> {
       .catch((err: unknown) => ack({ error: err instanceof Error ? err.message : String(err) }));
   });
 
+  // The server asks for a YouTube transcript for the owner (a research
+  // source, .specs/scrapers.md "YouTube on the runner"): fetched with this
+  // machine's yt-dlp and kept here, never sent back. Owner's runner only.
+  socket.on('runner:youtube-transcript', (raw, ack) => {
+    void (async () => {
+      try {
+        const frame = youtubeTranscriptFrameSchema.parse(raw);
+        const owner = hypervisor.owner();
+        if (owner.userId && String(frame.userId) !== owner.userId) {
+          throw new Error('A transcript is kept only on its owner’s runner.');
+        }
+        ack(await saveYoutubeTranscript(frame.videoId));
+      } catch (err) {
+        ack(ackError(err));
+      }
+    })();
+  });
+
   // The owner's connected AI app (ChatGPT, Claude...) lists this machine's
   // own skills or reads one (.specs/skills.md "Any AI app"). The server sends
   // it only to the owner's runners; a frame for anyone else is refused here.
@@ -1909,6 +1937,8 @@ export async function startDaemon(config: RunnerConfig): Promise<void> {
   // (session-hypervisor.ts). The server sends it only to the routine owner's
   // own runner; a frame for anyone else is refused here too. The session
   // counts toward the board's agent-started cap (MCP_SESSION_CAP).
+  /** The routine sessions whose run is still waited on here. */
+  const watchedRoutineSessions = new Set<string>();
   socket.on('runner:routine-due', (raw, ack) => {
     void (async () => {
       try {
@@ -1918,6 +1948,15 @@ export async function startDaemon(config: RunnerConfig): Promise<void> {
           throw new Error('A routine runs only on its owner’s runner.');
         }
         const board = knownEngine(data.spaceSlug).hypervisorBoard();
+        // The sessions its failed runs left open end now, or they would fill
+        // the cap and refuse this run and every agent's start_session.
+        for (const id of reportedRoutineSessions(
+          board.sessions(),
+          data.routineId,
+          watchedRoutineSessions
+        )) {
+          await board.end(id, { deleteBranch: false });
+        }
         const started = board.sessions().filter((s) => s.startedVia).length;
         if (started >= MCP_SESSION_CAP) {
           throw new Error(
@@ -1939,6 +1978,7 @@ export async function startDaemon(config: RunnerConfig): Promise<void> {
           detail: `Chat session ${sessionId} "${data.title}" for routine ${data.routineId} (run ${data.runId})`
         });
         ack({ ok: true, sessionId });
+        watchedRoutineSessions.add(sessionId);
         // The run stays RUNNING on the server until the session finishes;
         // then its answer goes back as the run's output. A runner that
         // restarts mid-session never reports it, and the server's sweep
@@ -1953,14 +1993,16 @@ export async function startDaemon(config: RunnerConfig): Promise<void> {
             socket.emit('runner:routine-result', { runId: data.runId, sessionId, ...result });
             // Its answer is the run's output now, so a finished run's session
             // closes instead of piling up on the board, one per day. A failed
-            // one stays open for the owner to look into.
+            // one stays open for the owner to look into, until the routine's
+            // next run.
             if (result.status === 'DONE') await board.end(sessionId, { deleteBranch: false });
           })
           .catch((err: unknown) => {
             console.error(
               `Routine ${data.routineId} (run ${data.runId}): could not report its session: ${err instanceof Error ? err.message : String(err)}`
             );
-          });
+          })
+          .finally(() => watchedRoutineSessions.delete(sessionId));
       } catch (err) {
         ack({ ok: false, error: err instanceof Error ? err.message : String(err) });
       }
@@ -2013,6 +2055,23 @@ export async function startDaemon(config: RunnerConfig): Promise<void> {
     seeBoard(spaceId, slug, name);
   });
 
+  // The server says a user is no longer a member of a board: their level
+  // there ends, as if the owner had set None. The server only takes away:
+  // the user and the board are all that is read, and a user with no level
+  // on that board changes nothing.
+  socket.on('runner:member-removed', (data: unknown) => {
+    const { userId, board } = (data ?? {}) as { userId?: unknown; board?: unknown };
+    if (!ownerUserId || typeof userId !== 'string' || typeof board !== 'string') return;
+    applyLevel(
+      ownerUserId,
+      board,
+      userId,
+      'none',
+      { actor: { userId: '', name: 'Factiii' }, via: 'api' },
+      ' (board membership ended)'
+    );
+  });
+
   socket.on('disconnect', (reason: string) => {
     console.log(`Disconnected: ${reason}. Reconnecting...`);
     serverPeer.reset();
@@ -2037,7 +2096,7 @@ export async function startDaemon(config: RunnerConfig): Promise<void> {
     }
   });
 
-  // ── Heartbeat and token refresh (.specs/runner-link.md, "Runner token") ──
+  // ── Heartbeat and token refresh (.specs/runner-token.md, "Runner token") ──
   // The heartbeat tells the server this runner's version and that it is here;
   // the server stores both on the runner's row. A server from before the event
   // ignores it. It carries the handshake's features too (runnerHello), so a
@@ -2837,12 +2896,7 @@ export async function startDaemon(config: RunnerConfig): Promise<void> {
       process.env.FACTIII_BUNDLED_RUNNER !== '1' && readUpdateSettings(CONFIG_DIR).auto,
     busy: () => {
       const work = runnerWork();
-      return (
-        nuke.running() ||
-        work.sessions > 0 ||
-        work.jobs > 0 ||
-        activity.registry.running().length > 0
-      );
+      return nuke.running() || work.sessions > 0 || work.jobs > 0;
     },
     latest: latestAvailable,
     failed: (version) => hasFailed(CONFIG_DIR, version),
@@ -3114,7 +3168,7 @@ async function handleDataChannelMessage(
 
   // The Vault is runner-wide and has its own members (shared/vault-core/access.ts), so it
   // is answered before the per-board gate: a vault member may have no board.
-  if (VAULT_ACTIONS.has(action)) {
+  if (STORE_ACTIONS.has(action)) {
     try {
       const result = await vault.handle(action, payload, scope);
       sendResult({ type: 'result', requestId, result });
@@ -3471,7 +3525,8 @@ async function handleDataChannelMessage(
       sendResult({
         type: 'result',
         requestId,
-        result: access.state(scope, msg.spaceSlug)
+        // The Shell picker's copy follows the ops user (.specs/ops-user.md).
+        result: { ...access.state(scope, msg.spaceSlug), opsUser: opsEnabled() }
       });
     } catch (err) {
       sendResult({
@@ -3484,18 +3539,18 @@ async function handleDataChannelMessage(
   }
 
   // The owner's vault backups are runner-wide too, and belong to no board
-  // (vaultBackupStore.ts): they come with an empty board, on which only the
+  // (authenticatorBackupStore.ts): they come with an empty board, on which only the
   // owner has a level. OWNER_ONLY_ACTIONS already turned a member away above,
   // whatever their level; the role is checked again here so this branch never
   // depends on that list staying complete.
-  if (VAULT_BACKUP_ACTIONS.has(action)) {
+  if (AUTHENTICATOR_BACKUP_ACTIONS.has(action)) {
     try {
       if (scope.role !== 'owner') {
         throw new Error(
           'Only the owner of this runner can reach its vault backups.'
         );
       }
-      const result = runVaultBackupAction(vaultBackups, action, payload);
+      const result = runAuthenticatorBackupAction(authenticatorBackups, action, payload);
       // One line per package, not per chunk: a full-size one is over a
       // thousand writes.
       if (action === 'vaultBackupWrite') {

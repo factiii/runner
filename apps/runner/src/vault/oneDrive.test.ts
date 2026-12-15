@@ -178,7 +178,7 @@ beforeEach(async () => {
     now: () => clock
   });
   ingest = new VaultIngest(db, store, new FakeEmbedder(), oneDrive);
-  vault = new RunnerVault(db, store, '1', () => {}, ingest, null, null, null, {
+  vault = new RunnerVault(db, store, '1', () => {}, ingest, null, null, {
     storeName: 'runner',
     oneDrive
   });

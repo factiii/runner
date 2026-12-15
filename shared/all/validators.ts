@@ -99,7 +99,7 @@ export const passwordRegisterSchema = baseRegisterSchema.extend({
 });
 
 // The emailed code that proves the inbox before a password is set or changed
-// from Oakbox's Account screen (.specs/oakbox-email-login.md → Password). The
+// from Oakbox's Account screen (.specs/email-login.md → Password). The
 // server adds the password field from @factiii/auth's own `resetPasswordSchema`,
 // so the password rules stay the package's.
 export const passwordCodeSchema = z.object({
@@ -140,6 +140,10 @@ export const factiiiTagScopeSchema = z.enum([
   'MODERATORS',
   'OWNERS'
 ]);
+
+// An IANA zone a client sends so the server cuts local days its way
+// (factiiis.factiiiGoals totals, .specs/calories.md).
+export const timeZoneSchema = z.string().min(1).max(64);
 
 export const contactFormSchema = z
   .object({
@@ -190,7 +194,7 @@ export const getUploadUrlsSchema = z
     // The camera factiii this image was captured through, or null. Presence is
     // the watermark signal: the server derives UploadVariant.watermarked from
     // it and rejects a factiii that does not carry the CAMERA requirement.
-    // See .specs/watermarking.md.
+    // See .specs/upload-variants.md.
     cameraFactiiiId: z.number().int().positive().nullable(),
     rawSha256: z
       .string()
@@ -285,6 +289,13 @@ export const vaultDropTranscriptSchema = z.object({
   transcript: mediaTranscriptSchema
 });
 
+// A note an assistant adds to the owner's Factiii files over MCP
+// (onedriveEmbed.addNote, `add_note`).
+export const vaultNoteSchema = z.object({
+  title: z.string().trim().min(1).max(200),
+  text: z.string().trim().min(1).max(100_000)
+});
+
 export const finalizeUploadSchema = z.object({
   uploadId: z.string(),
   // Same value the client sent to getUploadUrls. The server re-checks the
@@ -344,7 +355,7 @@ export const completeRecordingUploadSchema = z.object({
   height: z.number().int().positive().max(25000).optional()
 });
 
-// A screen recording kept on the owner's runner (.specs/screen-recording.md
+// A screen recording kept on the owner's runner (.specs/screen-recording-places.md
 // → Where a recording is stored): the file is already in that store, sent
 // over the direct link; the server keeps a reference and a small poster frame
 // on Factiii. `fileId` is the file's id in the runner's store.
@@ -797,7 +808,6 @@ export const postFeedInputSchema = z.discriminatedUnion('source', [
   z.object({
     source: z.literal('space'),
     spaceSlug: z.string(),
-    spaceRenderType: z.enum(['USER_FACING', 'SPACE_FACING', 'BOTH']).optional(),
     ...baseSchema
   }),
   z.object({
@@ -817,7 +827,6 @@ export const postFeedInputSchema = z.discriminatedUnion('source', [
   z.object({
     source: z.literal('search'),
     query: z.string().optional(),
-    spaceRenderType: z.enum(['USER_FACING', 'SPACE_FACING', 'BOTH']).optional(),
     userIds: z.number().array().optional(),
     spaceIds: z.number().array().optional(),
     ...baseSchema

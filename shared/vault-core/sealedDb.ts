@@ -18,8 +18,7 @@ import { atomicWrite, BLOB_KIND, openBlob, sealBlob } from './crypto';
 // FLUSH_MAX_MS after the first unflushed one, and always on close (which the
 // lock and the daemon's shutdown call). A flush asks Postgres for its WAL
 // position first and writes nothing when nothing changed since the last one,
-// so reads cost no dump. A flush waits while the driver holds an interactive
-// transaction open, so no dump holds half of one; each dump is written
+// so reads cost no dump. Each dump is written
 // atomically (temp, fsync, rename), so a crash leaves the last whole one.
 //
 // What a crash loses: the writes since the last flush, at most FLUSH_MAX_MS
@@ -38,23 +37,22 @@ export type DbStatement = {
 };
 
 /** What this file needs of a database: the runner's `VaultDb`
- *  (apps/runner/src/vault/db.ts), with its driver calls as `Op`. */
-export type SealableDb<Op extends { op: string }> = {
+ *  (apps/runner/src/vault/db.ts). */
+export type SealableDb = {
   query<T>(sql: string, params?: unknown[]): Promise<T[]>;
   /** Every statement in one transaction: all or none. */
   batch(statements: DbStatement[]): Promise<unknown[][]>;
-  /** A driver call; `begin`, `commit` and `rollback` are counted, so no dump
-   *  holds half a transaction, and `rss` answers the process's memory. */
-  driver(op: Op | { op: 'rss' }): Promise<unknown>;
+  /** The database process's resident memory, in bytes. */
+  rss(): Promise<number>;
   close(): Promise<void>;
   alive(): boolean;
   /** The data folder as a gzip tarball, which this file encrypts. */
   dump(): Promise<Uint8Array>;
 };
 
-export type SealedVaultDbOptions<Op extends { op: string }> = {
+export type SealedVaultDbOptions = {
   /** A new in-memory database from this dump, or an empty one for null. */
-  open: (load: Uint8Array | null) => Promise<SealableDb<Op>>;
+  open: (load: Uint8Array | null) => Promise<SealableDb>;
   /** The encrypted dump's path. */
   dumpPath: string;
   /** The master key, or a throw (VAULT_LOCKED) when it is not in memory. */
@@ -69,7 +67,7 @@ export type SealedVaultDbOptions<Op extends { op: string }> = {
   maxMs?: number;
 };
 
-export type SealedVaultDb<Op extends { op: string }> = SealableDb<Op> & {
+export type SealedVaultDb = SealableDb & {
   /** Write the dump now if anything changed. */
   flush(): Promise<void>;
   /** For the tests: dumps written. */
@@ -79,9 +77,9 @@ export type SealedVaultDb<Op extends { op: string }> = SealableDb<Op> & {
 const LSN_SQL = 'SELECT pg_current_wal_insert_lsn()::text AS "lsn"';
 const MB = 1024 * 1024;
 
-export async function openSealedVaultDb<Op extends { op: string }>(
-  options: SealedVaultDbOptions<Op>
-): Promise<SealedVaultDb<Op>> {
+export async function openSealedVaultDb(
+  options: SealedVaultDbOptions
+): Promise<SealedVaultDb> {
   const { dumpPath, key, what = 'Vault', log = (line) => console.log(`[vault] ${line}`) } = options;
   const quietMs = options.quietMs ?? FLUSH_QUIET_MS;
   const maxMs = options.maxMs ?? FLUSH_MAX_MS;
@@ -96,7 +94,6 @@ export async function openSealedVaultDb<Op extends { op: string }>(
   const lsn = async () => (await inner.query<{ lsn: string }>(LSN_SQL))[0]?.lsn ?? '';
   // A new database has its migrations to keep: the first flush writes it.
   let flushedLsn = loadedBytes > 0 ? await lsn() : '';
-  let openTx = 0;
   let quietTimer: NodeJS.Timeout | null = null;
   let maxTimer: NodeJS.Timeout | null = null;
   let flushing: Promise<void> = Promise.resolve();
@@ -104,7 +101,7 @@ export async function openSealedVaultDb<Op extends { op: string }>(
   let closed = false;
 
   // Memory, measured (the spec's note to revisit if heavy).
-  const rss = (await inner.driver({ op: 'rss' }).catch(() => 0)) as number;
+  const rss = await inner.rss().catch(() => 0);
   log(
     `${what} ${what === 'Vault' ? 'unlocked' : 'opened'}: ${(loadedBytes / MB).toFixed(1)} MB database in memory, its process ${(rss / MB).toFixed(0)} MB resident.`
   );
@@ -133,14 +130,7 @@ export async function openSealedVaultDb<Op extends { op: string }>(
 
   const flush = (checkpoint = false): Promise<void> => {
     clearTimers();
-    flushing = flushing.then(async () => {
-      if (openTx > 0) {
-        // Not under an open transaction: try again once it is quiet.
-        schedule();
-        return;
-      }
-      await writeDump(checkpoint);
-    });
+    flushing = flushing.then(() => writeDump(checkpoint));
     // One failed flush does not stop the next.
     const current = flushing;
     flushing = flushing.catch((err: unknown) => {
@@ -172,18 +162,7 @@ export async function openSealedVaultDb<Op extends { op: string }>(
   return {
     query: (sql, params) => after(inner.query(sql, params)),
     batch: (statements) => after(inner.batch(statements)),
-    driver: (op) =>
-      after(
-        (async () => {
-          try {
-            const value = await inner.driver(op);
-            if (op.op === 'begin') openTx += 1;
-            return value;
-          } finally {
-            if (op.op === 'commit' || op.op === 'rollback') openTx = Math.max(0, openTx - 1);
-          }
-        })()
-      ),
+    rss: () => inner.rss(),
     dump: () => inner.dump(),
     alive: () => inner.alive(),
     flush: () => flush(),
@@ -194,7 +173,6 @@ export async function openSealedVaultDb<Op extends { op: string }>(
       // The last dump is the one that counts: a failure keeps the process,
       // so nothing in memory is lost to a failed lock.
       await flushing;
-      openTx = 0;
       await writeDump(true);
       await inner.close();
     }

@@ -28,7 +28,7 @@ import {
 // When the runner asks for a new pair of tokens, what answer it accepts, what
 // it stores, when it tells the server the refresh token is saved, and that the
 // refresh token stays out of everything a session can see (.specs/
-// runner-link.md, "Runner token"). The server signs the real thing; here a
+// runner-token.md, "Runner token"). The server signs the real thing; here a
 // token only needs a readable payload.
 
 const DAY = 24 * 60 * 60 * 1000;

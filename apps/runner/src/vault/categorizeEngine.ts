@@ -5,6 +5,7 @@ import path from 'node:path';
 import { assertAgentSignedIn, spawnAgent } from '@shared/all/helpers/board-agent-core/agent';
 import { hostTarget } from '@shared/all/helpers/board-agent-core/exec';
 import type { AgentProvider } from '@shared/all/helpers/board-agent-core/providers';
+import { ollamaNumCtx } from '@shared/all/helpers/localAiModels';
 
 import { localAiMachine } from '../machine';
 import { CONFIG_DIR } from '../paths';
@@ -17,12 +18,11 @@ import type { CategorizeEngines } from './categorize';
 // offers (askEngines.ts), each asked one tagging question with no tools. The
 // file's text is in the prompt, so the model needs nothing else.
 
-/** A local model's window for one tagging call: the rule list and a piece of
- *  the file (categorize.ts BUDGET) with room for the answer. Ollama's default
- *  is smaller and cuts the prompt silently. */
-const OLLAMA_CONTEXT_TOKENS = 8192;
-
-/** One question to Ollama, answered as JSON (`format`), whole. */
+/** One question to Ollama, answered as JSON (`format`), whole. Its window is
+ *  the model's `num_ctx` (ollamaNumCtx, at least 8K: the rule list and a
+ *  piece of the file, categorize.ts BUDGET, with room for the answer), the
+ *  same as Ask's, so Ollama does not reload the model between them. Ollama's
+ *  default is smaller and cuts the prompt silently. */
 async function ollamaJson(
   baseUrl: string,
   model: string,
@@ -42,7 +42,7 @@ async function ollamaJson(
       ],
       stream: false,
       format: 'json',
-      options: { num_ctx: OLLAMA_CONTEXT_TOKENS, temperature: 0 }
+      options: { num_ctx: ollamaNumCtx(model), temperature: 0 }
     }),
     signal
   });

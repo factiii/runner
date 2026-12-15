@@ -29,9 +29,8 @@ import {
   tmuxPanePaths
 } from '../board-agent-core/tmux';
 
-// Space-session helpers shared by both mode engines (claude pipeline +
-// terminal) and the orchestrator. State is mirrored to the space's redis so a
-// runner restart can rehydrate it.
+// Space-session helpers shared by the terminal engine and the orchestrator.
+// State is mirrored to the space's redis so a runner restart can rehydrate it.
 
 /** What a teardown needs: a live session, or the card record standing in for
  *  one the engine no longer holds in memory. */
@@ -45,9 +44,8 @@ export function isWorktreeSession(
   return isWorktreePath(target, s.workspacePath);
 }
 
-/** A session as a durable CardRecord. `prompt` is claude-only (empty for bare);
- *  `pendingQuestion` rides along from the session. */
-function sessionToRecord(s: BaseSession, prompt = ''): CardRecord {
+/** A session as a durable CardRecord. */
+function sessionToRecord(s: BaseSession): CardRecord {
   return {
     postId: s.postId,
     taskId: s.taskId,
@@ -63,7 +61,7 @@ function sessionToRecord(s: BaseSession, prompt = ''): CardRecord {
     taskTitle: s.taskTitle,
     targetBranch: s.targetBranch,
     startedAt: s.startedAt,
-    prompt,
+    prompt: '',
     pendingQuestion: s.pendingQuestion
   };
 }
@@ -72,11 +70,10 @@ function sessionToRecord(s: BaseSession, prompt = ''): CardRecord {
  *  the run. */
 export async function putSessionCard(
   s: BaseSession,
-  target: ExecTarget,
-  prompt = ''
+  target: ExecTarget
 ): Promise<void> {
   try {
-    await putCard(target, sessionToRecord(s, prompt));
+    await putCard(target, sessionToRecord(s));
   } catch {
     // best-effort bookkeeping
   }

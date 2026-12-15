@@ -20,11 +20,9 @@ import {
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'vault-core-sealed-db-'));
 after(() => fs.rmSync(tmp, { recursive: true, force: true }));
 
-type FakeOp = { op: 'begin' } | { op: 'commit'; tx: number } | { op: 'rss' };
-
 /** A database of text rows: a write moves its WAL position, a read does not,
  *  and its dump is the rows as JSON. */
-function fakeDb(load: Uint8Array | null): SealableDb<FakeOp> {
+function fakeDb(load: Uint8Array | null): SealableDb {
   const rows: string[] = load
     ? (JSON.parse(Buffer.from(load).toString('utf-8')) as string[])
     : [];
@@ -43,7 +41,7 @@ function fakeDb(load: Uint8Array | null): SealableDb<FakeOp> {
       run(sql, params) as T[],
     batch: async (statements: DbStatement[]) =>
       statements.map((s) => run(s.sql, s.params)),
-    driver: async (op) => (op.op === 'rss' ? 0 : null),
+    rss: async () => 0,
     close: async () => {
       open = false;
     },
@@ -60,7 +58,7 @@ const waitFor = async (done: () => boolean) => {
 describe('the sealed database (vault-core)', () => {
   const vk = newMasterKey();
   const open = (dumpPath: string, key: () => Buffer = () => vk) =>
-    openSealedVaultDb<FakeOp>({
+    openSealedVaultDb({
       open: async (load) => fakeDb(load),
       dumpPath,
       key,
@@ -95,18 +93,6 @@ describe('the sealed database (vault-core)', () => {
       ['SEALED-DB-MARKER', 'second']
     );
     await again.close();
-  });
-
-  it('writes no dump while a transaction is open', async () => {
-    const db = await open(path.join(tmp, 'b.sealed'));
-    await db.driver({ op: 'begin' });
-    await db.query('INSERT', ['inside']);
-    await db.flush();
-    assert.equal(db.flushes(), 0);
-    await db.driver({ op: 'commit', tx: 1 });
-    await db.flush();
-    assert.equal(db.flushes(), 1);
-    await db.close();
   });
 
   it('does not open with another key, nor while locked', async () => {

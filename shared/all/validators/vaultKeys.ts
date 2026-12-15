@@ -4,7 +4,7 @@ import { z } from 'zod';
 // device sends its runner to set encryption up, unlock, lock and change the
 // Vault key. Checked on the runner before any key is touched, and used by
 // the client to build the same payloads. Every one of these is a vault
-// action: refused on the relay (RELAY_VAULT_REFUSAL), owner only.
+// action: refused on the relay (RELAY_STORE_REFUSAL), owner only.
 
 /** The runner's answer to any Vault action while the Vault is locked: one
  *  string the app matches (`isVaultLocked`), and the result's `code`. */
@@ -94,8 +94,9 @@ export const vaultSnapshotStoreSchema = z.object({
 });
 
 export const vaultSnapshotsSchema = vaultSnapshotStoreSchema.extend({
-  /** Runner only: also answer its key, for the owner's device to keep
-   *  (a backup never carries it). */
+  /** Also answer what the owner's device keeps (a backup never carries
+   *  it): Runner's key, or the Vault's key file (`keys.json`, its master
+   *  key locked under the Vault key). */
   withKey: z.boolean().optional()
 });
 
@@ -109,7 +110,11 @@ export const vaultSnapshotRestoreSchema = vaultSnapshotStoreSchema.extend({
   name: z.string().regex(/^(vault|runner-cloud)-\d{8}T\d{6}Z$/),
   /** The key of the store the backup came from, from the owner's device:
    *  needed only when that is not this runner's store (a new computer). */
-  key: z.string().trim().min(1).max(100).optional()
+  key: z.string().trim().min(1).max(100).optional(),
+  /** The Vault only, with `key` its old Vault key: the old Vault's key file
+   *  as the owner's device kept it (.specs/vault.md "Recovery after a lost
+   *  disk"). */
+  keyFile: z.string().max(4096).optional()
 });
 
 /** The Vault key's canonical characters, or null when it cannot be one:

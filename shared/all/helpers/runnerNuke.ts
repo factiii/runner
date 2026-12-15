@@ -5,7 +5,7 @@ import type {
 } from '../domains/electron';
 import { RELAY_NUKE_REFUSAL } from './board-agent-core/runner-access';
 
-// Nuke a runner (.specs/runner-setup.md "Nuke a runner"): the phrase, who may
+// Nuke a runner (.specs/runner-lifecycle.md "Nuke a runner"): the phrase, who may
 // ask, and the words every surface shows. Shared by the runner (which
 // decides), the CLI, and web, mobile and desktop (which only ask).
 

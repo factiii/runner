@@ -1,19 +1,30 @@
 // The commands a session's chat box takes, the same for Claude Code, Codex
 // and Grok: /resume, /clear, /model, /compact and Stop. Each is mapped to what
 // the session's CLI accepts (the runner does that, chatRun.ts and
-// codexPane.ts); one a CLI has no way to take is shown disabled, with why.
+// codexPane.ts). Every CLI takes all of them (/model for Codex and Grok since
+// Jon 2026-12-13).
 //
 // No node imports: web and mobile read this table too.
 
 import type { AgentProvider } from '../../domains/electron';
+import {
+  CODEX_ASK_MODELS,
+  GROK_ASK_MODELS
+} from '../../validators/oakboxBackend';
 
-export type ChatCommand = 'resume' | 'clear' | 'model' | 'compact' | 'interrupt';
+export type ChatCommand =
+  | 'resume'
+  | 'clear'
+  | 'model'
+  | 'compact'
+  | 'interrupt';
 
 /** The ones the runner runs (bareChatCommand). /resume opens the map of past
  *  conversations instead, and Stop is bareChatInterrupt. */
-export type RunnerChatCommand = Extract<ChatCommand, 'clear' | 'model' | 'compact'>;
-
-type CommandSupport = { ok: true } | { ok: false; reason: string };
+export type RunnerChatCommand = Extract<
+  ChatCommand,
+  'clear' | 'model' | 'compact'
+>;
 
 /** What the chat calls the session's agent: "Ask Codex…", "Message Claude…". */
 export const CHAT_AGENT_NAME: Record<AgentProvider, string> = {
@@ -45,28 +56,19 @@ export const CHAT_COMMANDS: {
   { command: 'interrupt', label: 'Stop', hint: 'Stop the running turn (Esc)' }
 ];
 
-/** What `/model` offers for Claude: the CLI's own aliases, so they follow
- *  whatever model each currently names. `default` drops the choice. */
-export const CLAUDE_MODELS = ['default', 'opus', 'sonnet', 'haiku'] as const;
+/** What `/model` offers for each CLI: Claude's own aliases, so they follow
+ *  whatever model each currently names, and Codex's and Grok's from the
+ *  lists Ask picks from (validators/oakboxBackend.ts). `default` drops the
+ *  choice. */
+export const CHAT_MODELS: Record<AgentProvider, readonly string[]> = {
+  claude: ['default', 'opus', 'sonnet', 'haiku'],
+  codex: ['default', ...CODEX_ASK_MODELS],
+  grok: ['default', ...GROK_ASK_MODELS]
+};
 
 /** A model name as the CLIs take one (`opus`, `claude-opus-4-1`,
  *  `sonnet[1m]`). Validated, not quoted: it is typed into a terminal. */
 export const MODEL_RE = /^[A-Za-z0-9._[\]-]{1,64}$/;
-
-/** Whether `provider`'s CLI can take `command` from the chat. */
-export function commandSupport(
-  provider: AgentProvider,
-  command: ChatCommand
-): CommandSupport {
-  // The /model choices are Claude's (CLAUDE_MODELS).
-  if (provider !== 'claude' && command === 'model') {
-    return {
-      ok: false,
-      reason: `${CHAT_AGENT_NAME[provider]} picks its model on its own screen: open the terminal and type /model there.`
-    };
-  }
-  return { ok: true };
-}
 
 /** A shared command typed in the chat box (`/clear`, `/model opus`), or null
  *  for anything else, which goes to the agent as typed (`/cost`, a prompt).
@@ -74,9 +76,10 @@ export function commandSupport(
 export function parseChatCommand(
   text: string
 ): { command: ChatCommand; arg: string } | null {
-  const match = /^\/(resume|clear|new|model|compact|stop|interrupt)(?:\s+([\s\S]*))?$/i.exec(
-    text.trim()
-  );
+  const match =
+    /^\/(resume|clear|new|model|compact|stop|interrupt)(?:\s+([\s\S]*))?$/i.exec(
+      text.trim()
+    );
   if (!match) return null;
   const word = match[1]!.toLowerCase();
   const arg = (match[2] ?? '').trim();

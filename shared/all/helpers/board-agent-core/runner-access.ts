@@ -297,7 +297,7 @@ export const OWNER_ONLY_ACTIONS: ReadonlySet<BoardAgentAction> =
     'secretFileEnvKeys',
     'secretFileEnvSet',
     'secretFileEnvUnset',
-    // The owner's phone vault, held runner-wide (.specs/mobile-vault.md "Runner backup").
+    // The owner's phone vault, held runner-wide (.specs/authenticator.md "Runner backup").
     // It belongs to no board, so no board's members may write, list, read or
     // delete one, whatever their level. The relay may carry it: it is the same
     // package the cloud backup already uploads (ciphertext plus the
@@ -326,19 +326,19 @@ export const OWNER_ONLY_ACTIONS: ReadonlySet<BoardAgentAction> =
     // token; a pasted one is refused on the relay (relaySecretsRefusal).
     'gitConnections',
     'gitConnectionAct',
-    // Categorize on the runner (VAULT_ACTIONS): its run spends the owner's
+    // Categorize on the runner (STORE_ACTIONS): its run spends the owner's
     // machine and, with Claude or Codex, their sign-in. The Vault refuses a
     // member too (shared/vault-core/access.ts).
     'vaultCategorizeStatus',
     'vaultCategorizeStart',
     'vaultCategorizeCancel',
     // A runner file's page and the notes kept from runner Ask answers
-    // (VAULT_ACTIONS): the owner's reading of their own Vault. The Vault
+    // (STORE_ACTIONS): the owner's reading of their own Vault. The Vault
     // refuses a member too (shared/vault-core/access.ts).
     'vaultFilePost',
     'vaultNotes',
     'vaultNoteDelete',
-    // A device's viewing data in the owner's Vault (VAULT_ACTIONS,
+    // A device's viewing data in the owner's Vault (STORE_ACTIONS,
     // .specs/analytics.md): the owner's own, from their own devices.
     'engagementPush',
     'engagementQuery',
@@ -347,24 +347,24 @@ export const OWNER_ONLY_ACTIONS: ReadonlySet<BoardAgentAction> =
     // owner's browsers, extensions and login items, so it is theirs alone.
     'machineScan',
     // Move to…: files from one of the runner's stores to the other
-    // (VAULT_ACTIONS), which decides what AI may read them.
+    // (STORE_ACTIONS), which decides what AI may read them.
     'vaultMove',
-    // A long recording cut or moved where it is (VAULT_ACTIONS): the
+    // A long recording cut or moved where it is (STORE_ACTIONS): the
     // owner's own takes.
     'recordingCopy',
     'recordingCopyStatus',
     'recordingCompose',
-    // Rename and move inside one store (VAULT_ACTIONS): Files on the
+    // Rename and move inside one store (STORE_ACTIONS): Files on the
     // Runners page, the owner's alone.
     'vaultRename',
-    // A folder chat's file changes and a store's audit log (VAULT_ACTIONS):
+    // A folder chat's file changes and a store's audit log (STORE_ACTIONS):
     // only the owner approves, undoes, reads or clears.
     'vaultAskChange',
     'vaultAudit',
-    // OneDrive on the runner (VAULT_ACTIONS): the owner's Microsoft sign-in
+    // OneDrive on the runner (STORE_ACTIONS): the owner's Microsoft sign-in
     // and which of their folders Runner reads.
     'vaultOneDrive',
-    // The Vault's key (VAULT_ACTIONS, .specs/vault.md "Encryption and the
+    // The Vault's key (STORE_ACTIONS, .specs/vault.md "Encryption and the
     // Vault key"): the owner's alone.
     'vaultKeyStatus',
     'vaultKeySetupStart',
@@ -385,13 +385,9 @@ export const OWNER_ONLY_ACTIONS: ReadonlySet<BoardAgentAction> =
  *  these before any board, for the owner, and in Runner for the
  *  members the owner let in (never in the Vault), and never on a relayed
  *  link: vault files travel device to runner only. */
-export const VAULT_ACTIONS: ReadonlySet<BoardAgentAction> =
+export const STORE_ACTIONS: ReadonlySet<BoardAgentAction> =
   new Set<BoardAgentAction>([
     'vaultStatus',
-    // The shared vault router (.specs/vault-router.md → Transports): its
-    // procedures, one action, the same members and the same refusal.
-    'vaultRpc',
-    // The same four as vaultRpc's, which is what every client calls today.
     'vaultFiles',
     'vaultSearch',
     'vaultUploadStart',
@@ -671,7 +667,7 @@ export const RELAY_REFUSES_SECRETS = 'RELAY_REFUSES_SECRETS';
 
 export const RELAY_SECRETS_REFUSAL = `${RELAY_REFUSES_SECRETS}: this link is relayed through Factiii’s server, which could read what it carries. A password or a secret value only travels on a direct WebRTC link. Jobs, terminals and reads still work here.`;
 
-export const RELAY_VAULT_REFUSAL = `${RELAY_REFUSES_SECRETS}: this link is relayed through Factiii’s server, which could read what it carries. Vault files only travel on a direct link to your runner.`;
+export const RELAY_STORE_REFUSAL = `${RELAY_REFUSES_SECRETS}: this link is relayed through Factiii’s server, which could read what it carries. Vault files only travel on a direct link to your runner.`;
 
 export const RELAY_MAIL_REFUSAL = `${RELAY_REFUSES_SECRETS}: this link is relayed through Factiii’s server. Messages for a Vault only travel on a direct link to its runner.`;
 
@@ -738,7 +734,7 @@ export function relaySecretsRefusal(
 ): string | null {
   if (transport !== 'socket') return null;
   if (RELAY_REFUSED_ACTIONS.has(action)) return RELAY_SECRETS_REFUSAL;
-  if (VAULT_ACTIONS.has(action)) return RELAY_VAULT_REFUSAL;
+  if (STORE_ACTIONS.has(action)) return RELAY_STORE_REFUSAL;
   if (MAIL_ACTIONS.has(action)) return RELAY_MAIL_REFUSAL;
   if (LOCAL_AI_ACTIONS.has(action)) return RELAY_LOCAL_AI_REFUSAL;
   if (RUNNER_AI_ACTIONS.has(action)) return RELAY_AI_PROMPT_REFUSAL;

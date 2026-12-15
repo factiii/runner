@@ -7,7 +7,7 @@ import type {
   RunnerUpdateResult
 } from '@shared/all/domains/runnerAutoUpdate';
 
-// Self-update you can trust (.specs/runner-setup.md "Install and update"): on by
+// Self-update you can trust (.specs/runner-update.md "Install and update"): on by
 // default, a copy to go back to before anything is replaced, and a rollback
 // when the new version fails to start.
 //
@@ -36,7 +36,7 @@ export const HEALTHY_AFTER_MS = 2 * 60_000;
 
 /** Files a rollback never puts back: `config.json` holds the runner token,
  *  which the new version may already have rotated (an old refresh token
- *  sent again ends the pairing, .specs/runner-link.md "Reuse"). */
+ *  sent again ends the pairing, .specs/runner-token.md "Reuse"). */
 const NEVER_RESTORED = new Set(['config.json']);
 
 /** Files never copied into `updates/previous/`: those a rollback does not put

@@ -20,6 +20,7 @@ import {
 } from '@shared/all/validators';
 
 import { personOf } from '../runnerConnections';
+import { ollamaSpeeds } from '../vault/askEngines';
 import {
   ACTIVITY_REFUSAL,
   ACTIVITY_SETTINGS_REFUSAL,
@@ -42,7 +43,6 @@ const ENDED_PHASES = new Set(['complete', 'done', 'error']);
 /** A terminal's phases: `bare-active` while it is open, `bare-review` once
  *  its changes wait for review. */
 const TERMINAL_PHASES = new Set(['bare-active', 'bare-review']);
-const STOPPED_FROM_ACTIVITY = "Stopped from the runner's Activity.";
 const OLLAMA_PS_TIMEOUT_MS = 2_000;
 const MB = 1024 * 1024;
 
@@ -52,7 +52,7 @@ export type ActivityBoard = {
   sessionStarter(postId: string): SessionStarter | undefined;
   /** The runner that started it through the server's relay, if one did. */
   sessionStartedByRunner?(postId: string): string | undefined;
-  stopSession(postId: string, reason: string): Promise<boolean>;
+  stopSession(postId: string): Promise<boolean>;
 };
 
 export type ActivityDeps = {
@@ -140,7 +140,7 @@ export function createActivityHost(deps: ActivityDeps): ActivityHost {
               : undefined,
           stop: async () => {
             stoppedSessions.add(key);
-            await board.stopSession(postId, STOPPED_FROM_ACTIVITY);
+            await board.stopSession(postId);
           }
         });
       }
@@ -250,8 +250,8 @@ export function createActivityHost(deps: ActivityDeps): ActivityHost {
 }
 
 /** The runner's one `ollama serve` (.specs/runner.md "Activity"): up or
- *  down, and what it has loaded with its memory (`/api/ps`). Null when
- *  Ollama is not on the machine. */
+ *  down, and what it has loaded with its memory (`/api/ps`) and its last
+ *  answer's speed (ollamaSpeeds). Null when Ollama is not on the machine. */
 export async function readOllamaService(
   baseUrl: string,
   installed: () => Promise<boolean>,
@@ -262,11 +262,17 @@ export async function readOllamaService(
     const res = await fetchImpl(`${baseUrl}/api/ps`, { signal: AbortSignal.timeout(OLLAMA_PS_TIMEOUT_MS) });
     if (!res.ok) return { running: false, models: [] };
     const body = (await res.json()) as { models?: { name?: unknown; size?: unknown }[] };
-    const models = (body.models ?? []).flatMap((m) =>
-      typeof m.name === 'string'
-        ? [{ name: m.name, memoryMb: typeof m.size === 'number' ? Math.round(m.size / MB) : 0 }]
-        : []
-    );
+    const models = (body.models ?? []).flatMap((m) => {
+      if (typeof m.name !== 'string') return [];
+      const speed = ollamaSpeeds.get(m.name);
+      return [
+        {
+          name: m.name,
+          memoryMb: typeof m.size === 'number' ? Math.round(m.size / MB) : 0,
+          ...(speed ? { tokensPerSecond: Math.round(speed) } : {})
+        }
+      ];
+    });
     return { running: true, models };
   } catch {
     return { running: false, models: [] };

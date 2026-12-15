@@ -4,8 +4,7 @@
 // runs it — one file holding both would be an import cycle.
 
 import type { AgentProvider } from '../../domains/electron';
-import { shellQuote } from '../board-agent-core/codex-permissions';
-import { CLAUDE_SECRETS_RULES } from '../board-agent-core/secrets-permission';
+import { CLIS, type LaunchInput } from '../board-agent-core/clis';
 
 // Colored prompt. `--norc -i` keeps a system/user .bashrc from clobbering our
 // PS1. Runs once per session; later attaches reuse the same bash.
@@ -37,50 +36,21 @@ function cardBriefPrompt(postId: string): string {
   return `You are working on a Factiii board card. Its postId is ${postId}. Pass that postId to the factiii-board MCP: get_card to read the card, then card_comments for its discussion. Then start working on it.`;
 }
 
-// `auto`: claude's classifier decides, matching the headless pipeline; the user
-// is here to answer escalations.
-export const CLAUDE_PERMISSION_MODE = `--permission-mode auto`;
-
-/** What a session's Claude launches with, by the role of the person holding
- *  it. The runner's owner takes other sessions' SendMessage; a member's session
- *  refuses it and cannot send it, so what crosses between people goes through
- *  message_session, which checks holders. Variadic --disallowedTools comes
- *  before the next flag so it never swallows a prompt. This prevents mix-ups;
- *  every session runs as one OS user, so it is not a security boundary. */
-export const claudeHolderFlags = (role: 'owner' | 'member'): string =>
-  role === 'member'
-    ? `--settings '{"crossSessionInbound":"refuse"}' --disallowedTools SendMessage`
-    : `--settings '{"crossSessionInbound":"accept"}'`;
+/** An owner's session on a board left at standard access. */
+const OWNER_LAUNCH: LaunchInput = { access: 'standard', holderRole: 'owner' };
 
 // First turn when resuming into the terminal: the board UI ran the agent under
 // openui-lang, and this is a plain shell.
 const RESUME_SEED =
   'You are now in an interactive terminal, not the board UI. Respond in plain text and use your normal tools; do not use openui-lang or component schemas anymore.';
 
-/** What a session's Grok launches with. `--trust` trusts the folder (grok's
- *  own store, ~/.grok/trusted_folders.toml), without which an interactive
- *  Grok holds back the factiii plugin's hooks; claude's secrets allow rules,
- *  which Grok reads in the same syntax, as flags: Grok has no settings file
- *  the runner writes. Grok takes claude's --permission-mode, but not its
- *  --settings (grok 2.0.13). */
-const GROK_FLAGS = [
-  '--trust',
-  ...CLAUDE_SECRETS_RULES.map((rule) => `--allow ${shellQuote(rule)}`),
-  CLAUDE_PERMISSION_MODE
-].join(' ');
-
 /** A NEW agent with nothing to resume and no card: what a board whose
  *  default is that CLI starts in a new terminal. */
 export function newAgentCommand(
   provider: AgentProvider,
-  codexFlags: string[] = [],
-  claudeFlags = claudeHolderFlags('owner')
+  launch: LaunchInput
 ): string {
-  if (provider === 'codex') {
-    return ['codex', ...codexFlags.map(shellQuote)].join(' ');
-  }
-  if (provider === 'grok') return `grok ${GROK_FLAGS}`;
-  return `claude ${claudeFlags} ${CLAUDE_PERMISSION_MODE}`;
+  return CLIS[provider].launch(launch);
 }
 
 /** What tmux runs when it CREATES the session. A resume id boots into the
@@ -92,15 +62,14 @@ export function terminalInitScript(
   resumeAgentSessionId?: string,
   provider?: AgentProvider,
   cardPostId?: string,
-  codexFlags: string[] = [],
-  bootCommand?: string,
-  claudeFlags = claudeHolderFlags('owner')
+  launch: LaunchInput = OWNER_LAUNCH,
+  bootCommand?: string
 ): string {
   const prelude = terminalPrelude(cwd, binDir);
-  // The board's Codex access (codex-permissions.ts) rides in codexFlags as
-  // shell words. Read from the board's config at every launch, so a reopened
-  // or restarted tab gets the same access as the one before it.
-  const agent = newAgentCommand(provider ?? 'claude', codexFlags, claudeFlags);
+  // The board's access (codex-permissions.ts) and the holder ride in
+  // `launch`. Read from the board's config at every launch, so a reopened or
+  // restarted tab gets the same access as the one before it.
+  const agent = newAgentCommand(provider ?? 'claude', launch);
   const shell = `exec bash --norc -i`;
   if (!resumeAgentSessionId || !SAFE_SESSION_ID.test(resumeAgentSessionId)) {
     // No thread to resume. With a card to work from, open a NEW agent pointed
@@ -114,10 +83,6 @@ export function terminalInitScript(
     const prompt = cardBriefPrompt(cardPostId);
     return `${prelude}; ${agent} '${prompt}'; ${shell}`;
   }
-  // Codex resumes with a subcommand; claude and grok with --resume.
-  const resume =
-    provider === 'codex'
-      ? `${agent} resume ${resumeAgentSessionId} '${RESUME_SEED}'`
-      : `${agent} --resume ${resumeAgentSessionId} '${RESUME_SEED}'`;
-  return `${prelude}; ${resume}; ${shell}`;
+  const resume = CLIS[provider ?? 'claude'].resume(resumeAgentSessionId);
+  return `${prelude}; ${agent} ${resume} '${RESUME_SEED}'; ${shell}`;
 }

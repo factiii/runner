@@ -30,21 +30,6 @@ await build({
   sourcemap: true
 });
 
-// The shared vault router's Prisma client (src/vault/vaultRouter.ts), generated
-// from shared/vault-core/vault.prisma. Its runtime stays external: adding the
-// Vault part installs @prisma/client into the engine folder and copies this
-// file beside it (src/vault/engine.ts), so it resolves the runtime from there
-// and cli.js never carries the client.
-await build({
-  entryPoints: ['../../shared/vault-core/generated/client.ts'],
-  bundle: true,
-  platform: 'node',
-  target: 'node20',
-  outfile: 'dist/vault-client.js',
-  format: 'cjs',
-  external: ['@prisma/client', '@prisma/client/*']
-});
-
 // esbuild names each bundled module by its path, and where a package sits
 // under node_modules depends on the install: the monorepo nests a few (pngjs
 // under qrcode, commander under apps/runner) that the public mirror hoists.

@@ -4,10 +4,10 @@ import type {
   TerminalServerMessage
 } from '../../domains/electron';
 import { isCardPostId } from '../board-agent-core/boardTerminal';
+import type { LaunchInput } from '../board-agent-core/clis';
 import {
   CODEX_ACCESS_DEFAULT,
-  type CodexAccess,
-  codexPermissionArgs
+  type CodexAccess
 } from '../board-agent-core/codex-permissions';
 import {
   type ExecTarget,
@@ -33,11 +33,7 @@ import {
 import type { CardAIConfig } from '../board-agent-core/session';
 import { chunkWire } from '../wireChunk';
 import { TERMINAL_FP_OPTION, terminalDigest } from './digest';
-import {
-  claudeHolderFlags,
-  newAgentCommand,
-  terminalInitScript
-} from './initScript';
+import { newAgentCommand, terminalInitScript } from './initScript';
 
 // One shell per (data channel, sessionId), streamed back only on the
 // originating channel - never broadcast to paired devices.
@@ -109,7 +105,12 @@ export async function restartTerminalSession(opts: {
   });
   // The session's own env too, so a tab from before per-tab tokens stops
   // carrying the old space token (space-core.ts `legacyTokenLive`).
-  await setTmuxSessionEnv(target, session, SECRETS_TOKEN_ENV, env[SECRETS_TOKEN_ENV]);
+  await setTmuxSessionEnv(
+    target,
+    session,
+    SECRETS_TOKEN_ENV,
+    env[SECRETS_TOKEN_ENV]
+  );
   // The pane now runs today's build. Without this the tab reads stale forever
   // and the prompt never clears.
   await terminalDigest(target)
@@ -135,8 +136,8 @@ export class TerminalManager {
     // The card's agent cwd (its worktree). The terminal must cd here so a
     // --resume finds the CLI thread keyed by that dir.
     private getCardWorkdir: (postId: string) => string | null,
-    // The board's Codex access for this card (codex-permissions.ts), read at
-    // each launch. Absent: standard.
+    // The board's access level for this card, for whichever CLI it starts
+    // (codex-permissions.ts), read at each launch. Absent: standard.
     private getCodexAccess: (postId: string) => CodexAccess = () =>
       CODEX_ACCESS_DEFAULT,
     // The session's chat holds its Claude conversation now (chatRun.ts
@@ -152,8 +153,8 @@ export class TerminalManager {
       CardAIConfig,
       'terminalDefault' | 'terminalCommand'
     > | null = () => null,
-    // Who holds the session, for its Claude's launch flags
-    // (initScript.ts claudeHolderFlags). Absent: the owner.
+    // Who holds the session, for its CLI's member limits (clis/index.ts
+    // LaunchInput). Absent: the owner.
     private getHolderRole: (postId: string) => 'owner' | 'member' = () =>
       'owner'
   ) {}
@@ -341,16 +342,11 @@ export class TerminalManager {
     }
   ): { argv: string[]; cwd: string } {
     const cwd = this.getCardWorkdir(postId) || target.paths.workspace;
-    const bootsCodex = agent?.boot?.terminalDefault === 'codex';
-    const claudeFlags = claudeHolderFlags(this.getHolderRole(postId));
-    const codexFlags =
-      agent?.provider === 'codex' || bootsCodex
-        ? codexPermissionArgs({
-            level: this.getCodexAccess(postId),
-            interactive: true,
-            paths: target.paths
-          })
-        : [];
+    const launch: LaunchInput = {
+      access: this.getCodexAccess(postId),
+      holderRole: this.getHolderRole(postId),
+      paths: target.paths
+    };
     return {
       cwd,
       argv: [
@@ -362,15 +358,14 @@ export class TerminalManager {
           agent?.resumeAgentSessionId,
           agent?.provider,
           agent?.cardPostId,
-          codexFlags,
+          launch,
           agent?.boot
             ? (terminalBootCommand(agent.boot, {
-                claude: newAgentCommand('claude', [], claudeFlags),
-                codex: newAgentCommand('codex', codexFlags),
-                grok: newAgentCommand('grok')
+                claude: newAgentCommand('claude', launch),
+                codex: newAgentCommand('codex', launch),
+                grok: newAgentCommand('grok', launch)
               }) ?? undefined)
-            : undefined,
-          claudeFlags
+            : undefined
         )
       ]
     };

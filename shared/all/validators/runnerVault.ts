@@ -73,7 +73,7 @@ export const RUNNER_CLOUD_SEALING =
 export const RUNNER_DISK_FULL =
   'This runner does not have room on its disk for this file.';
 /** A recording's trim on the runner needs ffmpeg there
- *  (.specs/screen-recording.md → Where a recording is stored). */
+ *  (.specs/screen-recording-places.md → Where a recording is stored). */
 export const RUNNER_NO_FFMPEG =
   'This runner cannot trim a recording: ffmpeg is not installed on it.';
 
@@ -121,9 +121,7 @@ export const vaultRenameSchema = z.object({
 /** A factiii's id: a category Categorize tags a file with. */
 const factiiiId = z.number().int().positive();
 
-/** @deprecated The `vaultFiles` action, kept for one runner release: new
- *  clients call the shared router's `files` through `vaultRpc`
- *  (.specs/vault-router.md → Compatibility). */
+/** The `vaultFiles` action. */
 export const vaultFilesSchema = z.object({
   query: z.string().max(200).optional(),
   // Only the files under this folder, subfolders too (Files on the Runners
@@ -135,10 +133,7 @@ export const vaultFilesSchema = z.object({
   factiiiId: factiiiId.optional()
 });
 
-/** Oakbox's search on a runner: the cloud's file query cap and page size.
- *  @deprecated `vaultSearch`, kept for one runner release: new clients call
- *  the shared router's `search` (or `files` with `meaning`) through
- *  `vaultRpc`. */
+/** Oakbox's search on a runner: the cloud's file query cap and page size. */
 export const vaultSearchSchema = z.object({
   query: z.string().trim().min(VAULT_SEARCH_MIN_CHARS).max(200),
   folder: vaultFolderSchema.optional(),
@@ -184,7 +179,7 @@ export const vaultUploadStartSchema = z.object({
   name: vaultNameSchema,
   size: z.number().int().min(0).max(MAX_VAULT_FILE_BYTES),
   contentType: z.string().min(1).max(255),
-  // A screen recording posted to this store (.specs/screen-recording.md →
+  // A screen recording posted to this store (.specs/screen-recording-places.md →
   // Where a recording is stored): the words of the part kept, written as the
   // file's own rows so the runner embeds and searches them, and the trim the
   // runner cuts (with its ffmpeg) before the file is stored.
@@ -203,9 +198,7 @@ export const vaultWriteSchema = z.object({
   last: z.boolean().optional()
 });
 
-/** @deprecated `vaultDownload`, kept for one runner release: new clients call
- *  the shared router's `downloadUrl` through `vaultRpc`, and redeem its
- *  ticket with `vaultRead` as before. */
+/** `vaultDownload`: its ticket is redeemed with `vaultRead`. */
 export const vaultDownloadSchema = z.object({ uploadId });
 
 export const vaultReadSchema = z.object({
@@ -214,35 +207,15 @@ export const vaultReadSchema = z.object({
   length: z.number().int().min(1).max(RUNNER_VAULT_READ_CHUNK_BYTES)
 });
 
-/** @deprecated `vaultDelete`, kept for one runner release: new clients call
- *  the shared router's `deleteFiles` through `vaultRpc`. */
 export const vaultDeleteSchema = z.object({
   uploadIds: z.array(uploadId).min(1).max(1000)
-});
-
-/** The shared vault router's procedures a runner answers so far
- *  (.specs/vault-router.md → What is in the router). The rest of the Vault is
- *  still its own actions. */
-const VAULT_RPC_PATHS = [
-  'files',
-  'search',
-  'downloadUrl',
-  'deleteFiles'
-] as const;
-export type VaultRpcPath = (typeof VAULT_RPC_PATHS)[number];
-
-/** One call of the shared vault router on a runner. `input` is the
- *  procedure's own, checked by the procedure (@shared/vault-core/inputs). */
-export const vaultRpcSchema = z.object({
-  path: z.enum(VAULT_RPC_PATHS),
-  input: z.unknown().optional()
 });
 
 /** A Factiii address the runner fetches or sends to: signed, so https only. */
 const signedUrl = z.string().url().max(4096).startsWith('https://');
 
 /** A long recording's edit where it is (recordingCopy,
- *  .specs/screen-recording.md → Long recordings). A trim is cut only into a
+ *  .specs/screen-recording-places.md → Long recordings). A trim is cut only into a
  *  store (a Factiii upload is cut on the server), and the old file is deleted
  *  only once the new one is stored there. */
 const recordingFromSchema = z.union([

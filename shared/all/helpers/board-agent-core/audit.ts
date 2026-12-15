@@ -43,6 +43,8 @@ export type AuditQuery = {
   actorUserId?: string;
   job?: string;
   key?: string;
+  /** Answer `lineHash`: the hash of this line (1 = the first). */
+  checkLine?: number;
 };
 
 export class AuditLog {
@@ -148,12 +150,30 @@ export class AuditLog {
     return run;
   }
 
+  /** Where the log ends, after the queued writes: its line count and the
+   *  sha256 of its last line. The runner reports it to the server with each
+   *  job end, so a file rewritten from the first line, which still verifies
+   *  here, no longer matches a copy off the machine. */
+  async head(): Promise<{ count: number; hash: string }> {
+    await this.tail;
+    const lines = await this.lines();
+    return {
+      count: lines.length,
+      hash: lines.length ? sha256(lines[lines.length - 1]) : GENESIS
+    };
+  }
+
   /** Newest first, filtered. `chainIntact` covers the WHOLE file, not only the
-   *  page returned: a break outside the page is still a break. */
+   *  page returned: a break outside the page is still a break. With
+   *  `checkLine`, `lineHash` is the sha256 of that line (null when the file is
+   *  shorter), to hold against the head the server kept. `clearedAt` is the
+   *  `ts` of a first line that is an `audit-clear`. */
   async read(query: AuditQuery = {}): Promise<{
     entries: AuditEntry[];
     chainIntact: boolean;
     firstBrokenTs: string | null;
+    lineHash?: string | null;
+    clearedAt: string | null;
   }> {
     // Wait for queued writes, so a read right after an action sees it.
     await this.tail;
@@ -180,7 +200,18 @@ export class AuditLog {
       if (query.key && !entry.keys.includes(query.key)) continue;
       entries.push(entry);
     }
-    return { entries, chainIntact: intact, firstBrokenTs };
+    const first = lines.length ? parseLine(lines[0]) : null;
+    const checked =
+      query.checkLine === undefined ? undefined : lines[query.checkLine - 1];
+    return {
+      entries,
+      chainIntact: intact,
+      firstBrokenTs,
+      ...(query.checkLine === undefined
+        ? {}
+        : { lineHash: checked ? sha256(checked) : null }),
+      clearedAt: first?.action === 'audit-clear' ? first.ts : null
+    };
   }
 }
 

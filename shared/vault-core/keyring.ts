@@ -47,6 +47,12 @@ export function readKeyring(file: string): Keyring | 'slots' | null {
   } catch {
     return null;
   }
+  return parseKeyring(raw);
+}
+
+/** A key file's text (from disk, or an owner's device's copy), `slots` for
+ *  the v1 build's. */
+export function parseKeyring(raw: string): Keyring | 'slots' {
   const parsed = JSON.parse(raw) as { v?: unknown };
   if (parsed.v === 1) return 'slots';
   if (parsed.v !== 2) throw new Error('The Vault’s key file is from a newer runner. Update the runner.');
@@ -98,4 +104,21 @@ export async function unwrapWithVaultKey(keyring: Keyring, vaultKey: string): Pr
     if (err instanceof VaultCryptoError) throw new Error(WRONG_VAULT_KEY);
     throw err;
   }
+}
+
+export const KEY_FILE_COPY_DAMAGED = 'That copy of the Vault’s key file cannot be read. Nothing was changed.';
+
+/** The master key from an owner's device's copy of a Vault's key file and
+ *  that Vault's key (WRONG_VAULT_KEY if it is not it): what opens a backup
+ *  of a Vault whose runner's disk is gone (.specs/vault.md "Recovery after a
+ *  lost disk"). */
+export async function unwrapKeyFileCopy(raw: string, vaultKey: string): Promise<Buffer> {
+  let keyring: Keyring | 'slots';
+  try {
+    keyring = parseKeyring(raw);
+  } catch {
+    throw new Error(KEY_FILE_COPY_DAMAGED);
+  }
+  if (keyring === 'slots') throw new Error(KEY_FILE_COPY_DAMAGED);
+  return unwrapWithVaultKey(keyring, vaultKey);
 }

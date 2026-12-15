@@ -1,6 +1,6 @@
 {
   "name": "@factiii/runner",
-  "version": "1.7.0",
+  "version": "1.8.0",
   "description": "Factiii Runner: run Claude Code or Codex on a computer you own and steer it from the Factiii web and phone apps.",
   "license": "MIT",
   "homepage": "https://factiii.com/features/runners",
@@ -37,7 +37,6 @@
     "bin/factiii-runner.js",
     "dist/cli.js",
     "dist/vault-db.js",
-    "dist/vault-client.js",
     "native/",
     "plugin/",
     "embedder/",
@@ -52,7 +51,6 @@
     "test": "node --import tsx --test --test-timeout=300000 'src/**/*.test.ts'",
     "vault:schema": "tsx src/vault/schemaGenCli.ts",
     "vault:schema:check": "tsx src/vault/schemaGenCli.ts --check",
-    "vault:probe": "node probe/generate.mjs && tsx probe/probe.ts && tsx probe/forkProbe.ts",
     "dev": "FACTIII_RUNNER_DIR=$HOME/.factiii-runner-dev tsx src/cli.ts start",
     "dev:setup": "FACTIII_RUNNER_DIR=$HOME/.factiii-runner-dev tsx src/cli.ts setup --server http://localhost:5001",
     "dev:status": "FACTIII_RUNNER_DIR=$HOME/.factiii-runner-dev tsx src/cli.ts status",
@@ -68,8 +66,6 @@
   },
   "devDependencies": {
     "@electric-sql/pglite": "0.4.3",
-    "@prisma/client": "^7.10.1",
-    "@prisma/driver-adapter-utils": "^7.10.1",
     "@shared/all": "workspace:*",
     "@shared/vault-core": "workspace:*",
     "@types/node": "^20.0.0",

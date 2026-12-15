@@ -15,10 +15,30 @@ export type LocalAiIo = {
   runnerDir: string;
   /** Where `ollama` resolves on the login PATH, or null. */
   resolveBin(): Promise<string | null>;
-  /** Run a read-only command, no shell. Never throws. */
+  /** Run a command, no shell: read-only, or `ollama stop`. Never throws. */
   run(bin: string, args: string[]): Promise<{ code: number; output: string }>;
   sleep(ms: number): Promise<void>;
 };
+
+/** What the runner's own `ollama serve` runs with, where the environment
+ *  does not already say: flash attention and an 8-bit context cache halve
+ *  the context's memory, and one model at a time keeps Ask and Categorize
+ *  from holding two. */
+export const ollamaServeEnv = (env: NodeJS.ProcessEnv): NodeJS.ProcessEnv => ({
+  OLLAMA_FLASH_ATTENTION: '1',
+  OLLAMA_KV_CACHE_TYPE: 'q8_0',
+  OLLAMA_MAX_LOADED_MODELS: '1',
+  ...env
+});
+
+/** The models `ollama ps` lists as loaded: the first word of each row
+ *  under its header. */
+export const loadedModels = (psOutput: string): string[] =>
+  psOutput
+    .split('\n')
+    .slice(1)
+    .map((row) => row.trim().split(/\s+/)[0])
+    .filter(Boolean);
 
 const START_WAIT_MS = 15_000;
 const STOP_WAIT_MS = 5_000;
@@ -79,7 +99,8 @@ export function localAiService(io: LocalAiIo): PartService {
       onLine('Starting Ollama…');
       const child = spawn(bin, ['serve'], {
         detached: true,
-        stdio: ['ignore', log, log]
+        stdio: ['ignore', log, log],
+        env: ollamaServeEnv(process.env)
       });
       fs.closeSync(log);
       // A failed spawn is an 'error' event; unheard, it would kill the runner.
@@ -119,6 +140,20 @@ export function localAiService(io: LocalAiIo): PartService {
       }
       fs.rmSync(pidFile, { force: true });
       onLine(alive(pid) ? 'Ollama is still stopping.' : 'Ollama stopped.');
+    },
+    /** Free the loaded models' memory, the server left running: `ollama
+     *  stop` sends each one `keep_alive: 0`. Any Ollama, ours or not. */
+    async unload(onLine) {
+      const bin = await io.resolveBin();
+      if (!bin) throw new Error('Ollama is not installed on the runner.');
+      const ps = await io.run(bin, ['ps']);
+      if (ps.code !== 0) throw new Error('Ollama is not running.');
+      const models = loadedModels(ps.output);
+      if (models.length === 0) onLine('No model is loaded.');
+      for (const model of models) {
+        const res = await io.run(bin, ['stop', model]);
+        onLine(res.code === 0 ? `Unloaded ${model}.` : `Could not unload ${model}. ${res.output}`.trim());
+      }
     }
   };
 }

@@ -35,12 +35,20 @@ export const VAULT_FILES_LINE =
 export const VAULT_BACKUP_NOTE =
   "Backups (Time Machine, a synced folder) may keep your Vault: they hold only its encrypted files, never your Vault key.";
 
+/** This device's locked copy of the Vault's key file (Jon, 2026-12-13;
+ *  .specs/vault.md "Recovery after a lost disk"): the line every Vault
+ *  settings panel shows once this device keeps it. `device` is "phone" on
+ *  the phone apps, "computer" on web and the desktop app. */
+export const vaultKeyCopyNote = (device: 'phone' | 'computer') =>
+  `A locked copy of your Vault key is kept on this ${device} so you can recover if your runner’s disk dies. It can’t be opened without your Vault key.`;
+
 /** The nightly backups of the Vault and of Runner (.specs/oakbox-stores.md
  *  → Backups for the runner stores), the same words on every panel. A
- *  backup holds no key: the Vault's opens only on the computer whose Vault
- *  it copied; Runner's anywhere with the key this device keeps. */
+ *  backup holds no key: the Vault's opens with the Vault key and the
+ *  locked key copy the owner's phones and computers keep; Runner's anywhere
+ *  with the key this device keeps. */
 export const VAULT_SNAPSHOTS_NOTE =
-  "An encrypted copy of your Vault every night, on this computer. It holds no key, so it can be restored only here: if this computer’s disk is lost, the copy cannot be opened.";
+  "An encrypted copy of your Vault every night, on this computer. It holds no key: on a new computer it opens with your Vault key and the locked copy of it kept on your phone or computer.";
 export const RUNNER_CLOUD_SNAPSHOTS_NOTE =
   "An encrypted copy of Runner every night, in the folder you choose. It holds no key: keep Runner’s key on this device (and on paper) to restore it on a new computer.";
 export const VAULT_SNAPSHOTS_SAME_DISK =
@@ -65,7 +73,7 @@ export const vaultKeySheet = (runnerName: string, key: string) => ({
   lines: [
     "This key opens your Vault on any of your devices. Keep this paper somewhere safe and private.",
     "Factiii cannot recover it. Without it the Vault, and its backups, cannot be opened.",
-    "The backups open only on this computer: if its disk is lost, they cannot be restored, even with this key.",
+    "If this computer’s disk is lost, its backups open with this key and the locked copy kept on your phone or computer.",
   ],
 });
 export const runnerCloudKeySheet = (runnerName: string, key: string) => ({
@@ -87,10 +95,10 @@ export const VAULT_ERASE_LINK = "Forgot your Vault key?";
 export const VAULT_ERASE_CONFIRM = "Erase my Vault";
 
 /** The same line while the Vault is not encrypted yet: shown only at setup,
- *  so it also says plainly what the nightly backups cannot do
+ *  so it also says plainly what the nightly backups need
  *  (.specs/oakbox-stores.md → Backups for the runner stores, "Limit"). */
 export const VAULT_BACKUP_PLAIN_NOTE =
-  "Not encrypted yet: keep it out of backups that leave this computer until you encrypt it. Once encrypted, its nightly backups open only on this computer: if this computer’s disk is lost, they cannot be restored, even with your Vault key.";
+  "Not encrypted yet: keep it out of backups that leave this computer until you encrypt it. Once encrypted, its nightly backups open only with your Vault key and a locked copy of it that your phones and computers keep.";
 
 /** The idle minutes a Vault settings panel offers, before the runner locks
  *  it (VAULT_LOCK_IDLE_MINUTES is the default): web and phone, Oakbox and

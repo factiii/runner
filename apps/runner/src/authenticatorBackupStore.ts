@@ -1,25 +1,25 @@
 import type {
   BoardAgentActionMap,
-  RunnerVaultBackupItem
+  RunnerAuthenticatorBackupItem
 } from '@shared/all/domains/electron';
 import {
-  isRunnerVaultBackupChunk,
-  isSafeRunnerVaultBackupName,
+  isRunnerAuthenticatorBackupChunk,
+  isSafeRunnerAuthenticatorBackupName,
   isSafeRunnerVaultUploadId,
-  RUNNER_VAULT_BACKUP_DIR,
-  RUNNER_VAULT_BACKUP_KEEP,
-  RUNNER_VAULT_BACKUP_MAX_BYTES,
-  RUNNER_VAULT_BACKUP_READ_CHUNK_BYTES,
-  RUNNER_VAULT_BACKUP_STALE_UPLOAD_MS,
-  runnerVaultBackupName,
-  runnerVaultBackupsToPrune,
+  RUNNER_AUTHENTICATOR_BACKUP_DIR,
+  RUNNER_AUTHENTICATOR_BACKUP_KEEP,
+  RUNNER_AUTHENTICATOR_BACKUP_MAX_BYTES,
+  RUNNER_AUTHENTICATOR_BACKUP_READ_CHUNK_BYTES,
+  RUNNER_AUTHENTICATOR_BACKUP_STALE_UPLOAD_MS,
+  runnerAuthenticatorBackupName,
+  runnerAuthenticatorBackupsToPrune,
   runnerVaultWriteRefusal,
-  sortRunnerVaultBackupNames
-} from '@shared/all/helpers/runnerVaultBackup';
+  sortRunnerAuthenticatorBackupNames
+} from '@shared/all/helpers/runnerAuthenticatorBackup';
 import fs from 'fs';
 import path from 'path';
 
-// The owner's phone vault, held by this runner (.specs/mobile-vault.md "Runner backup").
+// The owner's Authenticator backup, held by this runner (.specs/authenticator.md "Runner backup").
 //
 // Runner-wide: `<runner dir>/vault-backups`, beside access.json and not inside
 // any board's folder, because the package belongs to the person who owns the
@@ -31,7 +31,7 @@ import path from 'path';
 // never sent the passphrase or the key, so it holds the file and cannot open it.
 
 /** The actions the daemon answers here, before any per-board dispatch. */
-export const VAULT_BACKUP_ACTIONS = new Set<keyof BoardAgentActionMap>([
+export const AUTHENTICATOR_BACKUP_ACTIONS = new Set<keyof BoardAgentActionMap>([
   'vaultBackupWrite',
   'vaultBackupList',
   'vaultBackupReadChunk',
@@ -46,21 +46,21 @@ const PART_SUFFIX = '.part';
 const DIR_MODE = 0o700;
 const FILE_MODE = 0o600;
 
-export type VaultBackupLimits = {
+export type AuthenticatorBackupLimits = {
   maxBytes: number;
   keep: number;
   staleUploadMs: number;
 };
 
-const DEFAULT_LIMITS: VaultBackupLimits = {
-  maxBytes: RUNNER_VAULT_BACKUP_MAX_BYTES,
-  keep: RUNNER_VAULT_BACKUP_KEEP,
-  staleUploadMs: RUNNER_VAULT_BACKUP_STALE_UPLOAD_MS
+const DEFAULT_LIMITS: AuthenticatorBackupLimits = {
+  maxBytes: RUNNER_AUTHENTICATOR_BACKUP_MAX_BYTES,
+  keep: RUNNER_AUTHENTICATOR_BACKUP_KEEP,
+  staleUploadMs: RUNNER_AUTHENTICATOR_BACKUP_STALE_UPLOAD_MS
 };
 
-export class VaultBackupStore {
+export class AuthenticatorBackupStore {
   private readonly dir: string;
-  private readonly limits: VaultBackupLimits;
+  private readonly limits: AuthenticatorBackupLimits;
 
   /**
    * @param runnerDir The runner's own state dir (CONFIG_DIR).
@@ -70,17 +70,17 @@ export class VaultBackupStore {
    */
   constructor(
     runnerDir: string,
-    limits: Partial<VaultBackupLimits> = {},
+    limits: Partial<AuthenticatorBackupLimits> = {},
     private readonly now: () => number = Date.now
   ) {
-    this.dir = path.join(runnerDir, RUNNER_VAULT_BACKUP_DIR);
+    this.dir = path.join(runnerDir, RUNNER_AUTHENTICATOR_BACKUP_DIR);
     this.limits = { ...DEFAULT_LIMITS, ...limits };
   }
 
   /** Every finished package, newest first. */
-  list(): RunnerVaultBackupItem[] {
-    const items: RunnerVaultBackupItem[] = [];
-    for (const name of sortRunnerVaultBackupNames(this.entries())) {
+  list(): RunnerAuthenticatorBackupItem[] {
+    const items: RunnerAuthenticatorBackupItem[] = [];
+    for (const name of sortRunnerAuthenticatorBackupNames(this.entries())) {
       const stat = this.statFile(path.join(this.dir, name));
       if (!stat) continue;
       items.push({ name, size: stat.size, modifiedAt: stat.mtimeMs });
@@ -104,7 +104,7 @@ export class VaultBackupStore {
     if (!isSafeRunnerVaultUploadId(p?.uploadId)) {
       throw new Error('Invalid vault backup upload id.');
     }
-    if (!isRunnerVaultBackupChunk(p.content)) {
+    if (!isRunnerAuthenticatorBackupChunk(p.content)) {
       throw new Error('Invalid vault backup chunk.');
     }
     const part = path.join(this.dir, `${p.uploadId}${PART_SUFFIX}`);
@@ -164,7 +164,7 @@ export class VaultBackupStore {
     if (
       !Number.isInteger(p.length) ||
       p.length <= 0 ||
-      p.length > RUNNER_VAULT_BACKUP_READ_CHUNK_BYTES
+      p.length > RUNNER_AUTHENTICATOR_BACKUP_READ_CHUNK_BYTES
     ) {
       throw new Error('Invalid vault backup chunk length.');
     }
@@ -189,7 +189,7 @@ export class VaultBackupStore {
   /** Absolute path for a stored name. Flat by construction: the name is one
    *  the runner made, never joined with anything a caller chose. */
   private resolve(name: unknown): string {
-    if (!isSafeRunnerVaultBackupName(name)) {
+    if (!isSafeRunnerAuthenticatorBackupName(name)) {
       throw new Error('Invalid vault backup name.');
     }
     return path.join(this.dir, name);
@@ -219,16 +219,16 @@ export class VaultBackupStore {
    *  landing in one millisecond get consecutive ones. */
   private claimName(): string {
     let at = this.now();
-    while (fs.existsSync(path.join(this.dir, runnerVaultBackupName(at)))) {
+    while (fs.existsSync(path.join(this.dir, runnerAuthenticatorBackupName(at)))) {
       at += 1;
     }
-    return runnerVaultBackupName(at);
+    return runnerAuthenticatorBackupName(at);
   }
 
   /** Keep the newest few. After the rename, so the package that just landed
    *  is counted and a failed upload never costs an older one. */
   private prune(): void {
-    for (const name of runnerVaultBackupsToPrune(
+    for (const name of runnerAuthenticatorBackupsToPrune(
       this.entries(),
       this.limits.keep
     )) {
@@ -250,8 +250,8 @@ export class VaultBackupStore {
 }
 
 /** Run one vault backup action against `store` and return what to answer. */
-export function runVaultBackupAction(
-  store: VaultBackupStore,
+export function runAuthenticatorBackupAction(
+  store: AuthenticatorBackupStore,
   action: keyof BoardAgentActionMap,
   payload: unknown
 ): unknown {

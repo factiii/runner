@@ -20,6 +20,8 @@ import { z } from 'zod';
 
 import type { AskTools } from './ask';
 import type { AuditAction } from './audit';
+import { containsPattern } from '@shared/vault-core/like';
+
 import type { VaultDb } from './db';
 import { DRAFTS, proposeChangesInput, writeDraftInput } from './folderChanges';
 import { utc } from './posts';
@@ -81,8 +83,6 @@ const HIT_COLUMNS = `u."id" AS "uploadId", p."uuid"::text AS "postUuid",
   COALESCE(u."name", p."title") AS "name", pc."page", left(pc."text", ${HIT_CHARS}) AS "text",
   ${utc('COALESCE(u."createdAt", p."createdAt")')} AS "syncedAt"`;
 
-const pattern = (text: string) => `%${text.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
-
 /** The rows the tools read: the runner's database, and the embedder a
  *  search's query is embedded with (null when it is not there). */
 export class VaultAskTools {
@@ -128,7 +128,7 @@ export class VaultAskTools {
             AND (COALESCE(u."name", p."title") ILIKE $3 OR pc."text" ILIKE $3)
           ORDER BY COALESCE(u."createdAt", p."createdAt") DESC, pc."seq" ASC
           LIMIT $4`,
-        [readers, Number(caller), pattern(text), SEARCH_HITS, under]
+        [readers, Number(caller), containsPattern(text), SEARCH_HITS, under]
       );
     const found = await words(query.trim());
     if (exact || found.length > 0) return found;

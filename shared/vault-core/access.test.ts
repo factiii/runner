@@ -6,7 +6,7 @@ import {
   parseVouchedScope,
   PUBLIC_VAULT_MEMBER,
   relaySecretsRefusal,
-  RELAY_VAULT_REFUSAL
+  RELAY_STORE_REFUSAL
 } from '@shared/all/helpers/board-agent-core/runner-access';
 
 import {
@@ -119,8 +119,8 @@ describe('vault access', () => {
   });
 
   it('refuses every vault action on the relay, none on a direct link', () => {
-    assert.equal(relaySecretsRefusal('socket', 'vaultRead', {}), RELAY_VAULT_REFUSAL);
-    assert.equal(relaySecretsRefusal('socket', 'vaultStatus', {}), RELAY_VAULT_REFUSAL);
+    assert.equal(relaySecretsRefusal('socket', 'vaultRead', {}), RELAY_STORE_REFUSAL);
+    assert.equal(relaySecretsRefusal('socket', 'vaultStatus', {}), RELAY_STORE_REFUSAL);
     assert.equal(relaySecretsRefusal('webrtc', 'vaultWrite', {}), null);
   });
 });

@@ -1229,3 +1229,19 @@ export const categorizeRunLines = (
     meta: dotted(stage, left, leave)
   };
 };
+
+/**
+ * Whether the phone may offer "Pay on the web" beside the in-app purchase.
+ * Only on iOS and only on the United States storefront: App Review Guidelines
+ * 3.1.1(a) and 3.1.3 allow buttons and links to other purchase methods there
+ * with no entitlement, and forbid them in every other storefront. Google Play
+ * is not part of that rule, so Android never offers it.
+ *
+ * `storefront` is StoreKit's country code (expo-iap `getStorefront`): alpha-3
+ * on Apple ("USA"); "US" is accepted too. Unknown means no.
+ */
+export const webCheckoutAllowed = (
+  os: string,
+  storefront: string | null | undefined
+): boolean =>
+  os === 'ios' && ['USA', 'US'].includes(storefront?.toUpperCase() ?? '');

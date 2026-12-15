@@ -23,6 +23,9 @@ restarts.
 - `<name>` may hold letters, numbers and dashes only.
 - Re-running it with the same name replaces that tunnel rather than opening a
   second one, so it is safe to repeat.
+- Names are shared by every session on the board: prefix yours with your
+  session or branch (`cards-web`, not `web`), or another session's `web`
+  replaces yours.
 - Start the server FIRST. A URL for a port nothing is listening on answers
   with an error, which reads to the user like a broken tunnel.
 - The URL is HTTPS. `http://` works too, on a different path through the Mini's

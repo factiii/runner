@@ -12,7 +12,9 @@
 
 import type { AgentProvider, CodexAccess } from '../../domains/electron';
 import type { SpawnAgentOptions } from '../board-agent-core/agent';
-import { codexPermissionArgs } from '../board-agent-core/codex-permissions';
+import type { LaunchInput } from '../board-agent-core/clis';
+import { permissionModeFor } from '../board-agent-core/clis/claude';
+import { CODEX_MEMBER_CONFIG } from '../board-agent-core/codex-permissions';
 import type { ExecTarget } from '../board-agent-core/exec';
 import { claudeHome, findAgentPane, SESSION_ID_RE } from './chatPane';
 import { codexHome, grokHome } from './chatHistory';
@@ -20,7 +22,9 @@ import { startTerminalAgent, stopTerminalAgent } from './chatTerminal';
 import { parseTranscriptLine, type ChatEvent } from './chatTranscript';
 import {
   findCodexPane,
+  isCodexCommand,
   isGrokCommand,
+  paneConversation,
   startCodexAgent,
   startGrokAgent,
   stopCodexAgent
@@ -33,7 +37,8 @@ export type ChatPane = {
   /** tmux's id for the pane, `%4`. */
   paneId: string;
   /** The conversation open there, when the CLI records it (Claude does;
-   *  Codex does not: the chat's own is taken to be the one). */
+   *  Codex and Grok say it in their hooks, read for one tab asked for by
+   *  `only`; otherwise the chat's own is taken to be the one). */
   conversation?: string;
   /** Where it runs, when the CLI records it. */
   cwd?: string;
@@ -45,7 +50,11 @@ export type ChatPane = {
  *  session's env. */
 export type HeadlessOptions = Pick<
   SpawnAgentOptions,
-  'allowedTools' | 'disallowedTools' | 'permissionMode' | 'model'
+  | 'allowedTools'
+  | 'disallowedTools'
+  | 'permissionMode'
+  | 'model'
+  | 'codexConfig'
 >;
 
 export type ChatCli = {
@@ -80,8 +89,9 @@ export type ChatCli = {
     conversation: string | undefined,
     opts: {
       pane?: string;
+      /** The board's access level, for all three CLIs. */
       codexAccess: CodexAccess;
-      /** Who holds the session (initScript.ts claudeHolderFlags). */
+      /** Who holds the session (clis/index.ts LaunchInput). */
       holderRole: 'owner' | 'member';
     }
   ) => Promise<boolean>;
@@ -98,10 +108,20 @@ export type ChatCli = {
   /** What the CLI says when told to resume a conversation it does not
    *  have: the chat starts a new one with the same message. */
   noConversation: RegExp;
-  /** What to type into it, open in a tab, for the chat's /clear and
-   *  /compact. */
-  typed: { clear: string; compact: string };
+  /** What to type into it, open in a tab, for the chat's /clear,
+   *  /compact and /model (null: its /model takes no name). */
+  typed: { clear: string; compact: string; model: string | null };
 };
+
+/** A tab's launch, from the chat's view of the board and the holder. */
+const launchOf = (
+  target: ExecTarget,
+  opts: { codexAccess: CodexAccess; holderRole: 'owner' | 'member' }
+): LaunchInput => ({
+  access: opts.codexAccess,
+  holderRole: opts.holderRole,
+  paths: target.paths
+});
 
 const claude: ChatCli = {
   id: 'claude',
@@ -126,18 +146,25 @@ const claude: ChatCli = {
         }
       : null;
   },
-  openInTab: (target, postId, conversation, { pane, holderRole }) =>
-    startTerminalAgent(target, postId, conversation, pane, holderRole),
-  headless: ({ model, holderRole }) => ({
-    // As in the terminal: auto mode's classifier decides each action.
+  openInTab: (target, postId, conversation, { pane, ...opts }) =>
+    startTerminalAgent(
+      target,
+      postId,
+      conversation,
+      pane,
+      launchOf(target, opts)
+    ),
+  headless: ({ codexAccess, model, holderRole }) => ({
+    // As in the terminal: auto mode's classifier decides each action, or
+    // nothing asks on a board set to full access.
     allowedTools: '',
     ...(holderRole === 'member' ? { disallowedTools: 'SendMessage' } : {}),
-    permissionMode: 'auto',
+    permissionMode: permissionModeFor(codexAccess),
     model: model || undefined
   }),
   namesNewConversation: true,
   noConversation: /no conversation found/i,
-  typed: { clear: '/clear', compact: '/compact' }
+  typed: { clear: '/clear', compact: '/compact', model: '/model' }
 };
 
 /** Where each Codex conversation's file was found, by home and id: the
@@ -151,6 +178,26 @@ const CODEX_FIND_SCRIPT = [
   '  [ -f "$f" ] && { printf \'%s\' "$f"; exit 0; }',
   'done'
 ].join('\n');
+
+/** A Codex or Grok tab, found by its process; with `only` (one agent of
+ *  several), that tab and the conversation its hooks reported. */
+async function hookedPane(
+  target: ExecTarget,
+  postId: string,
+  isCommand: (command: string) => boolean,
+  only?: string
+): Promise<ChatPane | null> {
+  const pane = await findCodexPane(target, postId, isCommand, only);
+  if (!pane) return null;
+  const conversation = only
+    ? await paneConversation(target, pane.paneId)
+    : undefined;
+  return {
+    paneId: pane.paneId,
+    ...(conversation ? { conversation } : {}),
+    stop: () => stopCodexAgent(target, pane)
+  };
+}
 
 const codex: ChatCli = {
   id: 'codex',
@@ -174,37 +221,27 @@ const codex: ChatCli = {
     return found;
   },
   parseLine: parseCodexLine,
-  findPane: async (target, postId, only) => {
-    const pane = await findCodexPane(target, postId);
-    return pane && (!only || pane.paneId === only)
-      ? { paneId: pane.paneId, stop: () => stopCodexAgent(target, pane) }
-      : null;
-  },
-  openInTab: (target, postId, conversation, { pane, codexAccess }) =>
-    startCodexAgent(
-      target,
-      postId,
-      conversation,
-      // The board's access, as a terminal launch opens Codex.
-      codexPermissionArgs({
-        level: codexAccess,
-        interactive: true,
-        paths: target.paths
-      }),
-      pane
-    ),
-  // Its configured model: the chat's /model is Claude's only
-  // (chatCommands.ts commandSupport).
-  headless: ({ codexAccess }) => ({
+  findPane: (target, postId, only) =>
+    hookedPane(target, postId, isCodexCommand, only),
+  // The board's access and the holder, as a terminal launch opens Codex.
+  openInTab: (target, postId, conversation, { pane, ...opts }) =>
+    startCodexAgent(target, postId, conversation, launchOf(target, opts), pane),
+  headless: ({ codexAccess, model, holderRole }) => ({
     allowedTools: '',
     // codexArgs: 'auto' is the standard sandbox (codex-permissions.ts);
     // full access runs with no sandbox and no prompts, as in a tab.
-    permissionMode: codexAccess === 'full' ? 'bypassPermissions' : 'auto'
+    permissionMode: permissionModeFor(codexAccess),
+    // The chat's /model, as Ask sets Codex's (codexArgs takes no model:
+    // card AI's Claude names would reach it); its configured one without.
+    codexConfig: [
+      ...(model ? [`model="${model}"`] : []),
+      ...(holderRole === 'member' ? [CODEX_MEMBER_CONFIG] : [])
+    ]
   }),
   namesNewConversation: false,
   noConversation: /no rollout found|no conversation found/i,
   // Codex's word for /clear is /new.
-  typed: { clear: '/new', compact: '/compact' }
+  typed: { clear: '/new', compact: '/compact', model: null }
 };
 
 const grok: ChatCli = {
@@ -224,21 +261,23 @@ const grok: ChatCli = {
   parseLine: parseGrokLine,
   lines: GROK_LINES_SCRIPT,
   // Found as Codex is, by its process on a tab's tty: it records no pane.
-  findPane: async (target, postId, only) => {
-    const pane = await findCodexPane(target, postId, isGrokCommand);
-    return pane && (!only || pane.paneId === only)
-      ? { paneId: pane.paneId, stop: () => stopCodexAgent(target, pane) }
-      : null;
-  },
-  openInTab: (target, postId, conversation, { pane }) =>
-    startGrokAgent(target, postId, conversation, pane),
-  // As in the terminal: auto mode's safety check decides each action. Its
-  // configured model: the chat's /model is Claude's only (chatCommands.ts).
-  headless: () => ({ allowedTools: '', permissionMode: 'auto' }),
+  findPane: (target, postId, only) =>
+    hookedPane(target, postId, isGrokCommand, only),
+  openInTab: (target, postId, conversation, { pane, ...opts }) =>
+    startGrokAgent(target, postId, conversation, launchOf(target, opts), pane),
+  // As in the terminal: auto mode's safety check decides each action, or
+  // nothing asks on a board set to full access. The chat's /model; its
+  // configured one without. No member limit to add: Grok's model has no
+  // tool that reaches another session (clis/grok.ts).
+  headless: ({ codexAccess, model }) => ({
+    allowedTools: '',
+    permissionMode: permissionModeFor(codexAccess),
+    model: model || undefined
+  }),
   namesNewConversation: true,
   noConversation: /no session found/i,
   // Grok's /new, as Codex's; /clear is its alias.
-  typed: { clear: '/new', compact: '/compact' }
+  typed: { clear: '/new', compact: '/compact', model: '/model' }
 };
 
 export const CHAT_CLIS: Record<AgentProvider, ChatCli> = {

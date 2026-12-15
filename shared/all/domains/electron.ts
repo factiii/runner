@@ -100,8 +100,8 @@ export type AgentProvider = 'claude' | 'codex' | 'grok';
  *  (board-agent-core/device-login.ts). Claude's sign-in pastes a code back. */
 export type DeviceLoginCli = Exclude<AgentProvider, 'claude'>;
 
-/** 'claude' here means the AI pipeline mode (runs the space's configured
- *  provider), as opposed to the user-driven 'bare' terminal mode. */
+/** Every session is a 'bare' terminal. 'claude' was the card AI run, which a
+ *  runner from before its removal may still report. */
 export type CardAIMode = 'claude' | 'bare';
 
 /** What a CLI is doing, as the factiii plugin's hooks report it: `working` on
@@ -255,8 +255,7 @@ export type CardAISessionSummary = {
    *  first read, for a session with no worktree, and from an older runner. */
   git?: SessionGitSummary;
   /** A terminal's kind: `code` works in its own worktree and branch, `chat`
-   *  in the board's workspace. Absent for card AI runs and from an older
-   *  runner. */
+   *  in the board's workspace. Absent from an older runner. */
   kind?: 'chat' | 'code';
   /** A Code session's worktree folder, which names its branch
    *  (`terminal/<name>`). Absent for Chat and from an older runner. */
@@ -851,7 +850,7 @@ export type DesktopServerStatus = {
 /** What a desktop server-mode action did. */
 export type DesktopServerResult = { ok: boolean; message: string };
 
-// "Set up this computer" (.specs/ops-user.md, "Factiii Desktop"): the
+// "Set up this computer" (.specs/runner-desktop-setup.md, "Factiii Desktop"): the
 // checklist Factiii Desktop runs in its main process (desktop setup/steps.ts),
 // drawn by the web app's /runners/setup and the desktop's fallback window.
 
@@ -1158,7 +1157,7 @@ export type RunnerNukeBoard = {
   backups: number;
 };
 
-/** What "Nuke this runner" would erase (.specs/runner-setup.md "Nuke a
+/** What "Nuke this runner" would erase (.specs/runner-lifecycle.md "Nuke a
  *  runner"). Read before the confirm box, and again by the run itself. */
 export type RunnerNukePlan = {
   runnerDir: string;
@@ -1474,12 +1473,14 @@ export type ConfigResponse = {
   gitEmail: string;
   // The CLI agent this space runs. Older runners omit this (claude).
   provider: AgentProvider;
-  // How much Codex may do in this board's sessions. Older runners omit this
-  // (standard).
+  // How much Claude, Codex and Grok may do in this board's sessions: one
+  // setting for all three since 2026-12-13, named for Codex, where it began
+  // (a runner from before applies it to Codex alone). Older runners omit
+  // this (standard).
   codexAccess?: CodexAccess;
   // Which of the runner's Git connections (Status > Git) this board uses.
   // '' is none; absent from a runner older than root connections, whose
-  // board holds its own token. See .specs/runner-setup.md "Git connections".
+  // board holds its own token. See .specs/runner-git.md "Git connections".
   gitConnectionId?: string;
   // The runner's Git connections a board may pick from, by name only (never
   // a token). Sent to the runner's owner only; absent elsewhere and from an
@@ -1525,10 +1526,11 @@ export type ConfigResponse = {
   secureStore?: SecureStoreStatus;
 };
 
-/** How much Codex may do in a board's sessions (board-agent-core/
- *  codex-permissions.ts). 'standard': its workspace sandbox with the network
- *  and the runner's own folders, asking before anything else. 'full': no
- *  sandbox and no approval prompts. */
+/** How much Claude, Codex and Grok may do in a board's sessions
+ *  (board-agent-core/codex-permissions.ts). 'standard': Claude and Grok in
+ *  auto mode; Codex in its workspace sandbox with the network and the
+ *  runner's own folders, asking before anything else. 'full': no sandbox and
+ *  no approval prompts for any of them. */
 export type CodexAccess = 'standard' | 'full';
 
 export type SetConfigPayload = {
@@ -1538,10 +1540,11 @@ export type SetConfigPayload = {
   gitName?: string;
   gitEmail?: string;
   /** Older clients only: a token is saved as a runner Git connection and
-   *  the board pointed at it (.specs/runner-setup.md "Git connections"). */
+   *  the board pointed at it (.specs/runner-git.md "Git connections"). */
   githubToken?: string;
   provider?: AgentProvider;
-  /** Owner only: the daemon drops it from anyone else. */
+  /** Owner only: the daemon drops it from anyone else. The board's access
+   *  for all three CLIs. */
   codexAccess?: CodexAccess;
   /** Owner only (the daemon drops it from anyone else): which runner Git
    *  connection this board uses; '' for none. */
@@ -1771,12 +1774,27 @@ export type ScratchpadItem = {
   /** Past SCRATCHPAD_MAX_BYTES: listed, never inlined. The panel says so
    *  rather than hanging on a read the transport would take minutes to chunk. */
   tooLarge: boolean;
+  /** The user's Approved tick and comment, from `.reviews.json` beside the
+   *  files. Absent when nobody reviewed it, or from a runner without
+   *  `scratchpadReviews`. */
+  review?: ScratchpadReview;
+};
+
+/** One item's review, as kept in `$SCRATCHPAD/.reviews.json` keyed by the
+ *  item's name, for the agents to read (.specs/scratchpad.md "Reviews"). */
+export type ScratchpadReview = {
+  approved: boolean;
+  comment: string;
+  /** ISO time of the last change. */
+  at: string;
+  /** Name of whoever made it. */
+  by: string;
 };
 
 /** One vault backup a runner holds for its owner. No kind and no path: there
  *  is one kind, and the path is the runner's business. See
- *  .specs/mobile-vault.md "Runner backup". */
-export type RunnerVaultBackupItem = {
+ *  .specs/authenticator.md "Runner backup". */
+export type RunnerAuthenticatorBackupItem = {
   /** Picked by the runner from its own clock; a client never names a file. */
   name: string;
   size: number;
@@ -1820,6 +1838,10 @@ export type RunnerVaultFile = {
   /** Synced from the owner's OneDrive: its bytes are there, not on the
    *  runner, so it is not moved or deleted from here. */
   oneDrive?: true;
+  /** The bytes' sha256, hex: the app compares it with Factiii's to find a
+   *  file kept in two places (.specs/oakbox-stores.md "Copies in two
+   *  places"). Absent from an older runner, whose files are not compared. */
+  sha256?: string;
   /** On an Ask answer's source: the pages of this file the answer cites
    *  (.specs/runner-chat-files.md "Citations"). Absent where the answer
    *  names no page, or the file's text has none. */
@@ -2287,6 +2309,9 @@ export type RunnerAccessState = {
   /** User id -> level on this board. Sent to the owner only; a member gets
    *  an empty map and never learns another member's level. */
   grants: Record<string, RunnerAccessLevel>;
+  /** The runner keeps secrets under the ops user (.specs/ops-user.md), so a
+   *  shell there can't read them. Absent from an older runner: read as off. */
+  opsUser?: boolean;
 };
 
 /** Which part of the product a tool of the environment is for. */
@@ -2411,6 +2436,10 @@ export type RunnerVaultSnapshots = {
   /** Runner's key (base64), only when asked (`withKey`), for the
    *  owner's device to keep. */
   key?: string;
+  /** The Vault's key file as it is on disk (its master key locked under the
+   *  Vault key), only when asked (`withKey`), for the owner's device to
+   *  keep. */
+  keyFile?: string;
   /** What the last restore added (a restore merges). */
   restored?: { files: number; notes: number; missing: string[] };
   snapshots: {
@@ -2505,29 +2534,20 @@ export type BoardAgentActionMap = {
     };
     result: { taskId: string; postId: string };
   };
-  // On-demand live dev-server preview for a completed claude session.
-  cardStartPreview: {
-    payload: { postId: string };
-    result: { previewUrl: string };
-  };
   // One-shot on the runner host: combine the selected cards' text into the
   // merged card's title/content. Runs before posts.merge creates the card.
   cardMergeContent: {
     payload: { cards: { title: string; content: string }[] };
     result: { title: string; content: string };
   };
-  // Card merge follow-up: take the diffs from the source cards' completed
-  // sessions and have Claude reconcile them in a fresh session on the primary
-  // card, ending in a normal 'complete' phase (diff review + push).
-  cardMergeSessions: {
-    payload: {
-      primaryPostId: string;
-      // Cards whose completed sessions supply the diffs; may include the primary.
-      sourcePostIds: string[];
-      taskTitle: string;
-    };
-    result: { taskId: string; postId: string };
-  };
+  // The card AI run's own actions. The run was removed and the runner
+  // answers each as an unknown action; the names stay until the runner's
+  // next major (.specs/versioning.md "Frozen surface").
+  cardStartPreview: { payload: unknown; result: never };
+  cardMergeSessions: { payload: unknown; result: never };
+  cardAnswerQuestion: { payload: unknown; result: never };
+  cardFeedback: { payload: unknown; result: never };
+  cardHandoff: { payload: unknown; result: never };
   cardSessions: { payload: void; result: Record<string, CardAISessionSummary> };
   cardSession: {
     payload: { postId: string };
@@ -3046,14 +3066,14 @@ export type BoardAgentActionMap = {
    *  desktop app's sessions: read it, or put a message in its inbox. Desktop
    *  only, and never a start. */
   localSessionOp: { payload: SessionOp; result: SessionOpAck };
-  /** Nuke this runner (.specs/runner-setup.md "Nuke a runner"): without
+  /** Nuke this runner (.specs/runner-lifecycle.md "Nuke a runner"): without
    *  `confirm` the plan only; with it and `phrase` exactly NUKE_PHRASE, the
    *  erase starts. Owner only, never on the relay, runner-wide. */
   runnerNuke: {
     payload: RunnerNukePayload;
     result: RunnerNukeResult;
   };
-  /** Move to a new runner (.specs/runner-setup.md "Moving to a new
+  /** Move to a new runner (.specs/runner-lifecycle.md "Moving to a new
    *  machine"), on the old runner: the boards, then with their passwords
    *  the migration. Owner only, never on the relay, runner-wide. */
   runnerMigrateExport: {
@@ -3159,11 +3179,20 @@ export type BoardAgentActionMap = {
       actorUserId?: string;
       job?: string;
       key?: string;
+      /** A line number (1 = the first) to answer `lineHash` for. Sent only
+       *  to a runner with `auditHead`. */
+      checkLine?: number;
     };
     result: {
       entries: AuditEntry[];
       chainIntact: boolean;
       firstBrokenTs: string | null;
+      /** sha256 of line `checkLine`, null when the file is shorter. Absent
+       *  from an older runner, or when no line was asked for. */
+      lineHash?: string | null;
+      /** `ts` of a first line that is an `audit-clear`. Absent from an older
+       *  runner. */
+      clearedAt?: string | null;
     };
   };
   /** Encrypted secret updates parked on the runner, waiting for approval. */
@@ -3319,7 +3348,7 @@ export type BoardAgentActionMap = {
   // gets no events, so this is read instead: whether each CLI is signed in,
   // and how its last sign-in from Oakbox went.
   cliSignins: { payload: void; result: RunnerCliSignins };
-  // The runner's Git connections (Status > Git, .specs/runner-setup.md
+  // The runner's Git connections (Status > Git, .specs/runner-git.md
   // "Git connections"): GitHub accounts held once at the runner root, which
   // boards pick from. Runner-wide whether or not a board is named, and the
   // owner's alone. A token never comes back; adding one never rides the
@@ -3341,23 +3370,12 @@ export type BoardAgentActionMap = {
     };
     result: { applied: boolean; branchName: string };
   };
-  cardAnswerQuestion: {
-    payload: { postId: string; answer: string };
-    result: void;
-  };
-  cardFeedback: {
-    payload: { postId: string; feedback: string };
-    result: void;
-  };
   cardKill: { payload: { postId: string }; result: void };
   /** The person holding a session answers a message held for approval. */
   sessionMessageAnswer: {
     payload: { postId: string; messageId: string; approve: boolean };
     result: { approved: boolean };
   };
-  /** Stop a card's headless agent but keep its worktree + conversation so a
-   *  terminal can resume the exact thread (terminal takeover). */
-  cardHandoff: { payload: { postId: string }; result: void };
   /** Stop the board-level Ask agent and return its resume id + provider, so the
    *  client opens a terminal (on the board key) that resumes the conversation. */
   boardHandoff: {
@@ -3881,10 +3899,16 @@ export type BoardAgentActionMap = {
   scratchpadClear: { payload: Record<string, never>; result: void };
   /** A folder of the scratchpad and everything in it (`qa`, never the root). */
   scratchpadDeleteFolder: { payload: { folder: string }; result: void };
+  /** Tick Approved or set the comment on one item. A field left out keeps
+   *  its value; an item neither approved nor commented drops out of the file. */
+  scratchpadReview: {
+    payload: { name: string; approved?: boolean; comment?: string };
+    result: ScratchpadReview;
+  };
 
   // ── Vault backups: the owner's phone vault, held by the runner ──
   //
-  // Runner-wide and owner-only (see .specs/mobile-vault.md "Runner backup"): sent with
+  // Runner-wide and owner-only (see .specs/authenticator.md "Runner backup"): sent with
   // an empty `spaceSlug`, answered by the daemon itself and not by a board's
   // engine, and never open to a member whatever their level. The bytes
   // are the passphrase-protected package the phone also uploads to our bucket;
@@ -3909,7 +3933,7 @@ export type BoardAgentActionMap = {
   /** The packages this runner holds, newest first. */
   vaultBackupList: {
     payload: Record<string, never>;
-    result: { backups: RunnerVaultBackupItem[] };
+    result: { backups: RunnerAuthenticatorBackupItem[] };
   };
   /** One byte range of a package, like `scratchpadReadChunk`. */
   vaultBackupReadChunk: {
@@ -3936,9 +3960,7 @@ export type BoardAgentActionMap = {
   };
   /** Newest first. `query` (2+ characters) narrows to files whose path or
    *  text has the words, as the cloud vault's `files` does. `before` is the
-   *  last row's id, for the next page.
-   *  @deprecated Kept for one runner release: `vaultRpc` `files`
-   *  (.specs/vault-router.md → Compatibility). */
+   *  last row's id, for the next page. */
   vaultFiles: {
     payload: {
       query?: string;
@@ -3953,9 +3975,7 @@ export type BoardAgentActionMap = {
   /** Oakbox's search, run on the runner (.specs/runner-vault.md "Search
    *  across vaults"): the words in a file's name or text first; with none,
    *  the query embedded here and ranked by `<=>`. The query never leaves the
-   *  direct link.
-   *  @deprecated Kept for one runner release: `vaultRpc` `search`, or
-   *  `files` with `meaning`. */
+   *  direct link. */
   vaultSearch: {
     payload: {
       query: string;
@@ -3974,7 +3994,7 @@ export type BoardAgentActionMap = {
       contentType: string;
       /** Where the file goes; none is the Vault. */
       store?: RunnerStoreName;
-      /** A screen recording (.specs/screen-recording.md → Where a recording
+      /** A screen recording (.specs/screen-recording-places.md → Where a recording
        *  is stored): the words of the part kept, stored as the file's rows,
        *  and the trim the runner cuts with its ffmpeg before it stores it. */
       recording?: {
@@ -3995,9 +4015,8 @@ export type BoardAgentActionMap = {
     };
     result: { received: number; file: RunnerVaultFile | null };
   };
-  /** A signed read for one file (an R2-style presigned GET).
-   *  @deprecated Kept for one runner release: `vaultRpc` `downloadUrl`,
-   *  whose ticket `vaultRead` redeems as before. */
+  /** A signed read for one file (an R2-style presigned GET), redeemed with
+   *  `vaultRead`. */
   vaultDownload: {
     payload: { uploadId: string; store?: RunnerStoreName };
     result: { ticket: string; size: number; name: string; contentType: string };
@@ -4006,27 +4025,15 @@ export type BoardAgentActionMap = {
     payload: { ticket: string; offset: number; length: number };
     result: { content: string; encoding: 'base64' };
   };
-  /** The caller's own files only; another account's are kept and counted.
-   *  @deprecated Kept for one runner release: `vaultRpc` `deleteFiles`. */
+  /** The caller's own files only; another account's are kept and counted. */
   vaultDelete: {
     payload: { uploadIds: string[]; store?: RunnerStoreName };
     result: { deleted: number; kept: number };
   };
-  /** One procedure of the shared vault router (@shared/vault-core,
-   *  .specs/vault-router.md → Transports), answered by the runner's adapter:
-   *  the same procedure, input and output as on the server. `result` is
-   *  SuperJSON-encoded, as the server's tRPC transformer encodes it, so one
-   *  client link reads both. So far `files`, `search`, `downloadUrl` and
-   *  `deleteFiles`. */
-  vaultRpc: {
-    payload: {
-      path: 'files' | 'search' | 'downloadUrl' | 'deleteFiles';
-      input?: unknown;
-      /** The store the procedure runs on; none is the Vault. */
-      store?: RunnerStoreName;
-    };
-    result: { json: unknown; meta?: unknown };
-  };
+  // The shared vault router's one action. No client ever sent it; it was
+  // removed and the runner answers it with an error. The name stays until
+  // the runner's next major (.specs/versioning.md "Frozen surface").
+  vaultRpc: { payload: unknown; result: never };
   /** Owner only: let a vault peer in, or take them out. */
   vaultShareSet: {
     payload: { memberId: string; shared: boolean };
@@ -4191,7 +4198,7 @@ export type BoardAgentActionMap = {
     };
   };
   /** A long recording's edit where its file already is
-   *  (.specs/screen-recording.md → Long recordings), owner only: the take is
+   *  (.specs/screen-recording-places.md → Long recordings), owner only: the take is
    *  read from a store or a signed Factiii URL, cut if `trim` says so, and
    *  written into a store as a new file or sent to Factiii in presigned parts.
    *  Answers at once; `recordingCopyStatus` follows the job, which shows in
@@ -4319,9 +4326,15 @@ export type BoardAgentActionMap = {
   };
   /** A merge: what the backup holds and the store does not is added, and
    *  nothing there is changed. The Vault needs to be unlocked. A backup of
-   *  another computer's store takes that store's `key` from the device. */
+   *  another computer's store takes that store's `key` from the device; the
+   *  Vault's, the old Vault key and the device's copy of its `keyFile`. */
   vaultSnapshotRestore: {
-    payload: { store?: RunnerStoreName; name: string; key?: string };
+    payload: {
+      store?: RunnerStoreName;
+      name: string;
+      key?: string;
+      keyFile?: string;
+    };
     result: RunnerVaultSnapshots;
   };
   /** A device's viewing data into the owner's Vault (.specs/analytics.md

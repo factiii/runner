@@ -266,7 +266,7 @@ export function newTunnelNonce(): string {
 
 /**
  * The handle one tunnel's keeper renews its frp credential with
- * (`factiii-secrets tunnel-token --renew`, .specs/runner-link.md "Tunnel
+ * (`factiii-secrets tunnel-token --renew`, .specs/runner-token.md "Tunnel
  * credential"): `ftn1.<hmac>.<name>.<nonce>`, an HMAC of the tunnel's name and
  * a nonce under a key derived from `.session-key`, apart from the tab and
  * session tokens'. It opens nothing but a new tunnel credential, and only

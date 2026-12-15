@@ -1,7 +1,10 @@
 import { mkdirSync } from 'fs';
+import fs from 'fs/promises';
 import os from 'os';
 import path from 'path';
 
+import { CLIS } from './clis';
+import { AGENT_PROVIDERS, type AgentProvider } from './providers';
 import { runnerDir } from './runner-dir';
 
 // The runner's own Claude Code, Codex and Grok homes (CLAUDE_CONFIG_DIR,
@@ -18,33 +21,31 @@ import { runnerDir } from './runner-dir';
 // app, which uses the same runner dir). A dev runner (FACTIII_RUNNER_DIR) gets
 // its own set, like its own Keychain key.
 
-export const CLAUDE_HOME_ENV = 'CLAUDE_CONFIG_DIR';
-export const CODEX_HOME_ENV = 'CODEX_HOME';
-export const GROK_HOME_ENV = 'GROK_HOME';
+export const CLAUDE_HOME_ENV = CLIS.claude.homeEnv;
+export const CODEX_HOME_ENV = CLIS.codex.homeEnv;
+export const GROK_HOME_ENV = CLIS.grok.homeEnv;
 
 /** The runner-dir subfolder that holds the homes. */
 const AGENT_HOME_DIR = 'agent-home';
 
-export type AgentHomes = { claude: string; codex: string; grok: string };
+export type AgentHomes = Record<AgentProvider, string>;
+
+/** One value per CLI. */
+const perCli = (value: (cli: AgentProvider) => string): AgentHomes =>
+  Object.fromEntries(
+    AGENT_PROVIDERS.map((cli) => [cli, value(cli)])
+  ) as AgentHomes;
 
 /** The runner's own homes: `<runnerDir>/agent-home/{claude,codex,grok}`. */
 export function agentHomes(env: NodeJS.ProcessEnv = process.env): AgentHomes {
   const base = path.join(runnerDir(env), AGENT_HOME_DIR);
-  return {
-    claude: path.join(base, 'claude'),
-    codex: path.join(base, 'codex'),
-    grok: path.join(base, 'grok')
-  };
+  return perCli((cli) => path.join(base, cli));
 }
 
 /** The CLIs' own defaults, used when the vars are not set: `~/.claude`,
  *  `~/.codex` and `~/.grok`. */
 export function defaultAgentHomes(home: string = os.homedir()): AgentHomes {
-  return {
-    claude: path.join(home, '.claude'),
-    codex: path.join(home, '.codex'),
-    grok: path.join(home, '.grok')
-  };
+  return perCli((cli) => path.join(home, CLIS[cli].defaultHome));
 }
 
 /** The homes a CLI spawned from this env would use. After `applyAgentHomes`
@@ -56,11 +57,7 @@ export function cliHomes(
   home: string = os.homedir()
 ): AgentHomes {
   const fallback = defaultAgentHomes(home);
-  return {
-    claude: env[CLAUDE_HOME_ENV]?.trim() || fallback.claude,
-    codex: env[CODEX_HOME_ENV]?.trim() || fallback.codex,
-    grok: env[GROK_HOME_ENV]?.trim() || fallback.grok
-  };
+  return perCli((cli) => env[CLIS[cli].homeEnv]?.trim() || fallback[cli]);
 }
 
 /** claude's global state file, which holds the first-run (onboarding) flag:
@@ -82,12 +79,10 @@ export function agentHomeEnv(
   env: NodeJS.ProcessEnv = process.env
 ): Record<string, string> {
   const out: Record<string, string> = {};
-  const claude = env[CLAUDE_HOME_ENV]?.trim();
-  const codex = env[CODEX_HOME_ENV]?.trim();
-  const grok = env[GROK_HOME_ENV]?.trim();
-  if (claude) out[CLAUDE_HOME_ENV] = claude;
-  if (codex) out[CODEX_HOME_ENV] = codex;
-  if (grok) out[GROK_HOME_ENV] = grok;
+  for (const { homeEnv } of Object.values(CLIS)) {
+    const dir = env[homeEnv]?.trim();
+    if (dir) out[homeEnv] = dir;
+  }
   return out;
 }
 
@@ -108,7 +103,7 @@ export function applyAgentHomes(
   env: NodeJS.ProcessEnv = process.env
 ): AgentHomes {
   const homes = agentHomes(env);
-  for (const dir of [homes.claude, homes.codex, homes.grok]) {
+  for (const dir of Object.values(homes)) {
     // Best effort: a home that cannot be made fails at the CLI's first use
     // with its own message, which beats a runner that will not start.
     try {
@@ -117,8 +112,36 @@ export function applyAgentHomes(
       // See above.
     }
   }
-  env[CLAUDE_HOME_ENV] = homes.claude;
-  env[CODEX_HOME_ENV] = homes.codex;
-  env[GROK_HOME_ENV] = homes.grok;
+  for (const cli of AGENT_PROVIDERS) env[CLIS[cli].homeEnv] = homes[cli];
   return homes;
+}
+
+/**
+ * Link the person's own files into each CLI's home, so every CLI reads the
+ * same ones: `~/.agents/AGENTS.md` as the CLI's user rules file (CLAUDE.md or
+ * AGENTS.md, `userRulesFile`), and `~/.agents/skills` as its `skills` where
+ * the CLI does not read that folder itself (`linksSkills`).
+ *
+ * Only where nothing is: a file, a folder or a link already there is the
+ * person's choice and stays. A source that does not exist yet is skipped, so
+ * no CLI is handed a dangling link; the next ensure links it once it exists.
+ * Runs on every ensure (space-core provisionPluginLane).
+ */
+export async function linkPersonFiles(
+  homes: AgentHomes = cliHomes(),
+  home: string = os.homedir()
+): Promise<void> {
+  const rules = path.join(home, '.agents', 'AGENTS.md');
+  const skills = path.join(home, '.agents', 'skills');
+  const link = async (source: string, linkPath: string): Promise<void> => {
+    if (!(await fs.stat(source).catch(() => null))) return;
+    if (await fs.lstat(linkPath).catch(() => null)) return;
+    await fs.mkdir(path.dirname(linkPath), { recursive: true });
+    await fs.symlink(source, linkPath).catch(() => undefined);
+  };
+  for (const cli of AGENT_PROVIDERS) {
+    const { userRulesFile, linksSkills } = CLIS[cli];
+    await link(rules, path.join(homes[cli], userRulesFile));
+    if (linksSkills) await link(skills, path.join(homes[cli], 'skills'));
+  }
 }

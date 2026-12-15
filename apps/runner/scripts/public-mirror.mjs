@@ -106,12 +106,6 @@ async function sharedFilesReached() {
           b.onResolve({ filter: /^[^./]/ }, (args) =>
             args.path.startsWith('@shared/') ? undefined : { path: args.path, external: true }
           );
-          // The vault's Prisma client is generated at install; the mirror
-          // regenerates it from vault.prisma, so it is not a source to copy.
-          b.onResolve({ filter: /\/generated\/client$/ }, (args) => ({
-            path: args.path,
-            external: true
-          }));
         }
       }
     ]
@@ -194,28 +188,23 @@ function writeWorkspace(out, version, files) {
   writeJson(out, 'shared/all/package.json', sharedManifest('shared/all', files, { zod: all.dependencies.zod }, {}));
 
   // vault-core: the stores' access rules, the Ollama-only gate, encryption
-  // and the lock (.specs/runner-vault.md "vault-core"), and the vault router
-  // with its Prisma queries. Node's own crypto, so nothing past @shared/all,
-  // the router's tRPC and zod, and the Prisma client its postinstall
-  // generates from vault.prisma; tsx runs its tests and esbuild its
-  // no-network test.
+  // and the lock (.specs/runner-vault.md "vault-core"), and the inputs the
+  // server's Factiii file calls share. Node's own crypto, so nothing past
+  // @shared/all and zod; tsx runs its tests and esbuild its no-network test.
   const core = readJson('shared/vault-core/package.json');
   const coreManifest = sharedManifest(
     'shared/vault-core',
     files,
     {
-      '@prisma/client': core.dependencies['@prisma/client'],
       '@shared/all': 'workspace:*',
-      '@trpc/server': core.dependencies['@trpc/server'],
       zod: core.dependencies.zod
     },
     {
       esbuild: core.devDependencies.esbuild,
-      prisma: core.devDependencies.prisma,
       tsx: core.devDependencies.tsx
     }
   );
-  coreManifest.scripts = { postinstall: core.scripts.postinstall, test: core.scripts.test };
+  coreManifest.scripts = { test: core.scripts.test };
   writeJson(out, 'shared/vault-core/package.json', coreManifest);
 
   writeJson(out, 'package.json', {
@@ -234,7 +223,7 @@ function writeWorkspace(out, version, files) {
   });
   fs.writeFileSync(
     path.join(out, 'pnpm-workspace.yaml'),
-    'packages:\n  - "apps/runner"\n  - "shared/*"\n  - "configs/*"\nonlyBuiltDependencies:\n  - "@prisma/engines"\n  - prisma\n  - esbuild\n  - node-datachannel\n'
+    'packages:\n  - "apps/runner"\n  - "shared/*"\n  - "configs/*"\nonlyBuiltDependencies:\n  - esbuild\n  - node-datachannel\n'
   );
   // Hoisted like the monorepo: runner sources import zod through the shared
   // packages without declaring it. The age guard matches the monorepo's.
@@ -332,7 +321,6 @@ async function main() {
   const shared = (await sharedFilesReached()).filter((f) => !f.endsWith('/package.json'));
   const extra = [
     'shared/vault-core/vault.prisma',
-    'shared/vault-core/.gitignore',
     // esbuild reads these: target and class-field semantics. Without them the
     // mirror compiles the shared code differently from the release.
     'shared/all/tsconfig.json',

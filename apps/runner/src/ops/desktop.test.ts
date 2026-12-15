@@ -17,7 +17,7 @@ import { compareVersions, createOpsUpdater, nextStep, type Release } from './upd
 import { applyMacUpdate, parseLatestMacYml, stageMacRelease } from './updaterMac';
 import type { Exec } from './updateVerify';
 
-// Factiii Desktop's side of the ops user (.specs/ops-user.md, "Factiii
+// Factiii Desktop's side of the ops user (.specs/runner-desktop-setup.md, "Factiii
 // Desktop"): the stage it writes before the admin prompt, the migration in
 // the setup script and that a repeat (repair) never overwrites the ops
 // store, the status Desktop reads, and the updater's decisions and swap.

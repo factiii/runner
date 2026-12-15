@@ -33,10 +33,8 @@ const NODE_ALLOWED = new Set([
 
 /** Packages vault-core may reach. None of them opens a connection. */
 const PACKAGES_ALLOWED = new Set([
-  // Validation, in @shared/all and the router's inputs.
-  'zod',
-  // The router's procedures; served over the runner's link, by the runner.
-  '@trpc/server'
+  // Validation, in @shared/all and the shared inputs.
+  'zod'
 ]);
 
 /** Globals that reach the network without an import. */
@@ -86,13 +84,6 @@ async function bundle(entryPoints: string[] = modules) {
             imported.add(args.path);
             return { path: args.path, external: true };
           });
-          // The router's Prisma client, generated from vault.prisma: it runs
-          // on the runner's driver adapter (an IPC pipe to its own database
-          // process), never on a socket.
-          b.onResolve({ filter: /\/generated\/client$/ }, (args) => ({
-            path: args.path,
-            external: true
-          }));
         }
       }
     ]

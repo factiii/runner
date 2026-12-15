@@ -3,7 +3,7 @@ import type { RunnerTokenRefresh } from '@shared/all/domains/socket';
 
 import type { RunnerConfig } from './config';
 
-// The runner's side of its two tokens (.specs/runner-link.md, "Runner token"):
+// The runner's side of its two tokens (.specs/runner-token.md, "Runner token"):
 // when to ask the server for a new pair, what a usable answer looks like, what
 // changes in the stored config, and how the refresh token is kept apart from
 // everything a session can see. Pure, so the rules are tested without a

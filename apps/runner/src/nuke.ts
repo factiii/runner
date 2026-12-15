@@ -13,7 +13,7 @@ import {
   storedSecretKeys
 } from '@shared/all/helpers/board-agent-core/host-secrets';
 
-// Nuke a runner (.specs/runner-setup.md "Nuke a runner"): a clean erase of
+// Nuke a runner (.specs/runner-lifecycle.md "Nuke a runner"): a clean erase of
 // everything on it, secrets included. The order is the point:
 //
 //   plan → unpair on the server → stop the service → stop sessions (and

@@ -5,6 +5,7 @@ import {
   SESSION_FILE_CHUNKS_MAX,
   SESSION_MESSAGE_MAX
 } from '../domains/sessionRelay';
+import { aiCliSchema } from './aiSource';
 
 // The session relay's frames (.specs/card-sessions.md "Across runners";
 // domains/sessionRelay.ts). The server parses what a runner or the desktop
@@ -34,6 +35,8 @@ const filePart = z.union([
 ]);
 /** The opening message of a start, the same size as a message. */
 const text = z.string().trim().min(1).max(SESSION_MESSAGE_MAX);
+/** The most tabs one session reports agents in. */
+const MAX_TABS = 20;
 
 const relaySessionSchema = z.object({
   id: sessionId,
@@ -44,7 +47,23 @@ const relaySessionSchema = z.object({
   holder: z
     .object({ userId: z.string().max(32), name: z.string().max(200) })
     .optional(),
-  repo: z.string().max(200).optional()
+  repo: z.string().max(200).optional(),
+  /** The CLI it runs (.specs/ai-connector.md). Absent from older runners and
+   *  the desktop app. */
+  engine: aiCliSchema.optional(),
+  /** What its agent last said it was doing, one line. */
+  doing: z.string().max(200).optional(),
+  /** Its agents, when more than one is open in its tabs. */
+  agents: z
+    .array(
+      z.object({
+        tab: z.number().int().min(1).max(MAX_TABS),
+        state: z.enum(['working', 'idle', 'needs you', 'unreported']),
+        doing: z.string().max(200).optional()
+      })
+    )
+    .max(MAX_TABS)
+    .optional()
 });
 
 const relayBoardSchema = z.object({
@@ -101,7 +120,10 @@ const startArgs = z.object({
   cardId: cardId.optional(),
   baseBranch: z.string().trim().max(200).optional(),
   /** Code only: the board's repo to work in. Absent: its main repo. */
-  repo: z.string().trim().max(200).optional()
+  repo: z.string().trim().max(200).optional(),
+  /** The CLI it runs. Absent: the board's default. An older runner drops it
+   *  and starts the default. */
+  cli: aiCliSchema.optional()
 });
 
 /** Runner -> server, `runner:session-relay` (acked): a hypervisor tool's
@@ -172,6 +194,9 @@ export const sessionOpSchema = z.discriminatedUnion('op', [
     session: sessionId,
     text,
     messageId: z.string().uuid(),
+    /** For the agent in this tab only. An older runner drops it and gives it
+     *  to the session's own agent. */
+    tab: z.number().int().min(1).max(MAX_TABS).optional(),
     ...opBase
   }),
   z.object({ op: z.literal('start'), start: startArgs, ...opBase }),
@@ -201,3 +226,37 @@ export const runnerSkillsFrameSchema = z.discriminatedUnion('op', [
   })
 ]);
 export type RunnerSkillsFrame = z.infer<typeof runnerSkillsFrameSchema>;
+
+/** The most people one runner's Outside AI names. */
+export const OUTSIDE_AI_USERS_MAX = 50;
+
+/** `runners.outsideAiSet`, owner only: whether connected outside assistants
+ *  may reach this runner's sessions, and whose (.specs/ai-connector.md
+ *  "Outside AI, per runner"). */
+export const runnerOutsideAiSetSchema = z.object({
+  runnerId: z.number().int().positive(),
+  enabled: z.boolean(),
+  userIds: z.array(z.number().int().positive()).max(OUTSIDE_AI_USERS_MAX)
+});
+
+/** The AI connector's switches, per person (five `UserPreference` columns,
+ *  `aiConnectorOn` …, .specs/ai-connector.md "Switches"): the whole connector, then each kind of
+ *  AI. A job is reachable only when the connector, its kind and (for a
+ *  runner) its runner's Outside AI are all on. */
+export const aiConnectorSettingsSchema = z.object({
+  on: z.boolean(),
+  kinds: z.object({
+    claude: z.boolean(),
+    codex: z.boolean(),
+    grok: z.boolean(),
+    trons: z.boolean()
+  })
+});
+export type AiConnectorSettings = z.infer<typeof aiConnectorSettingsSchema>;
+export type AiConnectorKind = keyof AiConnectorSettings['kinds'];
+
+/** No UserPreference row: everything on, as the columns' defaults. */
+export const AI_CONNECTOR_DEFAULTS: AiConnectorSettings = {
+  on: true,
+  kinds: { claude: true, codex: true, grok: true, trons: true }
+};

@@ -5,10 +5,10 @@ import path from 'node:path';
 import { describe, it } from 'node:test';
 
 import {
-  runVaultBackupAction,
-  VAULT_BACKUP_ACTIONS,
-  VaultBackupStore
-} from './vaultBackupStore';
+  runAuthenticatorBackupAction,
+  AUTHENTICATOR_BACKUP_ACTIONS,
+  AuthenticatorBackupStore
+} from './authenticatorBackupStore';
 
 // The owner's vault backups on disk: a package is whole or absent, never
 // named by the client, capped in total, and only the newest few are kept.
@@ -27,11 +27,11 @@ const stored = (dir: string) =>
 /** A store on a clock the test moves. */
 const storeAt = (dir: string, limits = {}) => {
   const clock = { now: T };
-  return { clock, store: new VaultBackupStore(dir, limits, () => clock.now) };
+  return { clock, store: new AuthenticatorBackupStore(dir, limits, () => clock.now) };
 };
 
 /** Push `text` in one call. */
-const push = (store: VaultBackupStore, text: string, uploadId = UPLOAD) =>
+const push = (store: AuthenticatorBackupStore, text: string, uploadId = UPLOAD) =>
   store.write({
     uploadId,
     offset: 0,
@@ -322,37 +322,37 @@ describe('vault backups on the runner', () => {
 
   it('answers each action through the daemon entry point', () => {
     const { store } = storeAt(tmp());
-    assert.deepEqual([...VAULT_BACKUP_ACTIONS].sort(), [
+    assert.deepEqual([...AUTHENTICATOR_BACKUP_ACTIONS].sort(), [
       'vaultBackupDelete',
       'vaultBackupList',
       'vaultBackupReadChunk',
       'vaultBackupWrite'
     ]);
-    const written = runVaultBackupAction(store, 'vaultBackupWrite', {
+    const written = runAuthenticatorBackupAction(store, 'vaultBackupWrite', {
       uploadId: UPLOAD,
       offset: 0,
       content: b64('abc'),
       last: true,
       size: 3
     }) as { name: string };
-    const listed = runVaultBackupAction(store, 'vaultBackupList', {}) as {
+    const listed = runAuthenticatorBackupAction(store, 'vaultBackupList', {}) as {
       backups: { name: string }[];
     };
     assert.deepEqual(
       listed.backups.map((b) => b.name),
       [written.name]
     );
-    runVaultBackupAction(store, 'vaultBackupDelete', { name: written.name });
-    assert.deepEqual(runVaultBackupAction(store, 'vaultBackupList', {}), {
+    runAuthenticatorBackupAction(store, 'vaultBackupDelete', { name: written.name });
+    assert.deepEqual(runAuthenticatorBackupAction(store, 'vaultBackupList', {}), {
       backups: []
     });
     // A null payload is a refusal, not a crash.
     assert.throws(
-      () => runVaultBackupAction(store, 'vaultBackupWrite', null),
+      () => runAuthenticatorBackupAction(store, 'vaultBackupWrite', null),
       /upload id/
     );
     assert.throws(
-      () => runVaultBackupAction(store, 'getConfig', null),
+      () => runAuthenticatorBackupAction(store, 'getConfig', null),
       /Unhandled/
     );
   });

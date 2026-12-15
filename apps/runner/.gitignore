@@ -20,7 +20,3 @@ embedder/*
 !embedder/convert_onnx.py
 !embedder/requirements-onnx.txt
 !embedder/overrides-onnx.txt
-# The vault router probe's generated client (probe/generate.mjs).
-probe/generated/
-probe/vault.prisma
-probe/engine/

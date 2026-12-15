@@ -31,7 +31,7 @@ import path from 'node:path';
 import { CONFIG_DIR } from './paths';
 import { readSecureJson, writeSecureJson } from './secureFile';
 
-// The runner's Git connections (.specs/runner-setup.md "Git connections"):
+// The runner's Git connections (.specs/runner-git.md "Git connections"):
 // GitHub accounts held once, at the runner root, sealed under the machine
 // keychain key like each board's own file (agent-adapter.ts). Boards point
 // at one by id; agent-adapter.ts resolves a board's token and identity from

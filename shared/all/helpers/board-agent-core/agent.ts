@@ -477,27 +477,8 @@ export async function spawnAgent(
   };
 }
 
-/** Coerce model output into a valid git branch name. */
-function sanitizeBranchName(raw: string): string {
-  const cleaned = raw
-    .trim()
-    .split('\n')[0]
-    .toLowerCase()
-    .replace(/\s+/g, '-')
-    .replace(/[^a-z0-9/_.-]/g, '')
-    .replace(/-{2,}/g, '-')
-    // git-invalid forms: consecutive dots, '.lock' suffix, and components
-    // that start with '.' or end with '.lock' are all rejected by git.
-    .replace(/\.{2,}/g, '.')
-    .replace(/(^|\/)\./g, '$1')
-    .replace(/\.lock(\/|$)/g, '$1')
-    .replace(/^[-/.]+|[-/.]+$/g, '')
-    .slice(0, 60);
-  return cleaned || 'board-ai-changes';
-}
-
-/** One-shot agent run for the short text generations (commit message, branch
- *  name). Never rejects; falls back instead. */
+/** One-shot agent run for the short text generations (commit message).
+ *  Never rejects; falls back instead. */
 async function agentOneShot(
   provider: AgentProvider,
   target: ExecTarget,
@@ -518,24 +499,6 @@ async function agentOneShot(
   } catch {
     return fallback;
   }
-}
-
-/** Suggest a branch name for the diff, for a card started without one. */
-export function generateBranchName(
-  provider: AgentProvider,
-  target: ExecTarget,
-  diff: string,
-  taskTitle: string,
-  cwd?: string
-): Promise<string> {
-  return agentOneShot(
-    provider,
-    target,
-    `${prompts.branchName}\n\nTask: ${taskTitle}\n\n${diff.slice(0, 8000)}`,
-    'board-ai-changes',
-    sanitizeBranchName,
-    cwd
-  );
 }
 
 /** Generate a conventional commit message using the provider on the target. */

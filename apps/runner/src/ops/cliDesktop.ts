@@ -16,7 +16,7 @@ import { opsStatusReport } from './status';
 import { applyMacUpdate } from './updaterMac';
 
 // The `ops` commands Factiii Desktop's "Set up this computer" and its ops
-// panel drive (.specs/ops-user.md, "Factiii Desktop"). Each answers JSON on
+// panel drive (.specs/runner-desktop-setup.md, "Factiii Desktop"). Each answers JSON on
 // stdout, so Desktop reads results, never scrapes text. None of them uses
 // sudo: the one privileged step is Desktop's admin prompt.
 

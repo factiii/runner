@@ -1,7 +1,7 @@
 import { z } from 'zod';
 
 // The security watch's intake (.specs/security-watch.md): what the shared
-// runner's `security-watch` job sends to `admin.securityFindings.report`.
+// runner's `security-watch` job posts to `/webhooks/security-report`.
 // The repo's open Dependabot alerts (from `gh api`; only the fields the server
 // keeps, zod drops the rest) and the production server's OS findings.
 

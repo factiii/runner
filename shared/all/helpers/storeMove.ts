@@ -14,9 +14,12 @@ import type { RunnerStore, VaultStore } from './vaultSearchMerge';
 // - Factiii → Runner or Vault: the app fetches the Factiii copy, sends it
 //   to the runner over the direct link, then deletes it from Factiii.
 // - Vault → Factiii is not offered: the Vault never leaves the runner (rule 3).
-// - A file synced from OneDrive does not move: its bytes are in the drive,
-//   and the next sync would write it back. It can be copied out instead
-//   ("Keep a copy in…", `copyItem`), and the original stays in OneDrive.
+// - A file synced from OneDrive moves only to the Vault, and only when the
+//   owner picks Move: the Vault gets a copy, Factiii lets go of its row, and
+//   the item goes on its folder's skip list so the next sync leaves it alone
+//   (`syncedMoveTargets`; the server's `deleteFile` with `forGood`). The
+//   original stays in OneDrive. It can also be copied out ("Keep a copy
+//   in…", `copyItem`), staying in Factiii too.
 //
 // The logic is here, the I/O is each app's (`MoveIO`), so web and phone move
 // the same way.
@@ -61,6 +64,8 @@ export const MOVE_PUBLISHED =
   'This file is published. Take the post down to move it.';
 export const MOVE_SYNCED =
   'This file is synced from your OneDrive, so it stays in Factiii.';
+export const MOVE_SYNCED_TO_VAULT =
+  'This file is synced from your OneDrive. Move to Vault takes it out of Factiii and the sync leaves it alone from then on; the original stays in your OneDrive.';
 export const MOVE_SYNCED_RUNNER =
   'This file is synced from your OneDrive, so it stays in Runner.';
 export const MOVE_NO_RUNNER =
@@ -100,6 +105,15 @@ export function cloudMoveBlock(file: {
   if (file.published) return 'published';
   if (file.uploadSource && file.uploadSource !== 'S3') return 'synced';
   return null;
+}
+
+/** Where a file blocked from moving can still go when its owner picks Move:
+ *  a Factiii file synced from OneDrive, to the Vault only, never by itself. */
+export function syncedMoveTargets(
+  block: MoveBlock | null | undefined,
+  { runner }: { runner: boolean }
+): VaultStore[] {
+  return block === 'synced' && runner ? ['vault'] : [];
 }
 
 /** A runner file that cannot move: one on a runner shared with the reader,
@@ -305,6 +319,43 @@ export async function moveItems(
   }
   return result;
 }
+
+/** One item of a batch (Organize's picks), with why it cannot move, if not. */
+export type MovePick = { item: MoveItem; block: MoveBlock | null };
+
+/** Several picked items to `to` in one go (.specs/oakbox-stores.md → Several
+ *  at once): each blocked one stays with its reason, the rest go through
+ *  `moveItems`, so a batch is checked and moved exactly as single moves are. */
+export async function moveMany(
+  picks: MovePick[],
+  to: VaultStore,
+  io: MoveIO,
+  opts: { runner: boolean }
+): Promise<MoveResult> {
+  const goes = ({ block }: MovePick) =>
+    !block || syncedMoveTargets(block, opts).includes(to);
+  const result = await moveItems(
+    picks.filter(goes).map((pick) => pick.item),
+    to,
+    io,
+    opts
+  );
+  for (const { item, block } of picks) {
+    if (block && !goes({ item, block })) {
+      result.failed.push({
+        id: item.id,
+        name: item.name,
+        error: MOVE_BLOCK_NOTE[block]
+      });
+    }
+  }
+  return result;
+}
+
+/** The toast's title after a batch that left some behind; its body is the
+ *  first one's reason. */
+export const movedSomeTitle = (result: MoveResult): string =>
+  `Moved ${result.moved.length} of ${result.moved.length + result.failed.length}. ${result.failed.length} stayed where they were.`;
 
 /** Keep a copy of a OneDrive-synced file in `to`; the original stays in the
  *  drive. Throws why not. */

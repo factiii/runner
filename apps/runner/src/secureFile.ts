@@ -175,7 +175,7 @@ function reseal(filePath: string, plain: Buffer): void {
 }
 
 /** Encrypt and write a connection file. Throws rather than writing plaintext. */
-function writeSecureBuffer(filePath: string, plain: Buffer): void {
+export function writeSecureBuffer(filePath: string, plain: Buffer): void {
   atomicWrite(filePath, encrypt(plain, requireKeychainKey()));
 }
 

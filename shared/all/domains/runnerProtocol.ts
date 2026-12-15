@@ -91,7 +91,7 @@ export const RUNNER_FEATURES = [
    *  `changes` on a turn) and each store's audit log (`vaultAudit`). */
   'vaultChanges',
   /** `recordingCopy` and `recordingCopyStatus`: a long recording cut or
-   *  moved where its file is (.specs/screen-recording.md → Long recordings). */
+   *  moved where its file is (.specs/screen-recording-places.md → Long recordings). */
   'recordingCopy',
   /** `recordingCompose`: a new video made from earlier recordings
    *  (.specs/screen-recording.md → Make a video), followed with
@@ -100,16 +100,27 @@ export const RUNNER_FEATURES = [
   /** `runner:ai-prompt`: the server asks the owner's own AI for a feature it
    *  starts itself (a private post's auto-tag, .specs/auto-tag.md). */
   'serverAiPrompt',
+  /** `runner:youtube-transcript`: the server asks the owner's runner to
+   *  fetch a YouTube transcript with its own yt-dlp and keep it there
+   *  (.specs/scrapers.md → "YouTube on the runner"). */
+  'youtubeTranscript',
   /** `runnerMigrateExport`, `runnerMigrateImport`, `runnerMigrateServers`:
-   *  Move to a new runner from the app (.specs/runner-setup.md). */
+   *  Move to a new runner from the app (.specs/runner-lifecycle.md). */
   'runnerMigrate',
   /** The scratchpad lists files in folders (`qa/shot.png`) and
    *  `scratchpadDeleteFolder` deletes one (.specs/scratchpad.md). */
   'scratchpadFolders',
+  /** `scratchpadReview` and `review` on scratchpadList items: an Approved
+   *  tick and a comment per item (.specs/scratchpad.md "Reviews"). */
+  'scratchpadReviews',
   /** More than one repo on a board (.specs/multi-repo-boards.md): `repoAdd`,
    *  `repoRemove`, `repos` on getConfig, and `repo` on cardExecute,
    *  cardRemoteBranches, repoDefaults and start_session. */
-  'multiRepo'
+  'multiRepo',
+  /** `audit` on `runner:job-end` (the audit log's line count and last
+   *  line's hash), and `checkLine` on `auditRead`, answered with `lineHash`
+   *  and `clearedAt` (.specs/runner-secrets-gate.md "Audit log"). */
+  'auditHead'
 ] as const;
 export type RunnerFeature = (typeof RUNNER_FEATURES)[number];
 
@@ -196,6 +207,7 @@ export const ACTION_FEATURE: Partial<Record<BoardAgentAction, RunnerFeature>> =
     runnerMigrateImport: 'runnerMigrate',
     runnerMigrateServers: 'runnerMigrate',
     scratchpadDeleteFolder: 'scratchpadFolders',
+    scratchpadReview: 'scratchpadReviews',
     repoAdd: 'multiRepo',
     repoRemove: 'multiRepo'
   };

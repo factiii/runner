@@ -368,6 +368,8 @@ export function partActions(
   if (res.installed && part.service && service) {
     if (!service.running) actions.push('start');
     else if (service.ours) actions.push('stop');
+    // Ollama's loaded models, ours or not: their memory back, the server up.
+    if (service.running && part.id === 'local-ai') actions.push('unload');
   }
   if (removable.length > 0) actions.push('remove');
   return actions;

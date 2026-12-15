@@ -17,6 +17,7 @@ import { ACTIVITY_REFUSAL, ACTIVITY_SETTINGS_REFUSAL, mayOpenActivity, mayWatchJ
 import { type ActivityBoard, createActivityHost, readOllamaService } from './daemonActivity';
 import { JobHistory } from './history';
 import { JobRegistry } from './registry';
+import { ollamaSpeeds } from '../vault/askEngines';
 
 // The runner's Activity (card 9b50ee2e) against temporary folders and fake
 // boards: the registry, Vault jobs kept as metadata only, History's search
@@ -456,5 +457,12 @@ describe('the Ollama service row', () => {
       running: true,
       models: [{ name: 'qwen3:8b', memoryMb: 5120 }]
     });
+    // After an answer, the row carries its speed.
+    ollamaSpeeds.set('qwen3:8b', 41.6);
+    assert.deepEqual(await readOllamaService('http://x', async () => true, up), {
+      running: true,
+      models: [{ name: 'qwen3:8b', memoryMb: 5120, tokensPerSecond: 42 }]
+    });
+    ollamaSpeeds.clear();
   });
 });

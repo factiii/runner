@@ -159,8 +159,8 @@ model Post {
   status               PostStatus         @default(PUBLISHED)
   // A PRIVATE post anyone with its link can open (posts.singlePost); feeds, search and profiles still skip it.
   linkShared           Boolean            @default(false)
-  // When a DELETED post is due to be scrubbed (.specs/status-enums.md →
-  // PostStatus). Every path that deletes a post sets it; null on a DELETED row
+  // When a DELETED post is due to be scrubbed (.specs/deletion.md →
+  // DELETED and the scrub). Every path that deletes a post sets it; null on a DELETED row
   // means it was already scrubbed. Also the end of the author's restore window.
   deletionScheduledAt  DateTime?
   deletedById          Int?
@@ -288,6 +288,11 @@ model VaultFolder {
   // one completes, or after Graph refused it as too old; a sync without it
   // walks the whole folder.
   deltaLink    String?
+  // Graph item ids the sync leaves alone: files the owner moved to the Vault
+  // themselves (.specs/oakbox-stores.md → "A OneDrive file moves to the
+  // Vault"). They stay in OneDrive, and without this the next sync adds them
+  // back.
+  skippedItemIds String[]       @default([])
   // Where new Oakbox files go (.specs/file-vault.md → Primary storage). At most
   // one per user (helpers/vaultPrimary.ts enforces it); none means R2.
   primary      Boolean           @default(false)
@@ -403,7 +408,7 @@ enum UploadSource {
   GOOGLE_DRIVE
   DROPBOX
   // A screen recording kept on the owner's runner, not in R2
-  // (.specs/screen-recording.md → Where a recording is stored): RUNNER is its
+  // (.specs/screen-recording-places.md → Where a recording is stored): RUNNER is its
   // Runner, VAULT its Vault. `externalId` is `<runnerId>:<fileId>`, the
   // file's id in that store; `key` and the RAW variant are the small poster
   // frame kept on Factiii, so the post renders while the runner is off.

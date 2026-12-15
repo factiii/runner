@@ -16,6 +16,7 @@ import {
   RESEARCH_ROOT_SLUG,
   splitForTagging
 } from '@shared/all/helpers/categoryRules';
+import { PROVIDERS } from '@shared/all/helpers/board-agent-core/providers';
 import { parseDocumentDate } from '@shared/all/helpers/documentDate';
 import { joinRows } from '@shared/all/helpers/postContent';
 import type { RunnerCategorizePayload } from '@shared/all/validators';
@@ -310,7 +311,7 @@ export class VaultCategorize {
         throw new Error(`${payload.model ?? 'That model'} is not on this runner. Pick another.`);
       }
     } else if (!models.cli.includes(payload.engine)) {
-      throw new Error(`${payload.engine === 'claude' ? 'Claude' : 'Codex'} is not added on this runner.`);
+      throw new Error(`${PROVIDERS[payload.engine].label} is not added on this runner.`);
     }
     const files = await this.db.query<Waiting>(
       `SELECT u."id" AS "uploadId", p."id" AS "postId", COALESCE(u."name", u."key") AS "name"

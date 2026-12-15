@@ -98,14 +98,14 @@ export type SecretsBridgeHandlers = {
   whoami?: (token: string) => Promise<void>;
   /** The runner's access token as it is now, for `factiii-expose`: frpc
    *  presents it to frps when it opens a tunnel, and nothing on disk holds it
-   *  any more (.specs/runner-link.md, "Runner credential service"). Carries the
+   *  any more (.specs/runner-token.md, "Runner credential service"). Carries the
    *  session token; the handler refuses one this runner did not issue. The
    *  answer is that one token and nothing from the secrets store. Absent or
    *  throwing = this host opens no tunnels (desktop).
    *  `tunnel`: the name `factiii-expose` is opening, which also gets a
    *  renewal handle for that tunnel's keeper (`renew` in the answer).
    *  `renew`: that handle instead of a session token, for the keeper's
-   *  renewals (.specs/runner-link.md "Tunnel credential"). */
+   *  renewals (.specs/runner-token.md "Tunnel credential"). */
   tunnelToken?: (
     token: string,
     ask: { tunnel?: string; renew?: string }

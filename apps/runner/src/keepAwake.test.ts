@@ -4,6 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { describe, it } from 'node:test';
 
+import { JobRegistry } from './activity/registry';
 import {
   AUTO_GRACE_MS,
   AUTO_POLL_MS,
@@ -13,7 +14,9 @@ import {
   parsePmsetBatt,
   type RunnerPower,
   type SpawnHolder,
-  windowsHoldScript
+  windowsHoldScript,
+  type WorkReader,
+  workFromActivity
 } from './keepAwake';
 
 const NOW = Date.UTC(2026, 9, 24, 20);
@@ -115,7 +118,7 @@ describe('keep-awake', () => {
 
   describe('automatic', () => {
     /** A runner with work you set, a clock you move, and a timer you see. */
-    function auto(file = tmpFile()) {
+    function auto(file = tmpFile(), read?: WorkReader) {
       const { runs, caffeinate } = fake();
       const work = { sessions: 0, jobs: 0 };
       const clock = { at: NOW };
@@ -131,7 +134,7 @@ describe('keep-awake', () => {
         caffeinate,
         now: () => clock.at,
         platform: 'darwin',
-        work: () => work,
+        work: read ?? (() => work),
         every
       });
       const live = () => runs.filter((r) => !r.stopped);
@@ -183,6 +186,35 @@ describe('keep-awake', () => {
       a.keep.tick();
       assert.equal(a.live().length, 1);
       assert.equal(a.runs.length, 2);
+    });
+
+    it('holds through Categorize, Findings and a model pull in the Activity registry', () => {
+      const registry = new JobRegistry({ history: null, now: () => NOW });
+      const a = auto(tmpFile(), () => workFromActivity(registry.running(), 0));
+      const tagging = registry.start({ type: 'tagging' });
+      a.keep.set({ on: true, until: null, auto: true });
+      assert.equal(a.live().length, 1);
+      assert.deepEqual(a.keep.state().work, { sessions: 0, jobs: 1, holding: true, releaseAt: null });
+      // Findings and a model pull carry it past the grace after Categorize ends.
+      const findings = registry.start({ type: 'findings' });
+      const pull = registry.start({ type: 'model-download' });
+      tagging.end('done');
+      findings.end('done');
+      a.clock.at = NOW + AUTO_GRACE_MS + 1;
+      a.keep.tick();
+      assert.equal(a.live().length, 1);
+      pull.end('done');
+      a.keep.tick();
+      a.clock.at += AUTO_GRACE_MS;
+      a.keep.tick();
+      assert.equal(a.live().length, 0);
+    });
+
+    it('counts coding jobs as sessions and the rest as jobs', () => {
+      assert.deepEqual(
+        workFromActivity([{ type: 'coding' }, { type: 'tagging' }, { type: 'ask' }], 2),
+        { sessions: 1, jobs: 4 }
+      );
     });
 
     it('work in the grace resets it', () => {

@@ -60,6 +60,17 @@ const CALLER_CERT = 'DD:EE:FF:02';
 const LINK = { runner: `sha-256 ${RUNNER_CERT}`, peer: `sha-256 ${CALLER_CERT}` };
 const onLink = () => ({ local: sdp(RUNNER_CERT), remote: sdp(CALLER_CERT.toLowerCase()) });
 
+/** The key file as a stand-in for secureFile's sealing, which would reach the
+ *  machine keychain: plain bytes, and every write seen. */
+const keyWrites: string[] = [];
+const keyFile = {
+  read: (file: string) => (fs.existsSync(file) ? fs.readFileSync(file) : null),
+  write: (file: string, plain: Buffer) => {
+    keyWrites.push(file);
+    fs.writeFileSync(file, plain, { mode: 0o600 });
+  }
+};
+
 const dirs: string[] = [];
 function setup() {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'daemon-mail-'));
@@ -72,7 +83,8 @@ function setup() {
       wakes.push(push);
       unreads.push(unread);
     },
-    now: () => clock.now
+    now: () => clock.now,
+    keyFile
   });
   mail.bindLink(owner, onLink);
   const hello = mail.handle('mailHello', { nonce: 'n'.repeat(24) }, owner) as {
@@ -157,7 +169,7 @@ describe('daemon mail', () => {
     );
     // The same key after a restart: the signed address stays good.
     t.mail.close();
-    const again = createDaemonMail(t.dir, String(OWNER_ID), { wake: () => undefined });
+    const again = createDaemonMail(t.dir, String(OWNER_ID), { wake: () => undefined, keyFile });
     again.bindLink(owner, onLink);
     const hello = again.handle('mailHello', { nonce: 'x'.repeat(24) }, owner) as {
       mailKey: string;
@@ -166,6 +178,22 @@ describe('daemon mail', () => {
     assert.equal(hello.mailKey, t.hello.mailKey);
     assert.equal(hello.enabled, true);
     again.close();
+  });
+
+  it('keeps its key through the sealed key file, and never replaces one it cannot open', () => {
+    const t = setup();
+    const file = path.join(t.dir, 'mail', 'mail.key');
+    assert.ok(keyWrites.includes(file));
+    t.mail.close();
+    const before = fs.readFileSync(file);
+    const locked = createDaemonMail(t.dir, String(OWNER_ID), {
+      wake: () => undefined,
+      keyFile: { read: () => null, write: keyFile.write }
+    });
+    locked.bindLink(owner, onLink);
+    assert.throws(() => locked.handle('mailHello', { nonce: 'x'.repeat(24) }, owner), /cannot be opened/);
+    assert.deepEqual(fs.readFileSync(file), before);
+    locked.close();
   });
 
   it('signs the hello for one link: its own certificate and the caller’s, or nothing', () => {

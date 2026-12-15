@@ -130,7 +130,7 @@ export const ACCOUNT_PASSWORD_MARK = 'FACTIII_ACCOUNT_PASSWORD=';
 
 const ACCOUNT_NAME = /^[a-z_][a-z0-9_-]{0,30}$/;
 
-/** A standard macOS account of its own for the runner (.specs/ops-user.md,
+/** A standard macOS account of its own for the runner (.specs/runner-desktop-setup.md,
  *  "Its own account"), made once: `sysadminctl -addUser` with no password,
  *  then a random password made here and set through dscl's stdin (never in
  *  any process's arguments), printed on the marked line and kept nowhere.

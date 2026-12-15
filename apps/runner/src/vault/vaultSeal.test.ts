@@ -102,6 +102,9 @@ after(async () => {
 describe('the encrypted Vault on the daemon', () => {
   let first: RunnerVaultFile;
   let vaultKey = '';
+  /** A backup, its Vault key and a device's copy of its key file, for after
+   *  the Vault is gone. */
+  let lostDisk = { name: '', vaultKey: '', keyFile: '' };
 
   it('encrypts a plaintext Vault with files in place', async () => {
     first = await add('notes/plain-before.txt', 'PLAIN-BEFORE-MARKER in a file from before step 4');
@@ -201,8 +204,18 @@ describe('the encrypted Vault on the daemon', () => {
   });
 
   it('changes the Vault key without touching the data', async () => {
+    // The owner's devices keep the key file; a change gives them a new one.
+    const copyBefore = (await call('vaultSnapshots', { withKey: true })).keyFile;
+    assert.ok(copyBefore);
     const shown = await call('vaultKeyChangeStart', {});
     await call('vaultKeyChange', { pendingId: shown.pendingId, vaultKey: shown.vaultKey });
+    const copyAfter = (await call('vaultSnapshots', { withKey: true })).keyFile;
+    assert.equal(copyAfter, fs.readFileSync(path.join(vaultRoot, 'keys.json'), 'utf-8'));
+    assert.notEqual(copyAfter, copyBefore);
+    assert.notEqual(JSON.parse(copyAfter ?? '{}').keySetAt, JSON.parse(copyBefore).keySetAt);
+    assert.equal((await call('vaultSnapshots', {})).keyFile, undefined);
+    // Never the Vault key itself, which is not on the runner.
+    assert.equal(copyAfter?.includes(shown.vaultKey), false);
     await call('vaultLock', {});
     await assert.rejects(() => call('vaultUnlock', { vaultKey }), { message: WRONG_VAULT_KEY });
     vaultKey = shown.vaultKey;
@@ -247,6 +260,11 @@ describe('the encrypted Vault on the daemon', () => {
     // Run again, it adds nothing.
     assert.deepEqual((await call('vaultSnapshotRestore', { name: snapshot.name })).restored?.files, 0);
     assert.equal(fs.existsSync(path.join(vaultRoot, 'set-aside')), false);
+    lostDisk = {
+      name: snapshot.name,
+      vaultKey,
+      keyFile: (await call('vaultSnapshots', { withKey: true })).keyFile ?? ''
+    };
     await call('vaultLock', {});
   });
 
@@ -301,6 +319,33 @@ describe('the encrypted Vault on the daemon', () => {
     assert.match(await read(files[0]!.id), /RUNNER-STORAGE-MARKER/);
     // Nothing left to forget on a Vault with no key.
     await assert.rejects(() => call('vaultErase', { confirm: 'ERASE' }), /not encrypted yet/);
+  });
+
+  it('reopens an old Vault’s backup with a device’s copy of its key file and its Vault key', async () => {
+    // A new Vault under a new key, as on a new disk: the old key file is gone.
+    const shown = await call('vaultKeySetupStart', {});
+    await call('vaultKeySetup', { pendingId: shown.pendingId, vaultKey: shown.vaultKey });
+    assert.deepEqual((await call('vaultFiles', { store: 'vault' })).files, []);
+    const { name, keyFile } = lostDisk;
+    assert.ok(name && keyFile);
+
+    // The backup alone opens nothing, nor the copy with the wrong key.
+    await assert.rejects(() => call('vaultSnapshotRestore', { name }), /another Vault/);
+    await assert.rejects(() => call('vaultSnapshotRestore', { name, key: lostDisk.vaultKey }), /another Vault/);
+    await assert.rejects(() => call('vaultSnapshotRestore', { name, keyFile, key: shown.vaultKey }), {
+      message: WRONG_VAULT_KEY
+    });
+    await assert.rejects(() => call('vaultSnapshotRestore', { name, keyFile: '{', key: lostDisk.vaultKey }), /cannot be read/);
+
+    const restored = await call('vaultSnapshotRestore', { name, keyFile, key: lostDisk.vaultKey });
+    assert.equal(restored.restored?.files, 2);
+    const { files } = await call('vaultFiles', { store: 'vault' });
+    assert.deepEqual(files.map((file) => file.name).sort(), ['later.txt', 'notes/plain-before.txt']);
+    assert.match(await read(first.id), /PLAIN-BEFORE-MARKER/);
+    // Kept under the new Vault's key from now on.
+    await call('vaultLock', {});
+    await call('vaultUnlock', { vaultKey: shown.vaultKey });
+    assert.match(await read(first.id), /PLAIN-BEFORE-MARKER/);
   });
 });
 

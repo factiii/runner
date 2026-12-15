@@ -89,6 +89,38 @@ which on a phone means they cannot.
   survives the session that drew on it. Clean up what has gone stale:
   `rm "$SCRATCHPAD/old-thing.png"`.
 
+## Reading the user's answers
+
+The user may tick **Approved** or write a comment on an item. Read
+`$SCRATCHPAD/.reviews.json`: `{ "<file name>": { "approved": true,
+"comment": "...", "at": "<iso time>", "by": "<username>" } }`, keyed by the
+same name you wrote (`qa/login.png`). An item nobody reviewed has no entry, and
+deleting an item drops its entry. Read it, don't write it: it is the user's.
+
+## Asking the user
+
+To ask the user something and get the answer back in your chat, write the
+question to `$SCRATCHPAD/ask/<short-name>.md` with your session on the first
+line:
+
+```bash
+mkdir -p "$SCRATCHPAD/ask"
+cat > "$SCRATCHPAD/ask/which-db.md" <<MD
+from: $FACTIII_SESSION
+# Which database for the cache?
+- **A. Postgres** (already running) - my suggestion
+- B. Redis
+MD
+```
+
+The panel shows it with an answer box, a Submit button, a photo button and an
+Approved tick. Each time the user submits or ticks, the answer arrives in your
+chat as a message (`jon answered ask/which-db.md: approved. "A"`); a photo
+comes as `photo: <path>` in the answer, a file on this machine you can read.
+It is also in `.reviews.json` under `ask/which-db.md`, so a question asked
+without `from:` (or by a session that has ended) is answered there only.
+Delete the file once you have acted on the answer. One question per file.
+
 ## When to reach for it
 
 Use it whenever the answer is easier to look at than to read: a screenshot of

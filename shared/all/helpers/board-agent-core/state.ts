@@ -45,8 +45,8 @@ export type CardRecord = {
   taskTitle: string;
   targetBranch: string;
   startedAt: number;
-  /** Original task prompt + any parked question, so the pipeline can be
-   *  auto-resumed from its recorded phase after a runner restart. */
+  /** Always empty: kept in the stored shape, which an earlier runner reads
+   *  back (.specs/versioning.md "Frozen surface"). */
   prompt: string;
   pendingQuestion: string;
 };

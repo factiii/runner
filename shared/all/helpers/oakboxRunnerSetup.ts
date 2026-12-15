@@ -6,7 +6,7 @@ import type {
 } from '../domains/electron';
 import type { RunnerPartId } from '../validators/runnerParts';
 import { isAgentProvider } from './board-agent-core/providers';
-import { RUNNER_UNKNOWN_ACTION_PREFIX } from './runnerVaultBackup';
+import { RUNNER_UNKNOWN_ACTION_PREFIX } from './runnerAuthenticatorBackup';
 import { storeErrorText } from './storeErrors';
 
 // Setting up a runner from Oakbox > Account > Backend (.specs/oakbox.md

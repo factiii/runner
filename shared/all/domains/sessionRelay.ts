@@ -1,3 +1,5 @@
+import type { AiJob } from './aiRuns';
+
 // Sessions across runners (.specs/card-sessions.md "Across runners", card
 // 6336db91): a session on one runner lists, reads, messages and starts
 // sessions on another runner, or on the desktop app's local agent, through
@@ -142,6 +144,19 @@ export type RelaySession = {
   holder?: { userId: string; name: string };
   /** The extra repo a Code session works in. Absent: the board's main repo. */
   repo?: string;
+  /** The CLI it runs. Absent from an older runner or the desktop app. */
+  engine?: 'claude' | 'codex' | 'grok';
+  /** What its agent last said it was doing. */
+  doing?: string;
+  /** Its agents, when more than one is open in its tabs. */
+  agents?: RelaySessionAgent[];
+};
+
+/** One agent of several in a session's tabs, as the directory carries it. */
+export type RelaySessionAgent = {
+  tab: number;
+  state: 'working' | 'idle' | 'needs you' | 'unreported';
+  doing?: string;
 };
 
 /** What a runner says it can do, for list_runners. Probed once at start
@@ -235,7 +250,13 @@ export type SessionOpAck =
 export type SessionRelayAnswer =
   | { error: string }
   | { runners: RelayRunner[] }
-  | { sessions: RelaySessionRow[]; unreachable?: string[] }
+  | {
+      sessions: RelaySessionRow[];
+      unreachable?: string[];
+      /** The person's other AI jobs: routines, their runs and server AI
+       *  jobs (.specs/ai-connector.md). Absent from an older server. */
+      jobs?: AiJob[];
+    }
   | { read: RelayRead; messages: RelayMessageStatus[] }
   | { messageId: string; state: RelayMessageState; hold?: RelayMessageHold }
   | { sessionId: string }

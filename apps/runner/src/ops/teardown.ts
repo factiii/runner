@@ -1,7 +1,7 @@
 import { type OpsIdentity, opsTargetRefusal, PROD_OPS } from '@shared/all/helpers/board-agent-core/ops-identity';
 
 // The ops user's teardown, for a nuke (.specs/ops-user.md, "Teardown";
-// .specs/runner-setup.md, "Nuke a runner"): the root half of what setup
+// .specs/runner-lifecycle.md, "Nuke a runner"): the root half of what setup
 // made, undone. Printed by `factiii-runner ops teardown-script`, run behind
 // one admin prompt (Factiii Desktop's, or `| sudo sh` by the person), never
 // by the runner or an agent. Only what setup made goes: the ops service and

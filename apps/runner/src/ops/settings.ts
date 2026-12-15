@@ -10,6 +10,8 @@ import {
 } from '@shared/all/helpers/board-agent-core/ops-identity';
 import { z } from 'zod';
 
+import { readDevVmSettings } from '../devVm/settings';
+
 // The runner's ops-user setting (.specs/ops-user.md): `ops.json` in the
 // runner dir, `{ "enabled": false, "runDir": "/private/var/factiii-ops-run" }`.
 // OFF unless the file says otherwise. Read at daemon start; changing it takes
@@ -79,6 +81,36 @@ export function writeOpsSettings(configDir: string, settings: OpsSettings): void
     `${JSON.stringify(settingsSchema.parse(settings), null, 2)}\n`,
     { mode: 0o600 }
   );
+}
+
+/** The one sentence a runner stops with when the ops user and the dev VM are
+ *  both on (.specs/ops-user.md "Modes"), or null. Each puts its own wall
+ *  between sessions and secrets, and the two together are not defined. */
+export function bothOnRefusal(
+  configDir: string,
+  platform: NodeJS.Platform = process.platform
+): string | null {
+  return readOpsSettings(configDir, platform).enabled &&
+    readDevVmSettings(configDir, platform).enabled
+    ? `The ops user (${OPS_FILE}) and the dev VM (devvm.json) are both on and a runner runs with one: run "factiii-runner ops off" or "factiii-runner devvm off".`
+    : null;
+}
+
+/** What `factiii-runner setup` does about the ops user (.specs/ops-user.md
+ *  "Modes"): offer it, with yes as the default answer, on a Mac or Linux
+ *  runner that has neither wall on and no board yet. A runner with boards
+ *  keeps its stores in this user and moves them with Factiii Desktop's
+ *  "Set up this computer" ('boards'); everything else is not asked (null). */
+export function opsSetupOffer(
+  configDir: string,
+  boards: number,
+  platform: NodeJS.Platform = process.platform
+): 'offer' | 'boards' | null {
+  if (platform !== 'darwin' && platform !== 'linux') return null;
+  if (!opsIdentity()) return null;
+  if (readOpsSettings(configDir, platform).enabled) return null;
+  if (readDevVmSettings(configDir, platform).enabled) return null;
+  return boards === 0 ? 'offer' : 'boards';
 }
 
 /** Everything under the run dir, by name. */

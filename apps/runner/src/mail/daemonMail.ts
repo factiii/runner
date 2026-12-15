@@ -26,6 +26,7 @@ import {
   secureVaultSetupSchema
 } from '@shared/all/validators';
 
+import { readSecureBuffer, writeSecureBuffer } from '../secureFile';
 import { DEFAULT_MAIL_LIMITS, type MailLimits, type MailStore, openMailStore } from './mailStore';
 
 // The runner's side of the Vault mailbox (.specs/secure-chat.md → Vault
@@ -62,7 +63,6 @@ import { DEFAULT_MAIL_LIMITS, type MailLimits, type MailStore, openMailStore } f
 const KEY_FILE = 'mail.key';
 const DB_FILE = 'mail.db';
 const DIR_MODE = 0o700;
-const FILE_MODE = 0o600;
 
 const SETTING_ENABLED = 'enabled';
 const SETTING_PRIMARY = 'primary';
@@ -96,19 +96,33 @@ export function verifyEd25519(publicKey: string, text: string, signature: string
   }
 }
 
-/** The mailbox key: made once, kept in `<runner dir>/mail/mail.key` for the
- *  runner user only. */
-function loadMailKey(dir: string): { publicKey: string; sign: (text: string) => string } {
+/** How the mailbox key file is read and written: sealed under the machine
+ *  keychain key (secureFile.ts), as the runner's other credentials. A file an
+ *  older runner wrote in plaintext is sealed on its first read. */
+export type MailKeyFile = {
+  read: (file: string) => Buffer | null;
+  write: (file: string, plain: Buffer) => void;
+};
+const SEALED_KEY_FILE: MailKeyFile = { read: readSecureBuffer, write: writeSecureBuffer };
+
+/** The mailbox key: made once, kept in `<runner dir>/mail/mail.key`, sealed
+ *  under the keychain key, for the runner user only. A file there that cannot
+ *  be opened throws: a new key would turn away every sender. */
+function loadMailKey(
+  dir: string,
+  keyFile: MailKeyFile
+): { publicKey: string; sign: (text: string) => string } {
   const file = path.join(dir, KEY_FILE);
   let privateKey: crypto.KeyObject;
   if (fs.existsSync(file)) {
-    privateKey = crypto.createPrivateKey(fs.readFileSync(file, 'utf-8'));
+    const pem = keyFile.read(file);
+    if (!pem) throw new Error('The Vault mailbox key on this runner cannot be opened.');
+    privateKey = crypto.createPrivateKey(pem.toString('utf-8'));
   } else {
     fs.mkdirSync(dir, { recursive: true, mode: DIR_MODE });
     privateKey = crypto.generateKeyPairSync('ed25519').privateKey;
-    fs.writeFileSync(file, privateKey.export({ format: 'pem', type: 'pkcs8' }), {
-      mode: FILE_MODE
-    });
+    // Written 0600 (secureFile's atomicWrite).
+    keyFile.write(file, Buffer.from(privateKey.export({ format: 'pem', type: 'pkcs8' })));
   }
   const jwk = crypto.createPublicKey(privateKey).export({ format: 'jwk' });
   return {
@@ -140,6 +154,8 @@ export type DaemonMailOptions = {
   limits?: MailLimits;
   /** Tests: `:memory:`. */
   dbFile?: string;
+  /** Tests: a key file that does not reach the machine keychain. */
+  keyFile?: MailKeyFile;
 };
 
 /** The session descriptions of one WebRTC link as the runner holds them:
@@ -204,7 +220,7 @@ export function createDaemonMail(
     return store;
   };
   const exists = () => options.dbFile !== undefined || fs.existsSync(path.join(dir, DB_FILE));
-  const mailKey = () => (key ??= loadMailKey(dir));
+  const mailKey = () => (key ??= loadMailKey(dir, options.keyFile ?? SEALED_KEY_FILE));
   const isEnabled = () => {
     if (!exists()) return false;
     try {

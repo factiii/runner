@@ -10,10 +10,11 @@ import {
   SESSION_FILES_MAX_BYTES_CEILING,
   type SessionRelayAnswer
 } from '@shared/all/domains/sessionRelay';
-import { RUNNER_VAULT_BACKUP_DIR } from '@shared/all/helpers/runnerVaultBackup';
+import { RUNNER_AUTHENTICATOR_BACKUP_DIR } from '@shared/all/helpers/runnerAuthenticatorBackup';
 import {
   holderOf,
   type HypervisorHost,
+  type HypervisorSession,
   type HypervisorRemote
 } from '@shared/all/helpers/board-agent-core/session-hypervisor';
 import type {
@@ -117,11 +118,31 @@ export function sessionFilesConfig(
     maxBytes,
     forbidden: [
       path.join(runnerDir, 'parts', 'vault'),
-      path.join(runnerDir, RUNNER_VAULT_BACKUP_DIR)
+      path.join(runnerDir, RUNNER_AUTHENTICATOR_BACKUP_DIR)
     ],
     isVaultFile: sealedByVault
   };
 }
+
+/** The first thing one of its agents said it was doing, cut to the
+ *  directory's line. */
+const doingOf = (s: HypervisorSession): { doing?: string } => {
+  const doing = s.agents?.find((a) => a.doing)?.doing;
+  return doing ? { doing: doing.slice(0, 200) } : {};
+};
+
+/** Its agents when more than one is open in its tabs, as list_sessions
+ *  shows them: the outside report lists each as a row of its own. */
+const agentsOf = (s: HypervisorSession) =>
+  (s.agents?.length ?? 0) > 1
+    ? {
+        agents: s.agents!.slice(0, 20).map((a) => ({
+          tab: a.tab,
+          state: a.state,
+          ...(a.doing ? { doing: a.doing.slice(0, 200) } : {})
+        }))
+      }
+    : {};
 
 /** What the directory gets: every board's sessions, what this runner
  *  offers, the owner's setting, and where work is running. Titles only,
@@ -150,7 +171,10 @@ export function sessionsReport(
         mode: s.mode,
         card: s.cardId,
         holder: holderOf(s.startedBy ?? host.owner()),
-        ...(s.repo ? { repo: s.repo } : {})
+        ...(s.repo ? { repo: s.repo } : {}),
+        ...(s.engine ? { engine: s.engine } : {}),
+        ...doingOf(s),
+        ...agentsOf(s)
       }))
     })),
     offers,

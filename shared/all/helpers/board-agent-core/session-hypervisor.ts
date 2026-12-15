@@ -41,7 +41,8 @@
 // the same access as the read; the transfer's rules are session-files.ts's.
 // Each file is a line in both boards' audit logs.
 
-import type { AuditEntry } from '../../domains/electron';
+import { type AiJob, sayJob, sayJobs } from '../../domains/aiRuns';
+import type { AgentProvider, AuditEntry } from '../../domains/electron';
 import {
   messageHoldText,
   parseMessageHold,
@@ -63,6 +64,7 @@ import {
   type SessionFileResult,
   type SessionOpAck
 } from '../../domains/sessionRelay';
+import { AI_CLIS } from '../../validators/aiSource';
 import type { SessionOp } from '../../validators/sessionRelay';
 import { findSecret } from '../secretScan';
 import type { ChatEvent } from '../terminal-ai/chatTranscript';
@@ -134,6 +136,8 @@ export type HypervisorSession = {
   repo?: string;
   /** The agents open in its tabs, lowest tab first. */
   agents?: SessionAgent[];
+  /** The CLI it runs (Claude, Codex or Grok). */
+  engine?: AgentProvider;
   /** Absent: started before this was recorded, the owner's. */
   startedBy?: SessionStarter;
   /** The session that started this one through start_session, if any. */
@@ -156,12 +160,15 @@ export type StartArgs = {
   startedVia: string;
   /** Started from another runner: its name. */
   startedByRunner?: string;
+  /** The CLI to run. Absent: the board's default. */
+  cli?: AgentProvider;
 };
 
 /** One board on this runner, as the engine lends it. */
 export interface HypervisorBoard {
   sessions(): HypervisorSession[];
-  /** A Code session needs a repository (and the GitHub connection). */
+  /** A Code session needs a repository: one the GitHub connection reads, or
+   *  a public one added by URL. */
   hasRepo(): boolean;
   /** Why `repo` names none of the board's repos (the sentence lists them),
    *  or null. Absent: a board with one repo. */
@@ -226,7 +233,13 @@ export interface HypervisorRemote {
   sessions(
     origin: RelayOrigin,
     board?: string
-  ): Promise<{ sessions: RelaySessionRow[]; unreachable?: string[] }>;
+  ): Promise<{
+    sessions: RelaySessionRow[];
+    unreachable?: string[];
+    /** The person's routines, their runs and server AI jobs. Absent from
+     *  an older server. */
+    jobs?: AiJob[];
+  }>;
   read(
     origin: RelayOrigin,
     target: { runner: string; board: string; session: string; limit: number }
@@ -265,6 +278,7 @@ export type RemoteStart = {
   cardId?: string;
   baseBranch?: string;
   repo?: string;
+  cli?: AgentProvider;
 };
 
 /** The runner: its boards and its access levels. */
@@ -364,7 +378,7 @@ export const HYPERVISOR_TOOLS = [
   {
     name: 'list_sessions',
     description:
-      'Every Chat and Code session on the boards you can use, on this runner and on the other runners and desktop app you can reach: board, runner (where it runs) and runnerName, id, title, state (starting, working, idle, needs you, error), mode (Chat or Code), linked card, and, on this runner, worktree and whether an agent started it. A session with more than one agent open in its tabs (they share its worktree and branch) lists them under agents: tab, state, what each is doing, and you: true on the one that is asking.',
+      "Every AI job your person has running: each Chat and Code session on the boards you can use, on this runner and on the other runners and desktop app you can reach (board, runner (where it runs) and runnerName, id, title, state (starting, working, idle, needs you, error), mode (Chat or Code), engine (claude, codex, grok), linked card, and, on this runner, worktree and whether an agent started it); then under jobs their routines (routine:N), routine runs going now (run:N) and AI jobs on Factiii's server (f:N), each saying where it runs (a runner, or the server on Trons) and send (message, run or none, with why). A session with more than one agent open in its tabs (they share its worktree and branch) lists them under agents: tab, state, what each is doing, and you: true on the one that is asking. For a spoken read-out, read summary, then each row's say (and each agent's) in order. To give a session more work, message_session with its id (and tab for one agent); a routine takes run_routine instead.",
     inputSchema: {
       type: 'object',
       properties: {
@@ -407,6 +421,12 @@ export const HYPERVISOR_TOOLS = [
           type: 'string',
           description:
             'Code only, on a board with more than one repository: which one (its name, owner/name or URL). Omit for the board’s main repository.'
+        },
+        cli: {
+          type: 'string',
+          enum: [...AI_CLIS],
+          description:
+            'The AI CLI its agent runs (signed in on that runner). Omit for the board’s default.'
         },
         runner: {
           type: 'string',
@@ -771,6 +791,48 @@ async function listRunners(
   }
 }
 
+/** A session row's spoken line, and one per agent when it has several
+ *  (.specs/ai-connector.md "The report"), so any AI can read the list aloud. */
+function spoken<
+  R extends {
+    title: string;
+    state: string;
+    mode: string;
+    engine?: string;
+    doing?: string;
+    agents?: { tab: number; state: string; doing?: string }[];
+  }
+>(row: R, runner: string, name: string): R & { say: string } {
+  const where = { place: 'runner' as const, runner, name };
+  const engine = row.engine ?? null;
+  return {
+    ...row,
+    say: sayJob({
+      what: `${row.mode} session`,
+      title: row.title,
+      where,
+      engine,
+      state: row.state,
+      doing: row.doing ?? row.agents?.find((a) => a.doing)?.doing
+    }),
+    ...(row.agents
+      ? {
+          agents: row.agents.map((a) => ({
+            ...a,
+            say: sayJob({
+              what: `Tab ${a.tab} of`,
+              title: row.title,
+              where,
+              engine,
+              state: a.state,
+              doing: a.doing
+            })
+          }))
+        }
+      : {})
+  };
+}
+
 async function listSessions(
   host: HypervisorHost,
   starter: SessionStarter,
@@ -782,44 +844,55 @@ async function listSessions(
     (slug) => !wanted || slug === wanted
   );
   const sessions: Record<string, unknown>[] = boards.flatMap((slug) =>
-    (host.board(slug)?.sessions() ?? []).map((s) => ({
-      board: slug,
-      runner: host.runner,
-      runnerName: host.runner,
-      id: s.id,
-      title: s.title,
-      state: s.state,
-      mode: s.mode,
-      card: s.cardId,
-      worktree: s.worktree || null,
-      ...(s.repo ? { repo: s.repo } : {}),
-      holder: holderOf(s.startedBy ?? host.owner()),
-      ...(severalAgents(s).length > 0
-        ? {
-            agents: severalAgents(s).map((a) => ({
-              tab: a.tab,
-              state: a.state,
-              ...(a.doing ? { doing: a.doing } : {}),
-              ...(slug === caller.slug &&
-              s.id === caller.session &&
-              a.paneId === caller.pane
-                ? { you: true }
-                : {})
-            }))
-          }
-        : {}),
-      startedByAgent: s.startedVia ? s.startedVia : null,
-      ...(s.startedByRunner ? { startedByRunner: s.startedByRunner } : {})
-    }))
+    (host.board(slug)?.sessions() ?? []).map((s) =>
+      spoken(
+        {
+          board: slug,
+          runner: host.runner,
+          runnerName: host.runner,
+          id: s.id,
+          title: s.title,
+          state: s.state,
+          mode: s.mode,
+          card: s.cardId,
+          worktree: s.worktree || null,
+          ...(s.repo ? { repo: s.repo } : {}),
+          ...(s.engine ? { engine: s.engine } : {}),
+          holder: holderOf(s.startedBy ?? host.owner()),
+          ...(severalAgents(s).length > 0
+            ? {
+                agents: severalAgents(s).map((a) => ({
+                  tab: a.tab,
+                  state: a.state,
+                  ...(a.doing ? { doing: a.doing } : {}),
+                  ...(slug === caller.slug &&
+                  s.id === caller.session &&
+                  a.paneId === caller.pane
+                    ? { you: true }
+                    : {})
+                }))
+              }
+            : {}),
+          startedByAgent: s.startedVia ? s.startedVia : null,
+          ...(s.startedByRunner ? { startedByRunner: s.startedByRunner } : {})
+        },
+        host.runner,
+        host.runner
+      )
+    )
   );
   let note: string | undefined;
+  let jobs: AiJob[] = [];
   if (host.remote) {
     try {
       const remote = await host.remote.sessions(
         originOf(starter, caller),
         wanted || undefined
       );
-      sessions.push(...remote.sessions);
+      sessions.push(
+        ...remote.sessions.map((r) => spoken(r, r.runner, r.runnerName))
+      );
+      jobs = (remote.jobs ?? []).filter((j) => !wanted || j.board === wanted);
       if (remote.unreachable?.length) {
         note = `Not reachable now: ${remote.unreachable.join(', ')}.`;
       }
@@ -830,7 +903,15 @@ async function listSessions(
   if (wanted && boards.length === 0 && sessions.length === 0) {
     return fail(`You cannot see the sessions on ${wanted}.`);
   }
-  return ok(pretty(note ? { sessions, note } : { sessions }));
+  const summary = sayJobs([...(sessions as { state: string }[]), ...jobs]);
+  return ok(
+    pretty({
+      summary,
+      sessions,
+      ...(jobs.length ? { jobs } : {}),
+      ...(note ? { note } : {})
+    })
+  );
 }
 
 /** What is wrong with a start's arguments on `board`, or null. The same for
@@ -860,6 +941,9 @@ function startRefusal(
   if (args.cardId && !isCardPostId(args.cardId)) {
     return 'cardId must be a card uuid.';
   }
+  if (args.cli && !AI_CLIS.includes(args.cli)) {
+    return `cli must be one of ${AI_CLIS.join(', ')}.`;
+  }
   const started = board.sessions().filter((s) => s.startedVia).length;
   if (started >= MCP_SESSION_CAP) {
     return `${slug} already has ${started} sessions started by agents (the limit is ${MCP_SESSION_CAP}). End one with end_session first.`;
@@ -881,7 +965,8 @@ async function startSession(
     ...(str(args.title) ? { title: str(args.title) } : {}),
     ...(str(args.cardId) ? { cardId: str(args.cardId) } : {}),
     ...(str(args.baseBranch) ? { baseBranch: str(args.baseBranch) } : {}),
-    ...(str(args.repo) ? { repo: str(args.repo) } : {})
+    ...(str(args.repo) ? { repo: str(args.repo) } : {}),
+    ...(str(args.cli) ? { cli: str(args.cli) as AgentProvider } : {})
   };
   if (!isHere(host, runner)) {
     if (!host.remote) return fail(NO_RELAY);
@@ -929,7 +1014,8 @@ async function startSession(
       cardId: start.cardId ?? null,
       message: start.message,
       startedBy: starter,
-      startedVia: caller.session
+      startedVia: caller.session,
+      cli: start.cli
     });
   } catch (err) {
     return fail(errText(err));
@@ -1600,7 +1686,8 @@ export async function answerSessionOp(
             : `${messageHeader({ ...op.from, name: op.actor.name, userId: op.actor.userId })}\n\n${op.start.message}`,
         startedBy: starter,
         startedVia: `${op.from.runner}/${op.from.session}`,
-        startedByRunner: op.from.runner
+        startedByRunner: op.from.runner,
+        cli: op.start.cli
       });
       await board.audit({
         actor: starter,
@@ -1640,16 +1727,28 @@ export async function answerSessionOp(
   }
   const refused = messageRefusal(op.text);
   if (refused) return { error: refused };
+  const agent = agentArg(session, op.tab);
+  if (typeof agent === 'string') return { error: agent };
   try {
-    const sent = await board.message(
-      session.id,
-      `${messageHeader({ ...op.from, name: op.actor.name, userId: op.actor.userId })}\n\n${op.text}`,
-      { id: op.messageId, ...approvalFor(host, starter, session) }
-    );
+    // An outside assistant's (Outside AI, .specs/ai-connector.md) reads the
+    // reply with read_session: it has no session to message back.
+    const header =
+      op.from.session === SERVER_OP_SESSION
+        ? `[Message from ${op.from.runner}, an AI assistant connected to Factiii for ${op.actor.name} (user ${op.actor.userId}). It reads your reply with read_session; it cannot be messaged back.]`
+        : messageHeader({
+            ...op.from,
+            name: op.actor.name,
+            userId: op.actor.userId
+          });
+    const sent = await board.message(session.id, `${header}\n\n${op.text}`, {
+      id: op.messageId,
+      ...approvalFor(host, starter, session),
+      ...(agent ? { paneId: agent.paneId } : {})
+    });
     await board.audit({
       actor: starter,
       action: 'session-message',
-      detail: `to session ${session.id} "${session.title}" (message ${op.messageId}, ${sent.state}), ${from}`
+      detail: `to session ${session.id}${agent ? ` tab ${agent.tab}` : ''} "${session.title}" (message ${op.messageId}, ${sent.state}), ${from}`
     });
     return { ok: true, state: sent.state, hold: sent.hold };
   } catch (err) {

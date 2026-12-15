@@ -17,10 +17,10 @@ import { likelyStoredAs } from '../similarSecretKey';
 import { TERMINAL_FP_OPTION, terminalDigest } from '../terminal-ai/digest';
 import { terminalInitScript } from '../terminal-ai/initScript';
 import { markOnboardingComplete } from './agent';
-import { cliHomes } from './agent-homes';
+import { cliHomes, linkPersonFiles } from './agent-homes';
 import { AuditLog } from './audit';
 import { type BoardMcpChannel, openBoardMcpRelay } from './board-mcp-relay';
-import { fileKeptBranchCard } from './kept-branch-card';
+import { CLIS } from './clis';
 import { writeCodexConfig } from './codex-config';
 import { type CodexAccess, resolveCodexAccess } from './codex-permissions';
 import { removeDefaultHomeLeftovers } from './default-home-cleanup';
@@ -63,25 +63,27 @@ import {
   storedSecretFiles,
   storedSecretKeys
 } from './host-secrets';
+import { fileKeptBranchCard } from './kept-branch-card';
 import { loginCredentialsExist } from './login-exec';
+import { DEV_RUNNER_WRAPPER, devRunnerDir } from './ops-identity';
 import { OPS_FREE_COMMAND_REFUSED } from './ops-link';
 import {
   BOARD_MCP_BIN,
-  MARKETPLACE_NAME,
-  PLUGIN_ID,
   pluginRoot,
   renderPlugin,
-  SECRETS_BIN
+  SECRETS_BIN,
+  SESSION_CONTEXT_BIN
 } from './plugin';
 import { sessionPortBlocks } from './port-blocks';
-import { repoPaths } from './spacePaths';
 import {
+  AGENT_PROVIDERS,
   type AgentProvider,
   codexMcpName,
   oneDriveMcpName,
   resolveProvider,
   SECRETS_TOKEN_ENV
 } from './providers';
+import { runnerDir } from './runner-dir';
 import { describeSecret } from './secret-descriptions';
 import {
   NO_BOARD_MCP,
@@ -105,9 +107,15 @@ import type {
   ConfigProvider,
   ExtraRepo
 } from './session';
-import { ActivityTracker, extraRepoUsable, hasRepo } from './session';
+import {
+  ActivityTracker,
+  extraRepoUsable,
+  hasGithubApi,
+  hasRepo
+} from './session';
 import { type SessionLinks, withSessionCardTools } from './session-card-tools';
 import type { HypervisorHost } from './session-hypervisor';
+import { repoPaths } from './spacePaths';
 import { ensureRedis, ensureStateStore } from './state';
 import {
   ensureTmuxResurrect,
@@ -125,8 +133,6 @@ import {
   withTmuxRestoreTurn
 } from './tmux';
 import { ensureToolchain, type RequestSudo } from './toolchain';
-import { DEV_RUNNER_WRAPPER, devRunnerDir } from './ops-identity';
-import { runnerDir } from './runner-dir';
 
 /** What the owner's prompt names as the asker for a session's token. */
 const SESSION_ORIGIN = 'A session on this board';
@@ -184,7 +190,7 @@ export interface SpaceCoreOptions {
    *  the headless runner; unset on desktop. A function when the token can
    *  change under a running engine (the runner refreshes it), so each use
    *  reads the current one. It is never copied into a session: the board MCP
-   *  is relayed by this process over the secrets socket (.specs/runner-link.md,
+   *  is relayed by this process over the secrets socket (.specs/runner-token.md,
    *  "Runner credential service"). */
   runnerToken?: string | (() => string);
   /** A frp-only credential for one tunnel, minted by the server
@@ -388,7 +394,7 @@ export class SpaceCore {
 
   /**
    * Who holds a FACTIII_SECRETS_TOKEN, or null when nothing live does. Each
-   * session has its own token (.specs/runner-link.md "Runner credential
+   * session has its own token (.specs/runner-token.md "Runner credential
    * service"):
    * - an agent run or a deploy run: minted for that process and revoked when
    *   it ends (`withRunTokens`, host-run.ts), so the gate knows it;
@@ -794,7 +800,7 @@ export class SpaceCore {
     const config = this.readConfig();
     // Best effort: a space with no repo or token still has a store worth
     // listing, it just cannot say which keys the contract asked for.
-    const variables = await (config.repoUrl && config.githubToken
+    const variables = await (hasGithubApi(config)
       ? checkDeployStatus({
           spaceDir: this.spaceDir(),
           repoUrl: config.repoUrl,
@@ -932,8 +938,8 @@ export class SpaceCore {
     );
   }
 
-  /** How much Codex may do in this space's sessions (codex-permissions.ts;
-   *  per-space config, default standard). */
+  /** How much Claude, Codex and Grok may do in this space's sessions
+   *  (codex-permissions.ts; per-space config, default standard). */
   codexAccess(): CodexAccess {
     return resolveCodexAccess(
       this.configProvider.readConfig(this.spaceSlug).codexAccess
@@ -1415,9 +1421,13 @@ export class SpaceCore {
 
         if (await this.repoChanged()) {
           status('Applying configuration change…');
-          // The clone and every worktree belong to the old repo.
+          // The clone and every worktree belong to the old repo. Moved into
+          // a dated folder in backups/, never deleted: a worktree can hold a
+          // running session, uncommitted changes or unpushed commits.
+          const { repo, worktrees, backups } = target.paths;
+          const aside = `${backups}/repo-switch-${new Date().toISOString().replace(/[:.]/g, '-')}`;
           await target.sh(
-            `rm -rf ${target.paths.repo} ${target.paths.worktrees}`
+            `mkdir -p ${aside} && mv ${repo} ${aside}/ && { [ ! -e ${worktrees} ] || mv ${worktrees} ${aside}/; }`
           );
         }
 
@@ -1650,28 +1660,17 @@ export class SpaceCore {
     await removeDefaultHomeLeftovers((cmd) => this.hostTarget().sh(cmd)).catch(
       () => false
     );
+    // The person's own rules file and skills (~/.agents), linked into each
+    // CLI's runner home, so all three read the same chain (clis/index.ts).
+    await linkPersonFiles().catch(() => undefined);
     const root = this.hasBoardMcp()
       ? await renderPlugin().catch(() => null)
       : null;
     if (!root) return;
-    const q = `'${root}'`;
-    const cmd = [
-      `claude plugin marketplace add ${q} >/dev/null 2>&1 || true`,
-      `claude plugin install ${PLUGIN_ID} --scope user >/dev/null 2>&1 || true`,
-      // Both CLIs install by COPYING the plugin into a cache keyed by its
-      // version, and that copy is what loads. claude's `install` refuses once
-      // something is installed ("already installed"), so without these two an
-      // upgrade renders new files into a directory nothing reads again. Codex
-      // needs no equivalent: its `add` re-installs from a local marketplace.
-      `claude plugin marketplace update ${MARKETPLACE_NAME} >/dev/null 2>&1 || true`,
-      `claude plugin update ${PLUGIN_ID} >/dev/null 2>&1 || true`,
-      `codex plugin marketplace add ${q} >/dev/null 2>&1 || true`,
-      `codex plugin add ${PLUGIN_ID} >/dev/null 2>&1 || true`,
-      // Grok installs the plugin folder itself, as a link, so a re-render is
-      // live at once and a second install is refused as a no-op. --trust:
-      // its hooks and MCP server stay off until the plugin is trusted.
-      `grok plugin install '${path.join(root, 'factiii')}' --trust >/dev/null 2>&1 || true`
-    ].join('; ');
+    // Each CLI's own install and upgrade steps (clis/*.ts).
+    const cmd = AGENT_PROVIDERS.flatMap((cli) => CLIS[cli].pluginInstall(root))
+      .map((step) => `${step} >/dev/null 2>&1 || true`)
+      .join('; ');
     try {
       // The runner's CLI homes are on this host. The dev VM gets a copy of
       // the plugin from them (apps/runner/src/devVm), never a sign-in.
@@ -1726,8 +1725,15 @@ export class SpaceCore {
     if (!source) return;
     // The host's bin: the dev VM sees it read-only, so it is staged here.
     const { bin } = this.hostTarget().paths;
-    for (const name of [SECRETS_BIN, BOARD_MCP_BIN]) {
-      const from = path.join(source, 'factiii', 'bin', name);
+    // [plugin file, name on PATH]. The session text keeps its hook's file
+    // name in the plugin: renaming it would change the hook Codex trusted.
+    const staged: [string, string][] = [
+      [SECRETS_BIN, SECRETS_BIN],
+      [BOARD_MCP_BIN, BOARD_MCP_BIN],
+      ['session-context.sh', SESSION_CONTEXT_BIN]
+    ];
+    for (const [file, name] of staged) {
+      const from = path.join(source, 'factiii', 'bin', file);
       const to = path.join(bin, name);
       try {
         // Contents, not size: the helper speaks a versioned protocol to the

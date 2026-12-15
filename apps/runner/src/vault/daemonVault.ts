@@ -55,8 +55,6 @@ import type { FindingsJobOutcome } from './findingsJob';
 import type { FetchTagChanges } from './tagFeed';
 import {
   engineInstalled,
-  installRouterClient,
-  routerClientInstalled,
   type StorePaths,
   storePaths,
   vaultPaths
@@ -66,12 +64,12 @@ import { RunnerOneDrive, type RunnerOneDriveToken } from './oneDrive';
 import { FsObjectStore, RUNNER_STORAGE_TICKET_SCHEME, ticketStore } from '@shared/vault-core/objectStore';
 import { RUNNER_CLOUD_SEALING, RunnerCloudSeal, type RunnerKeyStore } from '@shared/vault-core/runnerCloudSeal';
 import { defaultRunnerKeyStores, legacyRunnerKeyStores, moveKeychainKeyToFile } from './runnerCloudKey';
-import { readKeyring } from '@shared/vault-core/keyring';
+import { wipe } from '@shared/vault-core/crypto';
+import { readKeyring, unwrapKeyFileCopy } from '@shared/vault-core/keyring';
 import { openSealedVaultDb } from '@shared/vault-core/sealedDb';
 import { sealPaths } from '@shared/vault-core/sealMigration';
-import { diskFreeBytes, NOT_HERE, RunnerVault, VAULT_ROUTER_UPDATING } from './service';
+import { diskFreeBytes, NOT_HERE, RunnerVault } from './service';
 import { VAULT_SEALING, VaultKeys } from '@shared/vault-core/vaultKeys';
-import { loadVaultClient, RunnerVaultRouter } from './vaultRouter';
 import { RecordingJobs } from './recordingJobs';
 import { recoverVaultRestore, removeSetAside, type SnapshotKeys, VaultSnapshots } from './vaultSnapshots';
 
@@ -81,12 +79,6 @@ import { recoverVaultRestore, removeSetAside, type SnapshotKeys, VaultSnapshots 
 // while a link is being opened. Its embedder is the daemon's.
 // Ask with the runner's own model (ask.ts) goes through the same Vault, and
 // so do its saved chats (askChats.ts) and Categorize (categorize.ts).
-//
-// The shared vault router (vaultRouter.ts) needs a Prisma client in the engine
-// folder. A Vault added before the router existed has PGlite only, so the
-// client is put in beside it in the background, at start or on the first
-// `vaultRpc`; until it is there `vaultRpc` says to try again, and the old
-// actions answer as they always have.
 //
 // Two stores (.specs/runner-vault.md "Two stores"): the Vault, read by Local
 // AI only, and Runner, which Claude and Codex may read. Each is its
@@ -305,7 +297,6 @@ export function createDaemonVault(
   const sharesMoved = path.join(paths.root, 'shares-moved');
   /** Who is let into Runner, as it last said. */
   let known = new Set<string>();
-  let installing: Promise<void> | null = null;
   const slots: Record<RunnerStoreName, Slot> = {
     vault: { name: 'vault', paths: storePaths(runnerDir, 'vault'), vault: null, asker: null, db: null },
     runner: { name: 'runner', paths: storePaths(runnerDir, 'runner'), vault: null, asker: null, db: null }
@@ -501,9 +492,13 @@ export function createDaemonVault(
       case 'vaultSnapshots': {
         const { store, withKey } = vaultSnapshotsSchema.parse(payload ?? {});
         const status = snapshots[store].status();
-        // Runner's key, for the owner's device to keep: never the
-        // Vault's, which is not on this runner.
-        return withKey && store === 'runner' ? { ...status, key: runnerSeal.key().toString('base64') } : status;
+        if (!withKey) return status;
+        // Runner's key, for the owner's device to keep. The Vault's key is
+        // not on this runner: its key file is, the master key locked under
+        // it, which the owner's devices keep for a lost disk.
+        if (store === 'runner') return { ...status, key: runnerSeal.key().toString('base64') };
+        const keys = sealPaths(paths.root).keys;
+        return fs.existsSync(keys) ? { ...status, keyFile: fs.readFileSync(keys, 'utf-8') } : status;
       }
       case 'vaultSnapshotSettings': {
         const { store, ...settings } = vaultSnapshotSettingsSchema.parse(payload);
@@ -515,29 +510,23 @@ export function createDaemonVault(
         return snapshots[store].status();
       }
       case 'vaultSnapshotRestore': {
-        const { store, name, key } = vaultSnapshotRestoreSchema.parse(payload);
-        const restored = await snapshots[store].restore(name, key);
-        return { ...snapshots[store].status(), restored };
+        const { store, name, key, keyFile } = vaultSnapshotRestoreSchema.parse(payload);
+        // Another computer's store: Runner's key as sent; for a Vault whose
+        // disk is gone, its master key from the owner's device's copy of its
+        // key file and its old Vault key.
+        const vk = store === 'vault' && keyFile && key ? await unwrapKeyFileCopy(keyFile, key) : null;
+        try {
+          const given = store === 'runner' ? key : vk?.toString('base64');
+          const restored = await snapshots[store].restore(name, given);
+          return { ...snapshots[store].status(), restored };
+        } finally {
+          wipe(vk);
+        }
       }
       default:
         throw new Error(`Unknown key action ${action}.`);
     }
   };
-
-  /** Put the router's client into the engine folder, once at a time. */
-  const installRouter = () => {
-    installing ??= installRouterClient(paths.engine, (line) => console.log(`[vault] ${line}`))
-      .catch((err: unknown) => {
-        console.error(
-          `[vault] The vault's query client did not install: ${err instanceof Error ? err.message : String(err)}`
-        );
-      })
-      .finally(() => {
-        installing = null;
-      });
-  };
-  // From a checkout the client is the workspace's generated one.
-  const fromSource = __filename.endsWith('.ts');
 
   /** Runner is there once a file was first added to it (or someone
    *  let in): its key file, or a plaintext database from before encryption.
@@ -639,7 +628,6 @@ export function createDaemonVault(
           : undefined;
       slot.oneDrive = oneDrive;
       const ingest = new VaultIngest(db, store, embedder, oneDrive ?? null);
-      let router: RunnerVaultRouter | null = null;
       slot.vault = new RunnerVault(
         db,
         store,
@@ -653,16 +641,6 @@ export function createDaemonVault(
         ingest,
         embedder,
         new VaultCategorize(db, categorizeEngines, Date.now, options.startJob),
-        () => {
-          if (!fromSource && !routerClientInstalled(paths.engine)) {
-            installRouter();
-            throw new Error(VAULT_ROUTER_UPDATING);
-          }
-          router ??= new RunnerVaultRouter(db, store, embedder, () =>
-            loadVaultClient(paths.engine)
-          );
-          return router;
-        },
         // Who is let in is Runner's own to keep; the Vault lets
         // nobody in. A save is refused when the disk has no room for it, and
         // a recording's save shows in Activity.
@@ -1068,7 +1046,7 @@ export function createDaemonVault(
         }
         case 'engagementQuery':
           return get('vault').handle(action, payload, scope);
-        // vaultRpc, Categorize: the store named, else the caller's own.
+        // Categorize: the store named, else the caller's own.
         default:
           return named(asked ?? homeStore(scope), scope).handle(action, payload, scope);
       }
@@ -1077,7 +1055,6 @@ export function createDaemonVault(
     members: () => [...known],
     load: async () => {
       if (!ownerUserId || !engineInstalled(paths.engine)) return;
-      if (!fromSource && !routerClientInstalled(paths.engine)) installRouter();
       // A Runner from before encryption is encrypted first.
       await sealRunnerCloud();
       // Who is let in, out of the Vault if it still holds it, then from

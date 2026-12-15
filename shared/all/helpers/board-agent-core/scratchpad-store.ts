@@ -5,13 +5,15 @@
 // module compiles under the web and mobile tsconfigs too, which have no
 // business resolving node builtins.
 
-import type { ScratchpadItem } from '../../domains/electron';
+import type { ScratchpadItem, ScratchpadReview } from '../../domains/electron';
 import {
   isSafeScratchpadPath,
   SCRATCHPAD_CHUNK_BYTES,
   SCRATCHPAD_MAX_BYTES,
+  SCRATCHPAD_MAX_COMMENT,
   SCRATCHPAD_MAX_DEPTH,
   SCRATCHPAD_MAX_ITEMS,
+  SCRATCHPAD_REVIEWS_FILE,
   scratchpadFolder,
   scratchpadKind
 } from '../scratchpad';
@@ -30,6 +32,33 @@ const STAT_META = `stat -f '%m %z' "$f" 2>/dev/null || stat -c '%Y %s' "$f" 2>/d
 /** Written by the read script and matched on the way back out, so the panel
  *  shows the reason rather than a shell's exit code. */
 const TOO_LARGE = 'Scratchpad item is too large to open here.';
+
+type Reviews = Record<string, ScratchpadReview>;
+
+/** The reviews file as read off disk. Anything malformed, whole or per entry,
+ *  reads as no review rather than failing the listing: an agent may have
+ *  edited it by hand. */
+function parseReviews(raw: string): Reviews {
+  let data: unknown;
+  try {
+    data = JSON.parse(raw);
+  } catch {
+    return {};
+  }
+  if (!data || typeof data !== 'object' || Array.isArray(data)) return {};
+  const reviews: Reviews = {};
+  for (const [name, value] of Object.entries(data)) {
+    const r = value as Partial<ScratchpadReview> | null;
+    if (!r || typeof r !== 'object') continue;
+    reviews[name] = {
+      approved: r.approved === true,
+      comment: typeof r.comment === 'string' ? r.comment : '',
+      at: typeof r.at === 'string' ? r.at : '',
+      by: typeof r.by === 'string' ? r.by : ''
+    };
+  }
+  return reviews;
+}
 
 export class ScratchpadStore {
   private watcher: WorkspaceWatcher | null = null;
@@ -64,7 +93,8 @@ export class ScratchpadStore {
     const dir = this.dir();
     // Not caught: a scratchpad that cannot be read is an error the panel has a
     // slot for, and reporting it as "nothing drawn yet" would be a lie.
-    const out = await this.target().run([
+    const [out, reviews] = await Promise.all([
+      this.target().run([
       'sh',
       '-c',
       `mkdir -p ${shEscape(dir)} && cd ${shEscape(dir)} &&
@@ -74,6 +104,8 @@ export class ScratchpadStore {
           meta=$(${STAT_META}) || continue
           echo "$meta \${f#./}"
         done | LC_ALL=C sort -rn | head -n ${SCRATCHPAD_MAX_ITEMS}`
+      ]),
+      this.readReviews()
     ]);
     // After the run, not before: that shell is what creates the directory, and
     // subscribing to one that does not exist yet throws — which used to kill
@@ -98,7 +130,8 @@ export class ScratchpadStore {
         size: bytes,
         // stat reports seconds; every other timestamp on the wire is ms.
         modifiedAt: Number(mtime) * 1000,
-        tooLarge: bytes > SCRATCHPAD_MAX_BYTES
+        tooLarge: bytes > SCRATCHPAD_MAX_BYTES,
+        ...(reviews[name] && { review: reviews[name] })
       });
     }
     return items;
@@ -179,6 +212,42 @@ export class ScratchpadStore {
       `${this.guard(scratchpadFolder(name))}
        rm -f -- ${file}`
     );
+    await this.dropReviews((n) => n === name);
+  }
+
+  /**
+   * Tick Approved or set the comment on one item, for the agents to read in
+   * `.reviews.json`. A field left out keeps its value. An item left neither
+   * approved nor commented drops out of the file.
+   */
+  async review(
+    name: string,
+    patch: { approved?: boolean; comment?: string },
+    by: string
+  ): Promise<ScratchpadReview> {
+    this.resolve(name);
+    const { approved, comment } = patch;
+    if (approved !== undefined && typeof approved !== 'boolean') {
+      throw new Error('Invalid scratchpad review.');
+    }
+    if (
+      comment !== undefined &&
+      (typeof comment !== 'string' || comment.length > SCRATCHPAD_MAX_COMMENT)
+    ) {
+      throw new Error('Invalid scratchpad review.');
+    }
+    const reviews = await this.readReviews();
+    const prev = reviews[name];
+    const next: ScratchpadReview = {
+      approved: approved ?? prev?.approved ?? false,
+      comment: comment?.trim() ?? prev?.comment ?? '',
+      at: new Date().toISOString(),
+      by
+    };
+    if (next.approved || next.comment) reviews[name] = next;
+    else delete reviews[name];
+    await this.writeReviews(reviews);
+    return next;
   }
 
   /**
@@ -200,6 +269,7 @@ export class ScratchpadStore {
       .catch(() => {
         throw new Error('Could not delete that folder.');
       });
+    await this.dropReviews((n) => n.startsWith(`${folder}/`));
   }
 
   /** Every file the panel lists, at every depth it lists, then the folders
@@ -216,12 +286,56 @@ export class ScratchpadStore {
         find . -mindepth 1 -maxdepth ${SCRATCHPAD_MAX_DEPTH} -type f ! -path '*/.*' -delete &&
         find . -mindepth 1 -type d -empty ! -path '*/.*' -delete`
     ]);
+    await this.dropReviews(() => true);
   }
 
   destroy(): void {
     const watcher = this.watcher;
     this.watcher = null;
     if (watcher) void watcher.close();
+  }
+
+  private reviewsPath(): string {
+    return `${this.dir()}/${SCRATCHPAD_REVIEWS_FILE}`;
+  }
+
+  /** Never through a symlink: the file is agent-writable, and the panel must
+   *  not show what some other file holds. */
+  private async readReviews(): Promise<Reviews> {
+    const raw = await this.target()
+      .run([
+        'sh',
+        '-c',
+        `f=${shEscape(this.reviewsPath())}; [ -f "$f" ] && [ ! -L "$f" ] && cat "$f" || true`
+      ])
+      .catch(() => '');
+    return raw.trim() ? parseReviews(raw) : {};
+  }
+
+  /** Written beside and moved into place: a reader never sees half a file,
+   *  and a symlink left at the name is replaced rather than written through. */
+  private async writeReviews(reviews: Reviews): Promise<void> {
+    const file = shEscape(this.reviewsPath());
+    const tmp = shEscape(`${this.reviewsPath()}.tmp`);
+    await this.target().runWithStdin(
+      [
+        'sh',
+        '-c',
+        `mkdir -p ${shEscape(this.dir())} && cat > ${tmp} && mv -f ${tmp} ${file}`
+      ],
+      `${JSON.stringify(reviews, null, 2)}\n`,
+      'Could not save the review'
+    );
+  }
+
+  /** A deleted item's review goes with it, so a new file reusing the name
+   *  does not arrive already approved. */
+  private async dropReviews(gone: (name: string) => boolean): Promise<void> {
+    const reviews = await this.readReviews();
+    const names = Object.keys(reviews).filter(gone);
+    if (names.length === 0) return;
+    for (const n of names) delete reviews[n];
+    await this.writeReviews(reviews);
   }
 
   /** Idempotent: every panel that opens calls `list`, and they must not stack

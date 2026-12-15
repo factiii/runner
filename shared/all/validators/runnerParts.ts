@@ -24,7 +24,7 @@ const RUNNER_PART_IDS = [
   'local-ai-model'
 ] as const;
 
-const RUNNER_PART_ACTIONS = ['add', 'remove', 'start', 'stop'] as const;
+const RUNNER_PART_ACTIONS = ['add', 'remove', 'start', 'stop', 'unload'] as const;
 
 /** The groups the parts are installed in ("Runner modules" in the spec). */
 const RUNNER_MODULE_IDS = [
@@ -51,7 +51,7 @@ export const runnerPartActionSchema = z.union([
   })
 ]);
 
-/** Nuke a runner (.specs/runner-setup.md "Nuke a runner"). The phrase is kept
+/** Nuke a runner (.specs/runner-lifecycle.md "Nuke a runner"). The phrase is kept
  *  as typed, never trimmed or case-folded, so the runner can refuse it as
  *  typed (nukePhraseMatches compares it exactly). */
 export const runnerNukeSchema = z
@@ -62,7 +62,7 @@ export const runnerNukeSchema = z
   .strict();
 export type RunnerNukePayload = z.infer<typeof runnerNukeSchema>;
 
-/** Move a runner to a new one over the app's direct links (.specs/runner-setup.md
+/** Move a runner to a new one over the app's direct links (.specs/runner-lifecycle.md
  *  "Moving to a new machine"): board passwords by slug; a board left out
  *  leaves its secrets behind. */
 const migratePasswords = z.record(z.string().max(200), z.string().min(1).max(1024));

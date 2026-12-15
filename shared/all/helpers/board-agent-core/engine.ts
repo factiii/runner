@@ -35,7 +35,12 @@ import {
   teardownSession
 } from '../card-ai/card-session';
 import { ClaudeModeEngine } from '../card-ai/claude-mode';
-import { CHAT_CLIS, type ChatPane } from '../terminal-ai/chatCli';
+import {
+  isScratchpadQuestion,
+  scratchpadAnswerText,
+  scratchpadAsker
+} from '../scratchpad';
+import { chatCli, type ChatPane } from '../terminal-ai/chatCli';
 import { listConversations } from '../terminal-ai/chatHistory';
 import { ChatRuns } from '../terminal-ai/chatRun';
 import { pasteIntoAgent, terminalInterrupt } from '../terminal-ai/chatTerminal';
@@ -146,7 +151,6 @@ import {
   type JobsApi,
   parseJobs
 } from './jobs';
-import type { ModeEngine } from './mode';
 import type { OpsLink, OpsLinkFactory } from './ops-link';
 import {
   isOpsStoreAction,
@@ -192,7 +196,7 @@ import type {
   SessionStarter,
   SessionSummary
 } from './session';
-import { hasRepo } from './session';
+import { hasGithubApi, hasRepo } from './session';
 import {
   answerSessionOp,
   type HypervisorBoard,
@@ -445,8 +449,8 @@ export function decodeFileSecret(contentBase64: string): Buffer {
 const errText = (err: unknown) =>
   err instanceof Error ? err.message : String(err);
 
-/** Wires the shared space core to the two mode engines (claude pipeline +
- *  terminal). Owns no session state of its own. */
+/** Wires the shared space core to the terminal engine and Ask Board. Owns no
+ *  session state of its own. */
 
 /** The actions that change which keys or files a board's secrets store
  *  holds: after one, the runner emits `secrets-changed` (dispatch). */
@@ -528,7 +532,7 @@ export class BoardAgentEngine {
       requestSudo: (reason) => this.askSudo(reason)
     });
     this.emitter = options.emitter;
-    this.claude = new ClaudeModeEngine(this.core, this.emitter);
+    this.claude = new ClaudeModeEngine(this.core);
     this.terminal = new TerminalModeEngine(this.core, this.emitter);
     this.core.sessionLinks = {
       card: (id) => {
@@ -600,6 +604,7 @@ export class BoardAgentEngine {
       chatSend: (id, text) => this.chatRuns.send(id, text)
     });
     this.sessionInbox = new SessionInbox({
+      file: join(this.core.spaceDir(), 'session-inbox.json'),
       deliver: (id, text, paneId) => inboxDeliverer.deliver(id, text, paneId),
       // One that waited for approval leaves the holder's rail.
       onSettled: (entry) => {
@@ -1019,10 +1024,11 @@ export class BoardAgentEngine {
 
   // ── Jobs (jobs.ts), the inbox (secrets-inbox.ts), the audit log ──
 
-  /** The jobs.json on the default branch. A repo with none has no jobs. */
+  /** The jobs.json on the default branch. A repo with none has no jobs. Only
+   *  the clone is read, so a public repo added by URL lists its jobs too. */
   private async loadJobs(): Promise<JobDef[]> {
     const config = this.core.readConfig();
-    if (!config.repoUrl || !config.githubToken) {
+    if (!hasRepo(config)) {
       throw this.core.notConnectedError(
         'This space has no repository connected.'
       );
@@ -1266,8 +1272,8 @@ export class BoardAgentEngine {
   async attention(): Promise<BoardAgentActionMap['attention']['result']> {
     const config = this.core.readConfig();
     const spaceDir = this.core.spaceDir();
-    const repoConnected = Boolean(config.repoUrl && config.githubToken);
-    const files = repoConnected
+    const repoConnected = hasGithubApi(config);
+    const files = hasRepo(config)
       ? await cachedOriginFiles(spaceDir, config.mainBranch, [
           REQUIRED_VARIABLES_PATH,
           JOBS_PATH
@@ -1446,6 +1452,11 @@ export class BoardAgentEngine {
     return this.core.audit.read(payload ?? {});
   }
 
+  /** Where this space's audit log ends, for the `runner:job-end` report. */
+  auditHead(): Promise<{ count: number; hash: string }> {
+    return this.core.audit.head();
+  }
+
   auditClear(
     ctx: ActionContext = OWNER_CONTEXT
   ): Promise<BoardAgentActionMap['auditClear']['result']> {
@@ -1562,19 +1573,13 @@ export class BoardAgentEngine {
     };
   }
 
-  /** The mode engine that currently owns this postId, if any. */
-  private owner(postId: string): ModeEngine | null {
-    if (this.claude.has(postId)) return this.claude;
-    if (this.terminal.has(postId)) return this.terminal;
-    return null;
-  }
-
   // ── Config / setup (→ core) ──
 
   getConfig() {
     return this.core.getConfig();
   }
-  /** How much Codex may do in this board's sessions (codex-permissions.ts). */
+  /** How much Claude, Codex and Grok may do in this board's sessions
+   *  (codex-permissions.ts). */
   codexAccess() {
     return this.core.codexAccess();
   }
@@ -1584,44 +1589,52 @@ export class BoardAgentEngine {
     return String(ctx.actor.userId) || this.runnerOwnerId || 'owner';
   }
   /** Whether `action` waits for its person to continue past the one-time
-   *  Codex notice (validators/codexNotice.ts; Jon 2026-11-11, q43): a Codex
-   *  run with no sandbox and no approval prompts, which is card AI, board
-   *  chat, a release and a skill run on Codex, owner and members alike, and
-   *  a session's chat on Codex on a board set to Full access. Never on a
-   *  host with no notice store (desktop), and never again for someone who
-   *  has seen it here. */
+   *  notice (validators/codexNotice.ts; Jon 2026-11-11, q43, and for Grok
+   *  2026-12-13): a run with no sandbox and no approval prompts. On Codex
+   *  that is board chat, a release and a skill run, owner and members alike,
+   *  and a session's chat on a board set to Full access; on Grok, a release,
+   *  a skill run and a session's chat on Full access (its board chat asks as
+   *  usual). Codex's is recorded under the person's id, Grok's under
+   *  `<id>:grok`, so someone who saw the notice when it named Codex alone
+   *  sees it once more before their first such Grok run. Never on a host
+   *  with no notice store (desktop), and never again for someone who has
+   *  seen it here. */
   private async codexNoticeNeeded(
     action: keyof BoardAgentActionMap,
     payload: unknown,
     ctx: ActionContext
   ): Promise<boolean> {
     const store = this.core.configProvider.codexNotice;
-    if (!store || store.seen(this.codexNoticeUser(ctx))) return false;
+    if (!store) return false;
+    const cli = await this.bypassedCli(action, payload);
+    if (!cli) return false;
+    const user = this.codexNoticeUser(ctx);
+    return !store.seen(cli === 'grok' ? `${user}:grok` : user);
+  }
+  /** The CLI `action` runs with approvals bypassed, if Codex or Grok. */
+  private async bypassedCli(
+    action: keyof BoardAgentActionMap,
+    payload: unknown
+  ): Promise<'codex' | 'grok' | null> {
+    const asked = (provider: AgentProvider) =>
+      provider === 'codex' || provider === 'grok' ? provider : null;
     if (action === 'deployRunStart' || action === 'skillRunStart') {
       // A void payload arrives as null over the wire.
       const picked = (payload as { provider?: AgentProvider } | null)?.provider;
       // As deployCreatorOpts picks it: the run's own, else the board's.
-      const provider = picked
-        ? resolveProvider(picked)
-        : this.core.agentProvider();
-      return provider === 'codex';
-    }
-    if (action === 'cardExecute') {
-      const p = payload as BoardAgentActionMap['cardExecute']['payload'];
-      return p.mode === 'claude' && this.cardProvider(p) === 'codex';
+      return asked(
+        picked ? resolveProvider(picked) : this.core.agentProvider()
+      );
     }
     if (action === 'ask') {
       const p = payload as BoardAgentActionMap['ask']['payload'];
-      return (await this.claude.askProvider(p)) === 'codex';
+      return (await this.claude.askProvider(p)) === 'codex' ? 'codex' : null;
     }
-    if (action === 'bareChatSend') {
+    if (action === 'bareChatSend' && this.core.codexAccess() === 'full') {
       const p = payload as BoardAgentActionMap['bareChatSend']['payload'];
-      return (
-        this.chatRuns.cli(String(p.postId)).id === 'codex' &&
-        this.core.codexAccess() === 'full'
-      );
+      return asked(this.chatRuns.cli(String(p.postId)).id);
     }
-    return false;
+    return null;
   }
   setConfig(partial: Parameters<SpaceCore['setConfig']>[0]) {
     const result = this.core.setConfig(partial);
@@ -1715,7 +1728,7 @@ export class BoardAgentEngine {
   // required-variables.json) on the default branch? See .specs/deploy.md.
   async deployStatus() {
     const config = this.core.readConfig();
-    if (!config.repoUrl || !config.githubToken) {
+    if (!hasGithubApi(config)) {
       throw this.core.notConnectedError(
         'Set the repository URL and GitHub token first.'
       );
@@ -1731,7 +1744,7 @@ export class BoardAgentEngine {
   // could ship, newest first. See listReleaseBranches.
   async deployBranches() {
     const config = this.core.readConfig();
-    if (!config.repoUrl || !config.githubToken) {
+    if (!hasGithubApi(config)) {
       throw this.core.notConnectedError(
         'Set the repository URL and GitHub token first.'
       );
@@ -2230,7 +2243,7 @@ export class BoardAgentEngine {
 
   deployCheckEnvironment() {
     const config = this.core.readConfig();
-    if (!config.repoUrl || !config.githubToken) {
+    if (!hasGithubApi(config)) {
       throw this.core.notConnectedError(
         'Set the repository URL and GitHub token first.'
       );
@@ -2334,7 +2347,7 @@ export class BoardAgentEngine {
     provider?: AgentProvider
   ) {
     const config = this.core.readConfig();
-    if (!config.repoUrl || !config.githubToken) {
+    if (!hasGithubApi(config)) {
       throw this.core.notConnectedError(
         'Set the repository URL and GitHub token first.'
       );
@@ -3091,15 +3104,6 @@ export class BoardAgentEngine {
   ) {
     return this.claude.boardSessionDelete(payload.conversationId);
   }
-  cardStartPreview(payload: { postId: string }) {
-    return this.claude.cardStartPreview(payload);
-  }
-  cardAnswerQuestion(payload: { postId: string; answer: string }) {
-    this.claude.cardAnswerQuestion(payload);
-  }
-  cardFeedback(payload: { postId: string; feedback: string }) {
-    this.claude.cardFeedback(payload);
-  }
 
   // ── Terminal ops (→ terminal) ──
 
@@ -3364,6 +3368,32 @@ export class BoardAgentEngine {
   ) {
     return this.scratchpad.removeFolder(p.folder);
   }
+  async scratchpadReview(
+    p: BoardAgentActionMap['scratchpadReview']['payload'],
+    ctx: ActionContext
+  ) {
+    const saved = await this.scratchpad.review(p.name, p, ctx.actor.name);
+    // A question in ask/ whose first line names its session: the answer goes
+    // to that session's inbox as well (.specs/scratchpad.md "Questions").
+    if (isScratchpadQuestion(p.name)) {
+      try {
+        const { content } = await this.scratchpad.read(p.name);
+        const asker = scratchpadAsker(
+          Buffer.from(content, 'base64').toString('utf-8')
+        );
+        if (asker) {
+          await this.sessionInbox.add(
+            asker,
+            scratchpadAnswerText(p.name, saved)
+          );
+        }
+      } catch {
+        // The file or the session is gone, or its inbox is full: the answer
+        // stays in .reviews.json.
+      }
+    }
+    return saved;
+  }
 
   simulatorList() {
     return this.simulator.list();
@@ -3445,7 +3475,6 @@ export class BoardAgentEngine {
   ): Promise<{ taskId: string; postId: string }> {
     const {
       postId: rawPostId,
-      prompt,
       baseBranch,
       targetBranch,
       taskTitle,
@@ -3456,7 +3485,13 @@ export class BoardAgentEngine {
     } = payload;
     const postId = String(rawPostId);
 
-    if (this.claude.isRunning(postId) || this.terminal.isRunning(postId)) {
+    // An app from before card AI runs were removed may still ask for one.
+    if (mode !== 'bare') {
+      throw new Error(
+        'Card AI runs were removed. Open a session on the card instead.'
+      );
+    }
+    if (this.terminal.isRunning(postId)) {
       throw new Error('A session is already running for this card.');
     }
     // A stale view on another client asking for a session that was ended.
@@ -3466,16 +3501,12 @@ export class BoardAgentEngine {
 
     // Silent replace: drop the stale session, but do NOT emit
     // session-removed - the new session's emitSessionUpdate supersedes it.
-    const stale = this.owner(postId);
-    if (stale) stale.remove(postId);
+    if (this.terminal.has(postId)) this.terminal.remove(postId);
 
     // A terminal session started again on its card (the window reopened on
     // it after a runner restart) keeps the conversation its chat ran
     // (chatRun.ts): starting over would cut the chat off from it.
-    const prior =
-      mode === 'bare'
-        ? await getCard(this.core.target(), postId).catch(() => null)
-        : null;
+    const prior = await getCard(this.core.target(), postId).catch(() => null);
 
     const taskId = sanitizeTaskId(`${postId}-${Date.now()}`);
     const base = {
@@ -3499,9 +3530,8 @@ export class BoardAgentEngine {
       effort: effort || 'high',
       todos: [],
       provider,
-      // Claude mode overwrites this once the CLI reports its conversation id.
       agentSessionId: prior?.mode === 'bare' ? prior.agentSessionId : '',
-      // Filled in by the git claude pipeline once its worktree is created.
+      // Filled in once its worktree is created.
       workspacePath: '',
       startedBy: origin.startedBy,
       startedVia: origin.startedVia,
@@ -3509,21 +3539,14 @@ export class BoardAgentEngine {
     };
 
     await this.reserveSessionPorts(postId);
-    if (mode === 'bare') {
-      this.terminal.start(base, {
-        baseBranch: baseBranch ?? '',
-        worktree: worktree !== false,
-        repo
-      });
-      // The board's first session opens on a task (`sessionOpeningMessage`).
-      if (payload.message?.trim()) {
-        void this.sendWhenReady(postId, payload.message);
-      }
-    } else {
-      this.claude.start(base, {
-        prompt,
-        baseBranch: baseBranch ?? ''
-      });
+    this.terminal.start(base, {
+      baseBranch: baseBranch ?? '',
+      worktree: worktree !== false,
+      repo
+    });
+    // The board's first session opens on a task (`sessionOpeningMessage`).
+    if (payload.message?.trim()) {
+      void this.sendWhenReady(postId, payload.message);
     }
 
     return { taskId, postId };
@@ -3568,88 +3591,6 @@ export class BoardAgentEngine {
     return parsed.data;
   }
 
-  /** Merge follow-up: capture the source sessions' diffs, tear them down, and
-   *  start a session on the merged card that reconciles those diffs. */
-  async cardMergeSessions(
-    payload: BoardAgentActionMap['cardMergeSessions']['payload']
-  ): Promise<{ taskId: string; postId: string }> {
-    const primaryPostId = String(payload.primaryPostId);
-    const sourcePostIds = [...new Set(payload.sourcePostIds.map(String))];
-
-    if (
-      this.claude.isRunning(primaryPostId) ||
-      this.terminal.isRunning(primaryPostId)
-    ) {
-      throw new Error('A session is already running for the primary card.');
-    }
-
-    // Only 'complete' sessions contribute; the cards are already deleted,
-    // so aborting on a stale one would strand every remaining diff.
-    const sources: { title: string; diff: string; targetBranch: string }[] = [];
-    for (const id of sourcePostIds) {
-      const s = this.claude.get(id);
-      if (s && s.phase === 'complete' && s.diff.trim()) {
-        sources.push({
-          title: s.taskTitle,
-          diff: s.diff,
-          targetBranch: s.targetBranch
-        });
-      }
-    }
-    // The merged session pushes to the first source's branch when it had one.
-    const targetBranch = sources[0]?.targetBranch || '';
-
-    // Tear down every source session, even with nothing to merge, so none
-    // outlives its now-deleted card.
-    await Promise.all(
-      sourcePostIds
-        .filter((id) => this.claude.has(id))
-        .map((id) => this.claude.kill(id))
-    );
-
-    // Every completed session had an empty diff - nothing to reconcile.
-    if (sources.length === 0) {
-      return { taskId: '', postId: primaryPostId };
-    }
-
-    const taskId = sanitizeTaskId(`${primaryPostId}-${Date.now()}`);
-    await this.reserveSessionPorts(primaryPostId);
-    this.claude.startMerge(
-      {
-        taskId,
-        postId: primaryPostId,
-        phase: 'starting' as const,
-        mode: 'claude',
-        step: 1 as const,
-        logs: [],
-        diff: '',
-        changedFiles: [],
-        commitMessage: '',
-        previewUrl: '',
-        previewRunning: false,
-        reproSteps: '',
-        pendingQuestion: '',
-        error: '',
-        startedAt: Date.now(),
-        taskTitle: payload.taskTitle || '',
-        targetBranch,
-        effort: 'high',
-        todos: [],
-        // Merge reconciles diffs on a worktree; the provider is the space default.
-        provider: resolveProvider(this.core.readConfig().provider),
-        // The merge starts a brand-new thread; the sources' ids died with
-        // their sessions above.
-        agentSessionId: '',
-        // Merge runs on its own worktree (set by runMergePipeline via
-        // addWorktree).
-        workspacePath: ''
-      },
-      { sources: sources.map(({ title, diff }) => ({ title, diff })) }
-    );
-
-    return { taskId, postId: primaryPostId };
-  }
-
   /** Exec target for the terminal bridge, by postId. Errored sessions resolve
    *  too: a crashed run is when a shell is worth the most. */
   getCardTarget(postId: string): ExecTarget | null {
@@ -3659,7 +3600,7 @@ export class BoardAgentEngine {
     if (id === boardTerminalKey(this.core.spaceSlug)) {
       return this.core.target();
     }
-    const session = this.claude.get(id) ?? this.terminal.get(id);
+    const session = this.terminal.get(id);
     if (!session) return null;
     // Its own repo's: Codex's writable roots name that clone's .git.
     return this.core.targetForPath(session.workspacePath);
@@ -3672,7 +3613,7 @@ export class BoardAgentEngine {
     if (id === boardTerminalKey(this.core.spaceSlug)) {
       return this.claude.boardTerminalTarget().cwd;
     }
-    const session = this.claude.get(id) ?? this.terminal.get(id);
+    const session = this.terminal.get(id);
     return session?.workspacePath || null;
   }
 
@@ -3702,7 +3643,7 @@ export class BoardAgentEngine {
     );
     const held = [
       ...Object.keys(this.cardSessions()).map((postId) => {
-        const s = this.claude.get(postId) ?? this.terminal.get(postId);
+        const s = this.terminal.get(postId);
         return { title: s?.taskTitle || postId, path: s?.workspacePath ?? '' };
       }),
       ...records.map((r) => ({
@@ -3727,7 +3668,7 @@ export class BoardAgentEngine {
   }
 
   cardSessions(): Record<string, SessionSummary> {
-    return { ...this.terminal.listSummaries(), ...this.claude.listSummaries() };
+    return this.terminal.listSummaries();
   }
 
   /** Who started a session (BaseSession.startedBy), for the runner owner's
@@ -3735,7 +3676,7 @@ export class BoardAgentEngine {
    *  before this was recorded, which counts as the owner's, and for one that
    *  is gone. */
   sessionStarter(postId: string): SessionStarter | undefined {
-    return this.owner(String(postId))?.get(String(postId))?.startedBy;
+    return this.terminal.get(String(postId))?.startedBy;
   }
 
   /** Messages from other people's sessions that wait for this session's
@@ -3797,7 +3738,7 @@ export class BoardAgentEngine {
   /** The runner whose session started this one through the server's relay
    *  (BaseSession.startedByRunner), for Activity's "started by <runner>". */
   sessionStartedByRunner(postId: string): string | undefined {
-    return this.owner(String(postId))?.get(String(postId))?.startedByRunner;
+    return this.terminal.get(String(postId))?.startedByRunner;
   }
 
   /** This board's terminals with who started each, for the runner owner's
@@ -3853,11 +3794,11 @@ export class BoardAgentEngine {
       if (!attached) return;
       const records = await listCards(this.core.target());
       if (records.length) {
-        // Each engine ignores records that aren't its mode, so both see the
-        // full list and claim their own (claude cards vs bare sessions).
-        this.claude.hydrate(records);
         this.terminal.hydrate(records);
       }
+      // Messages that waited through the restart (session-inbox.ts): tried
+      // only now, since before the sessions are back each would be `gone`.
+      void this.sessionInbox.flush();
       // Blocks held by sessions nothing holds any more (lost without an End)
       // go back to the pool. Every session that came back keeps its block, or
       // gets one when it predates them: its running tabs keep the board's
@@ -3888,10 +3829,6 @@ export class BoardAgentEngine {
   } {
     const postIds = new Set(Object.keys(this.cardSessions()));
     const paths = new Set(this.terminal.claimedWorkspaces());
-    for (const id of postIds) {
-      const path = this.claude.get(id)?.workspacePath;
-      if (path) paths.add(path);
-    }
     for (const r of records) {
       postIds.add(r.postId);
       if (r.worktreePath) paths.add(r.worktreePath);
@@ -3917,10 +3854,7 @@ export class BoardAgentEngine {
   }
 
   cardSession({ postId }: { postId: string }) {
-    return (
-      this.claude.sessionWithLogs(String(postId)) ??
-      this.terminal.sessionWithLogs(String(postId))
-    );
+    return this.terminal.sessionWithLogs(String(postId));
   }
 
   /** End a session and free everything it held: tmux, worktree, branch,
@@ -3945,16 +3879,15 @@ export class BoardAgentEngine {
     postId: string,
     opts: { keepBranch: boolean }
   ): Promise<string[]> {
-    const owner = this.owner(postId);
+    const session = this.terminal.get(postId);
     let left: string[];
-    if (owner) {
-      const session = owner.get(postId)!;
+    if (session) {
       left = await teardownSession(
         session,
         this.core.targetForPath(session.workspacePath),
         opts
       );
-      owner.remove(postId);
+      this.terminal.remove(postId);
     } else {
       left = await this.dismissLost(postId, opts);
     }
@@ -3988,6 +3921,7 @@ export class BoardAgentEngine {
         cardId: sessionCardId(s),
         worktree: code ? s.workspacePath : '',
         ...(code && repo.id ? { repo: repo.id } : {}),
+        engine: s.provider,
         agents: this.terminal.agents(s.postId).map((a) => ({
           tab: a.tab,
           paneId: a.paneId,
@@ -4001,10 +3935,7 @@ export class BoardAgentEngine {
     };
     return {
       sessions: () => sessions().map(view),
-      hasRepo: () => {
-        const config = this.core.readConfig();
-        return Boolean(config.repoUrl && config.githubToken);
-      },
+      hasRepo: () => hasRepo(this.core.readConfig()),
       repoRefusal: (repo) => {
         try {
           this.core.resolveRepo(repo);
@@ -4034,7 +3965,8 @@ export class BoardAgentEngine {
             effort: 'high',
             mode: 'bare',
             worktree: args.code,
-            ...(args.repo ? { repo: args.repo } : {})
+            ...(args.repo ? { repo: args.repo } : {}),
+            ...(args.cli ? { provider: args.cli } : {})
           },
           {
             startedBy: args.startedBy,
@@ -4072,8 +4004,9 @@ export class BoardAgentEngine {
             })
           ).events;
         }
-        // One tab's agent. Claude records which pane it runs in; Codex does
-        // not, so a Codex tab has no transcript of its own to read.
+        // One tab's agent, in the session's CLI. Claude records which pane
+        // it runs in; Codex and Grok say their conversation in the hooks
+        // they fire from it (chatCli.ts hookedPane).
         const target = this.getCardTarget(id);
         if (!target) return [];
         return (
@@ -4084,7 +4017,7 @@ export class BoardAgentEngine {
             '',
             0,
             undefined,
-            CHAT_CLIS.claude,
+            chatCli(this.terminal.get(id)?.provider),
             paneId
           )
         ).events;
@@ -4315,9 +4248,8 @@ export class BoardAgentEngine {
     commitMessage?: string;
   }): Promise<{ applied: boolean; branchName: string }> {
     const postId = String(rawPostId);
-    const owner = this.owner(postId);
-    if (!owner) throw new Error('No active session for this card.');
-    const session = owner.get(postId)!;
+    const session = this.terminal.get(postId);
+    if (!session) throw new Error('No active session for this card.');
     const config = this.core.readConfig();
 
     // No git worktree: apply settles into done, dismiss tears the session down.
@@ -4328,7 +4260,7 @@ export class BoardAgentEngine {
         return { applied: true, branchName: '' };
       }
       await this.teardownSession(session);
-      owner.remove(postId);
+      this.terminal.remove(postId);
       this.emitter.emitSessionRemoved(postId);
       return { applied: false, branchName: '' };
     }
@@ -4360,28 +4292,11 @@ export class BoardAgentEngine {
           throw err;
         }
         const msg = err instanceof Error ? err.message : String(err);
-        // Claude sessions get one AI recovery pass (fetch/rebase, conflict
-        // resolution) before giving up; then a single retry of the push.
-        if (owner !== this.claude) {
-          this.emitter.addLog(session, 'error', `Push failed: ${msg}`);
-          this.emitter.emitSessionUpdate(session);
-          throw err;
-        }
+        // Keep the worktree on failure so the user can inspect the
+        // workspace, retry, or pull the diff manually.
         this.emitter.addLog(session, 'error', `Push failed: ${msg}`);
-        try {
-          await this.claude.resolvePushIssue(postId, branchName, msg);
-          pushResult = await doPush();
-        } catch (retryErr) {
-          // Keep the worktree on failure so the user can inspect the
-          // workspace, retry, or pull the diff manually.
-          this.emitter.addLog(
-            session,
-            'error',
-            `Push failed after recovery: ${retryErr instanceof Error ? retryErr.message : String(retryErr)}`
-          );
-          this.emitter.emitSessionUpdate(session);
-          throw retryErr;
-        }
+        this.emitter.emitSessionUpdate(session);
+        throw err;
       }
 
       session.phase = 'done';
@@ -4404,7 +4319,7 @@ export class BoardAgentEngine {
     }
 
     await this.teardownSession(session);
-    owner.remove(postId);
+    this.terminal.remove(postId);
     this.emitter.emitSessionRemoved(postId);
 
     return { applied: apply, branchName: branchName || '' };
@@ -4412,46 +4327,36 @@ export class BoardAgentEngine {
 
   async cardKill({ postId: rawPostId }: { postId: string }): Promise<void> {
     const postId = String(rawPostId);
-    // Owned-by-postId is the common path; otherwise let both modes try their
-    // taskId fallback (the non-owner no-ops).
-    if (this.claude.has(postId)) return this.claude.kill(postId);
-    if (this.terminal.has(postId)) return this.terminal.kill(postId);
-    await this.claude.kill(postId);
     await this.terminal.kill(postId);
   }
 
-  /** Stop every session the member `userId` started on this board: card AI
-   *  runs, Chat and Code terminals, their chats and every shell in them. Each
+  /** Stop every session the member `userId` started on this board: Chat and
+   *  Code terminals, their chats and every shell in them. Each
    *  keeps its worktree, branch and record for the owner to look at or End.
    *  For a member who lost the Shell level (.specs/runner-member-access.md,
    *  "Changing a level"). Resolves with the titles (or ids) it stopped. */
   async stopMemberSessions(userId: string): Promise<string[]> {
-    const reason = "Stopped: the runner owner took this member's Shell access.";
     const stopped: string[] = [];
-    for (const mode of [this.claude, this.terminal] as const) {
-      for (const postId of Object.keys(mode.listSummaries())) {
-        const session = mode.get(postId);
-        const by = session?.startedBy;
-        if (!session || by?.role !== 'member' || by.userId !== userId) continue;
-        await this.stopSession(postId, reason);
-        stopped.push(session.taskTitle || postId);
-      }
+    for (const postId of Object.keys(this.terminal.listSummaries())) {
+      const session = this.terminal.get(postId);
+      const by = session?.startedBy;
+      if (!session || by?.role !== 'member' || by.userId !== userId) continue;
+      await this.stopSession(postId);
+      stopped.push(session.taskTitle || postId);
     }
     return stopped;
   }
 
-  /** Stop one session: a card AI run settles in error with `reason`; a
-   *  terminal's chat stops and every shell in it ends. It keeps its
+  /** Stop one session: its chat stops and every shell in it ends. It keeps its
    *  worktree, branch and record for the owner to look at or End. For a
    *  member who lost Shell (stopMemberSessions) and for Stop in the runner's
    *  Activity (apps/runner/src/activity/). False when there is no such
    *  session. */
-  async stopSession(postId: string, reason: string): Promise<boolean> {
+  async stopSession(postId: string): Promise<boolean> {
     const id = String(postId);
     const target = this.core.target();
-    if (this.claude.has(id)) await this.claude.halt(id, reason);
-    else if (this.terminal.has(id)) this.chatRuns.stop(id);
-    else return false;
+    if (!this.terminal.has(id)) return false;
+    this.chatRuns.stop(id);
     await killTerminalSessions(target, id).catch(() => {});
     return true;
   }
@@ -4461,12 +4366,6 @@ export class BoardAgentEngine {
    *  named. */
   askStop(conversationId?: string): void {
     this.claude.stopAsks(conversationId);
-  }
-
-  /** Stop a card's headless agent so a terminal can take over its thread
-   *  (no-op for a bare session, which has no headless agent). */
-  async cardHandoff({ postId }: { postId: string }): Promise<void> {
-    await this.claude.handoff(String(postId));
   }
 
   /** Stop the Ask process and return its resume id + provider; the client then
@@ -4569,11 +4468,13 @@ export class BoardAgentEngine {
       throw new Error(CODEX_NOTICE_REQUIRED);
     }
     switch (action) {
-      case 'codexNoticeAcknowledge':
-        this.core.configProvider.codexNotice?.markSeen(
-          this.codexNoticeUser(ctx)
-        );
+      case 'codexNoticeAcknowledge': {
+        // The notice names Codex and Grok, so a Continue counts for both.
+        const user = this.codexNoticeUser(ctx);
+        this.core.configProvider.codexNotice?.markSeen(user);
+        this.core.configProvider.codexNotice?.markSeen(`${user}:grok`);
         return { success: true } as BoardAgentActionMap[A]['result'];
+      }
       case 'getConfig': {
         const config = await this.getConfig();
         // The runner's Git connections are its owner's GitHub accounts: a
@@ -4593,7 +4494,10 @@ export class BoardAgentEngine {
         // included: only the owner changes it. A member's save keeps the rest.
         // So is the Git connection: it is the owner's GitHub account.
         // A public repo by URL lets go of the owner's account too.
-        const { codexAccess, gitConnectionId, publicRepo, ...rest } = p;
+        // And so is the main repo: a new one moves the clone and every
+        // worktree aside on the next start (SpaceCore.ensureSpaceWorkspace).
+        const { codexAccess, gitConnectionId, publicRepo, repoUrl, ...rest } =
+          p;
         if (!isOwnerContext(ctx)) {
           return this.setConfig(rest) as BoardAgentActionMap[A]['result'];
         }
@@ -4641,17 +4545,9 @@ export class BoardAgentEngine {
           payload as BoardAgentActionMap['cardExecute']['payload'],
           { startedBy: starterOf(ctx) }
         )) as BoardAgentActionMap[A]['result'];
-      case 'cardStartPreview':
-        return (await this.cardStartPreview(
-          payload as { postId: string }
-        )) as BoardAgentActionMap[A]['result'];
       case 'cardMergeContent':
         return (await this.cardMergeContent(
           payload as BoardAgentActionMap['cardMergeContent']['payload']
-        )) as BoardAgentActionMap[A]['result'];
-      case 'cardMergeSessions':
-        return (await this.cardMergeSessions(
-          payload as BoardAgentActionMap['cardMergeSessions']['payload']
         )) as BoardAgentActionMap[A]['result'];
       case 'cardSessions':
         return this.cardSessions() as BoardAgentActionMap[A]['result'];
@@ -5018,12 +4914,6 @@ export class BoardAgentEngine {
         return (await this.cardFinalize(
           payload as BoardAgentActionMap['cardFinalize']['payload']
         )) as BoardAgentActionMap[A]['result'];
-      case 'cardAnswerQuestion':
-        this.cardAnswerQuestion(payload as { postId: string; answer: string });
-        return undefined as BoardAgentActionMap[A]['result'];
-      case 'cardFeedback':
-        this.cardFeedback(payload as { postId: string; feedback: string });
-        return undefined as BoardAgentActionMap[A]['result'];
       case 'sessionMessageAnswer':
         return (await this.sessionMessageAnswer(
           payload as BoardAgentActionMap['sessionMessageAnswer']['payload'],
@@ -5031,9 +4921,6 @@ export class BoardAgentEngine {
         )) as BoardAgentActionMap[A]['result'];
       case 'cardKill':
         await this.cardKill(payload as { postId: string });
-        return undefined as BoardAgentActionMap[A]['result'];
-      case 'cardHandoff':
-        await this.cardHandoff(payload as { postId: string });
         return undefined as BoardAgentActionMap[A]['result'];
       case 'boardHandoff':
         return (await this.boardHandoff(
@@ -5228,6 +5115,11 @@ export class BoardAgentEngine {
       case 'scratchpadClear':
         await this.scratchpadClear();
         return undefined as BoardAgentActionMap[A]['result'];
+      case 'scratchpadReview':
+        return (await this.scratchpadReview(
+          payload as BoardAgentActionMap['scratchpadReview']['payload'],
+          ctx
+        )) as BoardAgentActionMap[A]['result'];
       case 'scratchpadDeleteFolder':
         await this.scratchpadDeleteFolder(
           payload as BoardAgentActionMap['scratchpadDeleteFolder']['payload']

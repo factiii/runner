@@ -105,6 +105,61 @@ describe('the directory report', () => {
     });
   });
 
+  it('names the CLI each session runs and what its agent is doing (.specs/ai-connector.md)', () => {
+    const codex: HypervisorHost = {
+      ...host({ a: [] }),
+      board: () =>
+        ({
+          sessions: () => [
+            {
+              id: 's2',
+              title: 'Fix login',
+              state: 'working',
+              mode: 'Code',
+              cardId: null,
+              worktree: '/w',
+              engine: 'codex',
+              agents: [{ tab: 1, paneId: '%1', state: 'working', doing: 'Running the tests' }]
+            }
+          ]
+        }) as unknown as HypervisorBoard
+    };
+    const [row] = sessionsReport(codex, OFFERS, false).boards[0]!.sessions;
+    assert.equal(row!.engine, 'codex');
+    assert.equal(row!.doing, 'Running the tests');
+    // One agent: no agents to tell apart.
+    assert.equal(row!.agents, undefined);
+  });
+
+  it('carries each agent of a session with several, for the outside report (.specs/ai-connector.md)', () => {
+    const two: HypervisorHost = {
+      ...host({ a: [] }),
+      board: () =>
+        ({
+          sessions: () => [
+            {
+              id: 's3',
+              title: 'Pair',
+              state: 'working',
+              mode: 'Code',
+              cardId: null,
+              worktree: '/w',
+              engine: 'grok',
+              agents: [
+                { tab: 1, paneId: '%1', state: 'working', doing: 'Editing api.ts' },
+                { tab: 2, paneId: '%2', state: 'idle' }
+              ]
+            }
+          ]
+        }) as unknown as HypervisorBoard
+    };
+    const [row] = sessionsReport(two, OFFERS, false).boards[0]!.sessions;
+    assert.deepEqual(row!.agents, [
+      { tab: 1, state: 'working', doing: 'Editing api.ts' },
+      { tab: 2, state: 'idle' }
+    ]);
+  });
+
   it('says where work is running, board slugs only', () => {
     const report = sessionsReport(host({ a: [] }), OFFERS, false, [
       { board: 'b' },

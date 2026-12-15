@@ -28,14 +28,14 @@ data passes through Factiii's servers.
 |---|---|
 | The Vault is owner only. A member you let in reaches Runner, never the Vault (`VAULT_NEVER_SHARED`). | `shared/vault-core/access.ts` (`vaultRole`, `vaultActionAllowed`) |
 | Only Ollama on the runner reads the Vault. Claude, Codex and every other engine are refused before anything is read (`VAULT_OLLAMA_ONLY`). | `shared/vault-core/access.ts` (`storeEngineAllowed`, `askEngineAllowed`), called from `apps/runner/src/vault/ask.ts`, `askMcp.ts`, `service.ts` |
-| Store actions never run on the relay (`RELAY_VAULT_REFUSAL`). | `shared/all/helpers/board-agent-core/runner-access.ts` |
+| Store actions never run on the relay (`RELAY_STORE_REFUSAL`). | `shared/all/helpers/board-agent-core/runner-access.ts` |
 | Encryption: AES-256-GCM, HKDF-SHA256 and scrypt from Node's own crypto, nothing hand-rolled. The database is sealed as one blob; files are sealed in 64 KiB segments (the STREAM construction). | `shared/vault-core/crypto.ts`, `objectStore.ts` (`sealKey`), `sealedDb.ts` |
 | The Vault key: 160 random bits, shown once, kept in your password manager. On disk only the master key wrapped under it (scrypt, N = 2^17). | `shared/vault-core/keyring.ts`, `vaultKeys.ts` |
 | Lock: after `VAULT_LOCK_IDLE_MINUTES` (default 15, you can set 1 to 1440) with no use, the database is flushed, its process ended and the master key overwritten. | `shared/vault-core/vaultKeys.ts`, `shared/all/validators/vaultKeys.ts` |
 | Turning encryption on is crash safe: staged, verified by decrypting, then committed. | `shared/vault-core/sealMigration.ts` |
 | Runner's key is made on first start and kept in a 0600 file in the runner's folder, on every OS (no Keychain; an older runner's Keychain-held key is moved to the file once, then deleted from the Keychain). | `shared/vault-core/runnerCloudSeal.ts` (the key file and its check), `apps/runner/src/vault/runnerCloudKey.ts` (where the key is kept) |
 | One schema with Factiii's server. The stores' tables are cut from the server's schema by a script, and a test fails when they drift apart. | `shared/vault-core/schemaGen.ts`, `shared/vault-core/vault.prisma`, `apps/runner/src/vault/schemaGenCli.ts` (`vault:schema`, `vault:schema:check`) |
-| The same procedures serve the server's store and the runner's. | `shared/vault-core/router.ts` (`createVaultRouter`), `prismaDb.ts` (the queries both run), `inputs.ts`, `ports.ts` |
+| A search reads `%` and `_` literally on the runner and the server alike. | `shared/vault-core/like.ts`, `inputs.ts` (the inputs the server validates with) |
 | This code opens no network connection: a test fails if any of it, or the shared code it reaches, imports a networking module or calls a network API. | `shared/vault-core/noNetwork.test.ts` |
 | The Vault's database process opens none either: a test runs it (PGlite and all) with every network call trapped, through open, write, read, search and close. | `apps/runner/src/vault/dbChildNoNetwork.test.ts` |
 | The build can be checked: `pnpm build:check` builds twice, fails unless both builds are byte-identical, and writes their checksums (vault-core's own included) to `SHA256SUMS`. A release is refused unless the `dist/` files in its tarball are byte for byte the ones this source builds. | `apps/runner/scripts/reproducible-build.mjs` |

@@ -1,4 +1,4 @@
-import { execFileSync } from 'child_process';
+import { execFileSync, spawnSync } from 'child_process';
 import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
@@ -13,6 +13,7 @@ import {
   hostTarget
 } from '@shared/all/helpers/board-agent-core';
 
+import { listConfiguredSlugs } from './agent-adapter';
 import { pairWithBrowser } from './auth';
 import { writeRunnerConfig } from './config';
 import {
@@ -22,6 +23,9 @@ import {
   serviceIo,
   serviceSpec
 } from './machine';
+import { plainSetupScript } from './ops/cli';
+import { defaultRunDir, opsSetupOffer, OPS_USER, writeOpsSettings } from './ops/settings';
+import { opsStatusReport } from './ops/status';
 import { renderParts } from './partsCli';
 import { CONFIG_DIR } from './paths';
 import { createPartsManager } from './runnerParts';
@@ -85,6 +89,8 @@ export async function setup(serverUrl: string): Promise<void> {
     console.log(line);
   }
 
+  // Before the service, so its first start already reads ops.json.
+  await offerOpsUser();
   const started = await offerService();
 
   console.log('\n=== Setup complete ===\n');
@@ -119,6 +125,47 @@ async function offerService(): Promise<boolean> {
   printAlwaysOnNotes(spec);
   return Boolean(outcome.started);
 }
+
+/** Offer the ops user, yes by default (.specs/ops-user.md "Modes"): the
+ *  setup script under sudo, the one admin prompt, then `ops on` once the
+ *  ops service answers. Nothing changes on a no. */
+async function offerOpsUser(): Promise<void> {
+  if (!process.stdin.isTTY) return;
+  const offer = opsSetupOffer(CONFIG_DIR, listConfiguredSlugs().length);
+  if (offer === 'boards') {
+    console.log(
+      `\n  Secrets here are readable by every session. To move them to their own user (${OPS_USER}), use Factiii Desktop's Set up this computer.`
+    );
+  }
+  if (offer !== 'offer') return;
+  console.log('\n=== Ops user (recommended) ===\n');
+  console.log(
+    `  Secrets, jobs and Factiii's servers run as their own user (${OPS_USER}), so an AI\n  session on this computer can run jobs but can't read a secret. It adds that\n  user, a group and a system service, and asks for your admin password once.\n`
+  );
+  if (!(await confirm('Set up the ops user? [Y/n] '))) {
+    console.log('Later: factiii-runner ops setup-script (read it, then run it with sudo)');
+    return;
+  }
+  const ran = spawnSync('sudo', ['/bin/sh', '-c', plainSetupScript()], { stdio: 'inherit' });
+  if (ran.status !== 0) {
+    console.log('  The setup script did not finish. Nothing was switched on; run setup again to retry.');
+    return;
+  }
+  for (let i = 0; i < OPS_WAIT_TRIES; i++) {
+    if ((await opsStatusReport({ configDir: CONFIG_DIR, slugs: [] })).healthy) {
+      writeOpsSettings(CONFIG_DIR, { enabled: true, runDir: defaultRunDir() });
+      console.log('  The ops user is on.');
+      return;
+    }
+    await new Promise((resolve) => setTimeout(resolve, 1000));
+  }
+  console.log(
+    '  The ops service does not answer this session yet. Log out and back in (the new group), then:\n    factiii-runner ops status\n    factiii-runner ops on'
+  );
+}
+
+/** Seconds to wait for the ops service after the setup script. */
+const OPS_WAIT_TRIES = 15;
 
 /** Install the host toolchain from the terminal. Same table Initialize checks,
  *  so the two can't drift. */

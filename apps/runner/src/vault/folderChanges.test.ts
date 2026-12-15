@@ -12,7 +12,7 @@ import type {
   RunnerVaultFile
 } from '@shared/all/domains/electron';
 import {
-  RELAY_VAULT_REFUSAL,
+  RELAY_STORE_REFUSAL,
   relaySecretsRefusal,
   type VouchedScope
 } from '@shared/all/helpers/board-agent-core/runner-access';
@@ -143,7 +143,6 @@ before(async () => {
     new FsObjectStore(path.join(tmp, 'cloud-objects')),
     '1',
     () => {},
-    null,
     null,
     null,
     null,
@@ -394,8 +393,8 @@ describe('A folder chat’s changes', () => {
       ),
       (err: Error) => err.message === VAULT_NEVER_SHARED
     );
-    assert.equal(relaySecretsRefusal('socket', 'vaultAskChange', {}), RELAY_VAULT_REFUSAL);
-    assert.equal(relaySecretsRefusal('socket', 'vaultAudit', {}), RELAY_VAULT_REFUSAL);
+    assert.equal(relaySecretsRefusal('socket', 'vaultAskChange', {}), RELAY_STORE_REFUSAL);
+    assert.equal(relaySecretsRefusal('socket', 'vaultAudit', {}), RELAY_STORE_REFUSAL);
   });
 });
 

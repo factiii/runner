@@ -1,5 +1,5 @@
 // Setting or changing a password from Oakbox's Account screen
-// (.specs/oakbox-email-login.md → Password). A live session is not enough: the
+// (.specs/email-login.md → Password). A live session is not enough: the
 // person asks for a code to their confirmed email, then sends the code and the
 // new password in one call (`authPassword.requestCode`, `authPassword.setWithCode`).
 //

@@ -1,4 +1,4 @@
-// The runner's Git connections (.specs/runner-setup.md "Git connections"):
+// The runner's Git connections (.specs/runner-git.md "Git connections"):
 // GitHub accounts held once at the runner root, each with the git identity
 // its commits carry. A board holds no token of its own any more, only which
 // connection it uses (CardAIConfig.gitConnectionId) and which repository.
@@ -339,7 +339,7 @@ export function mergeDuplicateConnections(
  *
  * Idempotent: a cleaned board has nothing left to clean. The cost: an older
  * runner put back on the machine finds no token and needs GitHub
- * reconnected (.specs/runner-setup.md "Git connections").
+ * reconnected (.specs/runner-git.md "Git connections").
  */
 export function planOwnGitCleanup(
   boards: Record<string, CardAIConfig>,

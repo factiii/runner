@@ -76,9 +76,8 @@ export type BaseSession = {
   /** Working dir the agent runs in: the card's worktree, or empty for a
    *  no-git card, which runs from the workspace root. */
   workspacePath: string;
-  /** Provider CLI conversation id. Claude mode fills this in as phases run;
-   *  terminal mode fills it in once its chat has run a turn (chatRun.ts),
-   *  and leaves it empty until then. */
+  /** Provider CLI conversation id, filled in once the session's chat has run
+   *  a turn (chatRun.ts) and empty until then. */
   agentSessionId: string;
   /** See SessionSummary.cardId. Terminal mode only. */
   cardId?: string;
@@ -108,12 +107,12 @@ export type BaseSession = {
 /** A terminal's kind from where it works: every worktree is a folder directly
  *  under a `worktrees` directory (spacePaths.ts), so a session there is Code
  *  and any other is Chat, in the board's workspace. One under
- *  `repos/<id>/worktrees` is in that extra repo. Card AI runs are not
- *  terminals and have no kind. */
-export function terminalKind(
-  session: Pick<BaseSession, 'mode' | 'workspacePath'>
-): { kind?: 'chat' | 'code'; worktree?: string; repo?: string } {
-  if (session.mode !== 'bare') return {};
+ *  `repos/<id>/worktrees` is in that extra repo. */
+export function terminalKind(session: Pick<BaseSession, 'workspacePath'>): {
+  kind: 'chat' | 'code';
+  worktree?: string;
+  repo?: string;
+} {
   const parts = (session.workspacePath || '').split(/[\\/]/).filter(Boolean);
   if (parts.at(-2) !== 'worktrees') return { kind: 'chat' };
   return {
@@ -300,8 +299,8 @@ export interface CardAIConfig {
   /** CLI agent running this space's AI work. Defaults to 'claude' when
    *  absent (back-compat for existing configs). */
   provider?: AgentProvider;
-  /** How much Codex may do in this board's sessions (codex-permissions.ts).
-   *  Absent: standard. */
+  /** How much Claude, Codex and Grok may do in this board's sessions, one
+   *  setting for all three (codex-permissions.ts). Absent: standard. */
   codexAccess?: CodexAccess;
   /** The runner Git connection this board uses (git-connections.ts). Absent:
    *  a board not moved yet, which still reads its own githubToken, gitName
@@ -336,6 +335,11 @@ export const extraRepoUsable = (c: CardAIConfig, r: ExtraRepo): boolean =>
  *  one added by URL. */
 export const hasRepo = (config: CardAIConfig): boolean =>
   Boolean(config.repoUrl && (config.githubToken || config.publicRepo));
+
+/** Whether the board has a repo with a GitHub token: what deploy, the
+ *  contract and jobs need, and a public repo added by URL lacks. */
+export const hasGithubApi = (config: CardAIConfig): boolean =>
+  Boolean(config.repoUrl && config.githubToken);
 
 export interface ConfigProvider {
   readConfig(spaceSlug: string): CardAIConfig;

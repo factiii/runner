@@ -4,7 +4,7 @@ import { describe, it } from 'node:test';
 import type { HypervisorSession } from '@shared/all/helpers/board-agent-core/session-hypervisor';
 import type { ChatEvent } from '@shared/all/helpers/terminal-ai/chatTranscript';
 
-import { sessionAnswer, watchRoutineSession } from './routineWatch';
+import { reportedRoutineSessions, sessionAnswer, watchRoutineSession } from './routineWatch';
 
 type State = HypervisorSession['state'] | null;
 
@@ -86,5 +86,25 @@ describe('watchRoutineSession', () => {
     assert.equal(result.status, 'FAILED');
     assert.match(result.error ?? '', /permission/);
     assert.equal(result.output, 'May I run this?');
+  });
+});
+
+describe('reportedRoutineSessions', () => {
+  const session = (id: string, startedVia?: string) => ({ id, startedVia });
+
+  it('is the routine’s earlier sessions whose run was reported, so failed runs do not fill the cap', () => {
+    const sessions = [
+      session('failed-1', 'routine:7'),
+      session('failed-2', 'routine:7'),
+      session('running', 'routine:7'),
+      session('other-routine', 'routine:8'),
+      session('by-an-agent', 'bare-1'),
+      session('by-a-person')
+    ];
+
+    assert.deepEqual(reportedRoutineSessions(sessions, 7, new Set(['running'])), [
+      'failed-1',
+      'failed-2'
+    ]);
   });
 });

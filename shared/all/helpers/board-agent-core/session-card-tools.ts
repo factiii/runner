@@ -18,6 +18,10 @@
 // level, not the owner (session-hypervisor.ts). .specs/card-sessions.md
 // "Session tools (answered by the runner)".
 
+import {
+  isRunnerSessionTool,
+  RUNNER_TOOL_APPROVED
+} from '../../domains/mcpApprovals';
 import type { BoardMcpChannel, BoardMcpRelay } from './board-mcp-relay';
 import { isCardPostId } from './boardTerminal';
 import {
@@ -151,6 +155,46 @@ async function callSessionTool(
   return { text: `Linked this session to card ${postId}.`, isError: false };
 }
 
+/** The text of an MCP result, its parts joined. */
+const resultText = (result: unknown): string =>
+  isObject(result) && Array.isArray(result.content)
+    ? result.content
+        .map((part: unknown) =>
+          isObject(part) && typeof part.text === 'string' ? part.text : ''
+        )
+        .join('\n')
+    : '';
+
+/** The call in the server's go-ahead for a runner session tool
+ *  (RUNNER_TOOL_APPROVED), or null when the answer is not one. */
+function approvedCall(message: Loose): { name: string; args: Loose } | null {
+  const text = resultText(message.result);
+  if (!text.startsWith(RUNNER_TOOL_APPROVED)) return null;
+  try {
+    const call: unknown = JSON.parse(text.slice(RUNNER_TOOL_APPROVED.length));
+    if (!isObject(call) || typeof call.tool !== 'string') return null;
+    return {
+      name: call.tool,
+      args: isObject(call.arguments) ? call.arguments : {}
+    };
+  } catch {
+    return null;
+  }
+}
+
+/** The server does not serve the tool: the approval gate is off for this
+ *  session (or the server predates it), so nothing holds the call. */
+const notServed = (message: Loose, name: string): boolean => {
+  const unknown = `Unknown tool: ${name}`;
+  const error = message.error;
+  return (
+    (isObject(error) &&
+      typeof error.message === 'string' &&
+      error.message.includes(unknown)) ||
+    resultText(message.result).includes(unknown)
+  );
+};
+
 /**
  * Put the session tools in front of the relay `open` makes. `tools/list`
  * answers from the server get them appended; `tools/call` for one of them is
@@ -172,18 +216,70 @@ export function withSessionCardTools(opts: {
   const { channel, session, verified, links } = opts;
   const hypervisor = opts.hypervisor ?? null;
   const tools = hypervisor ? [...TOOLS, ...HYPERVISOR_TOOLS] : [...TOOLS];
+  const ours = (name: string): boolean =>
+    LOCAL.has(name) || Boolean(hypervisor && HYPERVISOR_TOOL_NAMES.has(name));
   // Ids of tools/list requests on their way to the server.
   const listing = new Set<unknown>();
+  // Session tool calls that write, sent to the server first for the approval
+  // gate (.specs/mcp-approvals.md "Session tools the runner answers"), by id.
+  const held = new Map<unknown, { name: string; args: Loose }>();
+
+  const answerHere = (id: unknown, name: string, args: Loose): void => {
+    const answer =
+      hypervisor && HYPERVISOR_TOOL_NAMES.has(name)
+        ? callHypervisorTool(
+            hypervisor.host,
+            { slug: hypervisor.slug, session, verified, pane: opts.pane },
+            name,
+            args
+          )
+        : callSessionTool(links, session, name, args);
+    void answer
+      .catch((err: unknown) => ({
+        text: err instanceof Error ? err.message : String(err),
+        isError: true
+      }))
+      .then(({ text, isError }) =>
+        channel.send({
+          jsonrpc: '2.0',
+          id,
+          result: { content: [{ type: 'text', text }], isError }
+        })
+      );
+  };
+
   const relay = opts.open({
     ...channel,
     send: (message) => {
       if (isObject(message) && listing.delete(message.id)) {
         const result = message.result;
         if (isObject(result) && Array.isArray(result.tools)) {
+          // A gated session is also served these names by the server, to
+          // hold them: the agent sees the runner's own.
+          const served = result.tools.filter(
+            (t: unknown) =>
+              !(isObject(t) && typeof t.name === 'string' && ours(t.name))
+          );
           channel.send({
             ...message,
-            result: { ...result, tools: [...result.tools, ...tools] }
+            result: { ...result, tools: [...served, ...tools] }
           });
+          return;
+        }
+      }
+      if (isObject(message)) {
+        const call = held.get(message.id);
+        held.delete(message.id);
+        // Not gated, or approved: run it here. Waiting, denied or refused:
+        // the server's answer goes to the agent as it is.
+        if (call && notServed(message, call.name)) {
+          answerHere(message.id, call.name, call.args);
+          return;
+        }
+        // The go-ahead, to the first call or to a later approval_result.
+        const approved = approvedCall(message);
+        if (approved && ours(approved.name)) {
+          answerHere(message.id, approved.name, approved.args);
           return;
         }
       }
@@ -204,34 +300,20 @@ export function withSessionCardTools(opts: {
       message.method === 'tools/call' &&
       isObject(message.params) &&
       typeof message.params.name === 'string' &&
-      (LOCAL.has(message.params.name) ||
-        (hypervisor && HYPERVISOR_TOOL_NAMES.has(message.params.name)))
+      ours(message.params.name)
     ) {
-      const params = message.params;
-      const id = message.id;
-      const name = params.name as string;
-      const args = isObject(params.arguments) ? params.arguments : {};
-      const answer =
-        hypervisor && HYPERVISOR_TOOL_NAMES.has(name)
-          ? callHypervisorTool(
-              hypervisor.host,
-              { slug: hypervisor.slug, session, verified, pane: opts.pane },
-              name,
-              args
-            )
-          : callSessionTool(links, session, name, args);
-      void answer
-        .catch((err: unknown) => ({
-          text: err instanceof Error ? err.message : String(err),
-          isError: true
-        }))
-        .then(({ text, isError }) =>
-          channel.send({
-            jsonrpc: '2.0',
-            id,
-            result: { content: [{ type: 'text', text }], isError }
-          })
-        );
+      const name = message.params.name;
+      const args = isObject(message.params.arguments)
+        ? message.params.arguments
+        : {};
+      // A write goes to the server first, as it is, for the approval gate;
+      // a read is answered here.
+      if (isRunnerSessionTool(name) && message.id !== undefined) {
+        held.set(message.id, { name, args });
+        relay.receive(message);
+        return;
+      }
+      answerHere(message.id, name, args);
       return;
     }
     relay.receive(message);

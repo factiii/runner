@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -27,7 +28,7 @@ before(async () => {
   const store = new FsObjectStore(fs.mkdtempSync(path.join(os.tmpdir(), 'runner-vault-svc-')));
   // Runner: the store the owner shares. The Vault is the same code,
   // the owner's only ('the Vault' below).
-  vault = new RunnerVault(db, store, '1', (m) => reported.push(m), null, null, null, null, {
+  vault = new RunnerVault(db, store, '1', (m) => reported.push(m), null, null, null, {
     storeName: 'runner'
   });
 });
@@ -74,6 +75,12 @@ describe('runner vault', () => {
       [file.id]
     );
     assert.deepEqual(post, { status: 'PRIVATE', text: 'Taxes/2026/summary.txt' });
+  });
+
+  it("lists each file with its bytes' sha256, for duplicates across stores", async () => {
+    const { files } = (await vault.handle('vaultFiles', {}, OWNER)) as { files: RunnerVaultFile[] };
+    const row = files.find((f) => f.name === 'Taxes/2026/summary.txt');
+    assert.equal(row?.sha256, createHash('sha256').update('refund due').digest('hex'));
   });
 
   it('keeps out a member the owner has not let in', async () => {
@@ -254,7 +261,7 @@ describe('lazyVaultDb', () => {
     const fake: VaultDb = {
       query: async <T>() => [] as T[],
       batch: async () => [],
-      driver: async () => undefined,
+      rss: async () => 0,
       close: async () => {
         closes += 1;
       },
@@ -288,7 +295,7 @@ describe('lazyVaultDb', () => {
       return {
         query: async <T>() => [] as T[],
         batch: async () => [],
-        driver: async () => undefined,
+        rss: async () => 0,
         close: async () => {
           life.alive = false;
         },
@@ -342,20 +349,6 @@ describe('lazyVaultDb', () => {
     await assert.rejects(lazy.query('c'), /locked/);
     assert.equal(made.length, 1);
     assert.equal(made[0].alive, false);
-    assert.equal(lazy.isOpen(), false);
-  });
-
-  it('a process that died takes its open transactions with it', async () => {
-    const { made, openFake } = fakes();
-    const lazy = lazyVaultDb(openFake, 20);
-    await lazy.driver({ op: 'begin' });
-    await new Promise((r) => setTimeout(r, 60));
-    // Under a transaction: not closed when idle.
-    assert.equal(lazy.isOpen(), true);
-    made[0].alive = false;
-    await lazy.query('a');
-    assert.equal(made.length, 2);
-    await new Promise((r) => setTimeout(r, 60));
     assert.equal(lazy.isOpen(), false);
   });
 });

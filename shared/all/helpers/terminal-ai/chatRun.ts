@@ -24,11 +24,7 @@ import { type ExecTarget, sessionToken } from '../board-agent-core/exec';
 import { killTree } from '../board-agent-core/host-env';
 import { sessionPortsEnv } from '../board-agent-core/port-blocks';
 import { ALL_CHAT_CLIS, CHAT_CLIS, type ChatCli, chatCli } from './chatCli';
-import {
-  commandSupport,
-  MODEL_RE,
-  type RunnerChatCommand
-} from './chatCommands';
+import { CHAT_MODELS, MODEL_RE, type RunnerChatCommand } from './chatCommands';
 import { SESSION_ID_RE } from './chatPane';
 import { CHAT_SEND_MAX, ChatSendError, typeInPane } from './chatTerminal';
 
@@ -98,12 +94,14 @@ type Deps = {
    *  started, ended, or the CLI finished opening in a tab. The terminal
    *  shows this, and clears it the moment the CLI is there. */
   onHold?: (postId: string, hold: ChatHold) => void;
-  /** The board's Codex access (codex-permissions.ts), read when the chat
-   *  runs Codex or opens it in a tab. Absent: standard. */
+  /** The board's access level, one for all three CLIs
+   *  (codex-permissions.ts), read when the chat runs its CLI or opens it in
+   *  a tab. Absent: standard. */
   codexAccess?: () => CodexAccess;
   /** The session's CLI, which the chat runs (chatCli.ts). Absent: Claude. */
   provider?: (postId: string) => AgentProvider | undefined;
-  /** Who holds the session, for its Claude's flags. Absent: the owner. */
+  /** Who holds the session, for its CLI's member limits. Absent: the
+   *  owner. */
   holderRole?: (postId: string) => 'owner' | 'member';
 };
 
@@ -339,13 +337,13 @@ export class ChatRuns {
     command: RunnerChatCommand,
     arg: string
   ): Promise<string> {
-    const support = commandSupport(provider, command);
-    if (!support.ok) throw new ChatSendError(support.reason);
     const target = this.deps.target(postId);
     if (!target) throw new ChatSendError('No active session for this card.');
     const model = arg.trim();
     if (command === 'model' && !MODEL_RE.test(model)) {
-      throw new ChatSendError('Name a model: /model opus, /model sonnet, …');
+      throw new ChatSendError(
+        `Name a model: /model ${CHAT_MODELS[provider].slice(1).join(', /model ')}, …`
+      );
     }
     const cli = CHAT_CLIS[provider];
     if (command === 'compact') {
@@ -383,10 +381,14 @@ export class ChatRuns {
     }
     if (model === 'default') this.models.delete(postId);
     else this.models.set(postId, model);
-    if (pane) await typeInPane(target, pane.paneId, `/model ${model}`);
+    // Open in the terminal too, where the CLI takes `/model <name>` (Codex's
+    // opens a picker instead, so its tab keeps its own).
+    if (pane && cli.typed.model) {
+      await typeInPane(target, pane.paneId, `${cli.typed.model} ${model}`);
+    }
     return model === 'default'
-      ? "Back on Claude's default model."
-      : `Claude runs on ${model} from the next message.`;
+      ? `Back on ${cli.label}'s default model.`
+      : `${cli.label} runs on ${model} from the next message.`;
   }
 
   private remember(postId: string, conversation: string) {
@@ -436,7 +438,7 @@ export class ChatRuns {
           const { proc, result } = await spawnAgent(cli.id, target, {
             cwd: this.deps.cwd(postId),
             prompt,
-            // The chat's /model (Claude's); the CLI's default without one.
+            // The chat's /model; the CLI's default without one.
             ...cli.headless({
               codexAccess: this.codexAccess(),
               model: this.models.get(postId) ?? '',

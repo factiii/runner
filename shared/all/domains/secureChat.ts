@@ -133,7 +133,7 @@ export const e2eeKeySigningText = (
 /**
  * The text a user's primary device signs over a linked device's id and
  * keys. A client trusts a linked device only with this signature by the
- * user's current primary (the trust rule in .specs/secure-chat.md →
+ * user's current primary (the trust rule in .specs/secure-chat-devices.md →
  * Devices). The id is in it (v2) so a linked device cannot name another
  * device's id, to a peer or to a Vault mailbox.
  */
@@ -348,7 +348,7 @@ export interface SecureLinkAckEvent extends SecureEventBase {
 
 /** Between my main device and a linked one: the WebRTC description (with
  *  its ICE candidates and the DTLS fingerprint) of the direct link history
- *  goes over (.specs/secure-chat.md → Device linking). The main device
+ *  goes over (.specs/secure-chat-devices.md → Device linking). The main device
  *  offers; `answer` is the linked device's. `dial` names the try. Inside
  *  Olm, so only my own devices can be at either end. `chatId` is ''. */
 export interface SecureLinkRtcEvent extends SecureEventBase {

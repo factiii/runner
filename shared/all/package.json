@@ -4,12 +4,14 @@
   "private": true,
   "sideEffects": false,
   "exports": {
+    "./domains/aiRuns": "./domains/aiRuns.ts",
     "./domains/apps": "./domains/apps.ts",
     "./domains/autoTopUp": "./domains/autoTopUp.ts",
     "./domains/desktopStaging": "./domains/desktopStaging.ts",
     "./domains/electron": "./domains/electron.ts",
     "./domains/factiiis": "./domains/factiiis.ts",
     "./domains/marketingEmail": "./domains/marketingEmail.ts",
+    "./domains/mcpApprovals": "./domains/mcpApprovals.ts",
     "./domains/mediaTranscript": "./domains/mediaTranscript.ts",
     "./domains/memberManager": "./domains/memberManager.ts",
     "./domains/oakbox": "./domains/oakbox.ts",
@@ -48,6 +50,11 @@
     "./helpers/board-agent-core/claude-login": "./helpers/board-agent-core/claude-login.ts",
     "./helpers/board-agent-core/claude-stream": "./helpers/board-agent-core/claude-stream.ts",
     "./helpers/board-agent-core/claude-stream-types": "./helpers/board-agent-core/claude-stream-types.ts",
+    "./helpers/board-agent-core/clis": "./helpers/board-agent-core/clis/index.ts",
+    "./helpers/board-agent-core/clis/claude": "./helpers/board-agent-core/clis/claude.ts",
+    "./helpers/board-agent-core/clis/codex": "./helpers/board-agent-core/clis/codex.ts",
+    "./helpers/board-agent-core/clis/grok": "./helpers/board-agent-core/clis/grok.ts",
+    "./helpers/board-agent-core/clis/index": "./helpers/board-agent-core/clis/index.ts",
     "./helpers/board-agent-core/codex-config": "./helpers/board-agent-core/codex-config.ts",
     "./helpers/board-agent-core/codex-permissions": "./helpers/board-agent-core/codex-permissions.ts",
     "./helpers/board-agent-core/codex-stream": "./helpers/board-agent-core/codex-stream.ts",
@@ -140,6 +147,7 @@
     "./helpers/postContent": "./helpers/postContent.ts",
     "./helpers/researchTools": "./helpers/researchTools.ts",
     "./helpers/routineSchedule": "./helpers/routineSchedule.ts",
+    "./helpers/runnerAuthenticatorBackup": "./helpers/runnerAuthenticatorBackup.ts",
     "./helpers/runnerDocument": "./helpers/runnerDocument.ts",
     "./helpers/runnerHealthAlert": "./helpers/runnerHealthAlert.ts",
     "./helpers/runnerHealthCopy": "./helpers/runnerHealthCopy.ts",
@@ -148,7 +156,6 @@
     "./helpers/runnerOnboarding": "./helpers/runnerOnboarding.ts",
     "./helpers/runnerOnline": "./helpers/runnerOnline.ts",
     "./helpers/runnerPartsCopy": "./helpers/runnerPartsCopy.ts",
-    "./helpers/runnerVaultBackup": "./helpers/runnerVaultBackup.ts",
     "./helpers/runningJobs": "./helpers/runningJobs.ts",
     "./helpers/scratchpad": "./helpers/scratchpad.ts",
     "./helpers/secretScan": "./helpers/secretScan.ts",
@@ -210,7 +217,8 @@
     "./validators/securityWatch": "./validators/securityWatch.ts",
     "./validators/sessionRelay": "./validators/sessionRelay.ts",
     "./validators/spaceMembers": "./validators/spaceMembers.ts",
-    "./validators/vaultKeys": "./validators/vaultKeys.ts"
+    "./validators/vaultKeys": "./validators/vaultKeys.ts",
+    "./validators/youtubeTranscript": "./validators/youtubeTranscript.ts"
   },
   "dependencies": {
     "zod": "^4.6.7"

@@ -12,11 +12,13 @@ import type {
 import type { SkillFrontmatter } from '../../validators';
 import { SKILL_DIR_NAME_REGEX, SKILL_NAME_REGEX } from '../../validators';
 import { type AgentHomes, cliHomes, defaultAgentHomes } from './agent-homes';
+import { CLIS } from './clis';
 import { buildCloneUrl } from './git';
 import { gitCatFileBatch, hostGit, hostGitRemote } from './host-deploy';
 import { libraryOriginOf } from '../librarySkill';
 import { skillMentions } from '../skillConnections';
 import { ON_REQUEST_ROOT, parseSkill, resolveSkillDir } from './skill-format';
+import { AGENT_PROVIDERS } from './providers';
 import { hostSpacePaths } from './spacePaths';
 
 // Host-side plumbing behind the board's Skills modal. Global skills are written
@@ -48,13 +50,16 @@ export function archiveRoot(home: string = os.homedir()): string {
   return path.join(home, '.claude', 'skills-archive');
 }
 
-/** The host's per-CLI skill roots: `skills/` in the homes the CLIs use here.
- *  On a runner those are its own (agent-homes.ts), not `~/.claude` and
- *  `~/.codex`: a link in the default homes would reach the person's own
+/** The host's per-CLI skill roots: `skills/` in the homes the CLIs use here,
+ *  for each CLI that does not read `~/.agents/skills` itself (clis/*.ts
+ *  `linksSkills`). On a runner those are its own (agent-homes.ts), not
+ *  `~/.claude` and `~/.codex`: a link in the default homes would reach the person's own
  *  sessions and never the runner's. Each becomes a symlink to the canonical
  *  root, like the repo ones. */
 function hostCliSkillDirs(homes: AgentHomes = cliHomes()): string[] {
-  return [path.join(homes.claude, 'skills'), path.join(homes.codex, 'skills')];
+  return AGENT_PROVIDERS.filter((cli) => CLIS[cli].linksSkills).map((cli) =>
+    path.join(homes[cli], 'skills')
+  );
 }
 
 /** Does this link resolve to the canonical root? A link made before the

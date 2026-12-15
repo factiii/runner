@@ -1,5 +1,7 @@
 import { z } from 'zod';
 
+import type { AutoTagChoices } from '../domains/autoTag';
+
 // Where one of Factiii's AI features runs (.specs/ai-source.md):
 // - TRONS: Factiii's models on Factiii's server, charged in Trons.
 // - RUNNER: the person's own runner, with its signed-in Claude, Codex or Grok
@@ -47,8 +49,14 @@ export const aiRouteInputSchema = z.discriminatedUnion('source', [
 ]);
 export type AiRouteInput = z.infer<typeof aiRouteInputSchema>;
 
-/** A route's first answer on a runner source: the prompt to run there. */
-export type AiRunnerPrompt = { runnerPrompt: string };
+/** A route's first answer on a runner source: the prompt to run there.
+ *  `autoTag`: Auto Tag's lists and the runner model's factiii, so the device
+ *  checks the runner's answer itself and it never comes back to the server
+ *  (What you post on Runner or the Vault, .specs/profile-audit.md). */
+export type AiRunnerPrompt = {
+  runnerPrompt: string;
+  autoTag?: AutoTagChoices & { modelFactiiiId: number | null };
+};
 
 /** Who answered an OpenRouter call and what OpenRouter billed for it
  *  (.specs/ai-source.md): the model that actually ran (the completion's

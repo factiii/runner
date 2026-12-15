@@ -38,6 +38,19 @@ type Result = Pick<RoutineResultFrame, 'status' | 'output' | 'error'>;
 export const sessionAnswer = (events: ChatEvent[]): string =>
   lastAnswer(events, ROUTINE_OUTPUT_MAX);
 
+/** The routine's earlier sessions whose run was already reported (`watched`
+ *  holds the ones still being waited on). A failed run's session stays open
+ *  to look into only until the routine's next run, which ends these, so
+ *  failed runs do not fill the board's session cap. */
+export const reportedRoutineSessions = (
+  sessions: Pick<HypervisorSession, 'id' | 'startedVia'>[],
+  routineId: number,
+  watched: ReadonlySet<string>
+): string[] =>
+  sessions
+    .filter((s) => s.startedVia === `routine:${routineId}` && !watched.has(s.id))
+    .map((s) => s.id);
+
 export async function watchRoutineSession(
   deps: RoutineWatchDeps,
   opts: { pollMs?: number; timeoutMs?: number } = {}

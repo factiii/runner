@@ -1,8 +1,9 @@
 import { z } from 'zod';
 
-// The inputs of the shared vault procedures. Exported so the server's
-// `onedriveEmbed` procedures validate with the very same schemas before they
-// hand a call to the router: one definition, so the two cannot drift.
+// The inputs of the server's four Factiii file calls (`onedriveEmbed` files,
+// search, deleteFiles, downloadUrl; apps/server/src/helpers/vaultQueries.ts).
+// Here, beside like.ts, because the runner's store actions answer the same
+// four (.specs/vault-router.md).
 
 // Mirrors the IngestStatus enum. Written out rather than imported from a
 // Prisma client so the input schema stays a plain zod union the clients can

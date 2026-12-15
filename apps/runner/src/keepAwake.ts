@@ -5,6 +5,7 @@ import type {
   RunnerKeepAwake,
   RunnerKeepAwakeWork
 } from '@shared/all/domains/electron';
+import type { RunnerJobType } from '@shared/all/domains/runnerActivity';
 import type { RunnerSleepSnapshot } from '@shared/all/validators';
 
 import type { LidBlock, LidHold } from './lidHold';
@@ -23,8 +24,9 @@ import type { LidBlock, LidHold } from './lidHold';
 // they hold and clear it when they let go, unless the battery is low
 // (LID_LOW_BATTERY) or the Mac is hot.
 //
-// Automatic: the same hold, taken only while the runner has work (a card or
-// terminal AI session working, a job or deploy running) and let go
+// Automatic: the same hold, taken only while the runner has work (anything
+// running in the Activity registry - a session's turn, Ask, Categorize,
+// Findings, a model pull - or a job or deploy running) and let go
 // AUTO_GRACE_MS after the last of it stops, so the Mac can sleep. It looks
 // every AUTO_POLL_MS (`tick`), and takes the hold back when work resumes.
 //
@@ -71,6 +73,18 @@ export type Caffeinate = (
 /** The runner's work right now, for automatic mode: sessions working and
  *  jobs running. The daemon reads its own session summaries and jobs. */
 export type WorkReader = () => { sessions: number; jobs: number };
+
+/** Automatic's work, read off the Activity registry's running jobs
+ *  (.specs/runner.md "Activity"), the one source of "busy": its `coding`
+ *  jobs are sessions, every other job (Ask, Categorize, Findings, a model
+ *  pull...) a job, plus `other`, the non-AI work the registry does not hold. */
+export function workFromActivity(
+  running: { type: RunnerJobType }[],
+  other: number
+): { sessions: number; jobs: number } {
+  const sessions = running.filter((job) => job.type === 'coding').length;
+  return { sessions, jobs: running.length - sessions + other };
+}
 
 /** Calls `fn` every `ms`; returns a cancel. */
 export type Every = (fn: () => void, ms: number) => () => void;

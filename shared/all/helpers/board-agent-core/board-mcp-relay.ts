@@ -1,5 +1,5 @@
 // The runner's half of the board MCP, as a session on this runner reaches it
-// (.specs/runner-link.md, "Runner credential service").
+// (.specs/runner-token.md, "Runner credential service").
 //
 // The board's tools live on the server (`<serverUrl>/mcp/board`, MCP over
 // streamable HTTP, POST only) and take the runner's ACCESS token as their

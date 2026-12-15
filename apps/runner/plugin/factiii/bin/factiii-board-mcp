@@ -13,8 +13,11 @@
  * FACTIII_SECRETS_TOKEN, which the runner sets on every session it spawns.
  *
  * stdout carries MCP messages and NOTHING else. Everything this program has
- * to say goes to stderr, in one line, and then it exits: when there is no
- * runner to talk to there is nothing to wait for and nothing to retry.
+ * to say goes to stderr, in one line. When there is no runner at start it
+ * exits: there is nothing to wait for. When the runner goes away later (it
+ * restarted, say for a self-update) it answers what was open with an error
+ * and connects again on the agent's next message, so the tools come back
+ * without restarting the agent.
  */
 'use strict';
 
@@ -25,7 +28,7 @@ const path = require('path');
 const SOCK_NAME = 'secrets.sock';
 /** Nothing was served: no socket, no runner, or the runner said no. */
 const EXIT_UNAVAILABLE = 3;
-/** The runner went away while this was serving. */
+/** The runner went away while the agent was leaving. */
 const EXIT_LOST = 1;
 /** How long the runner gets to accept the connection. It only checks a token
  *  in memory, so this is a hung runner, not a slow one. */
@@ -88,6 +91,17 @@ function finish(code, why) {
   process.exit(code);
 }
 
+/** The id the replayed `initialize` goes out under, so its answer (which the
+ *  agent already had once) is dropped instead of printed. */
+const REPLAY_ID = 'factiii-board-mcp-replay';
+
+/** The ids of the requests in a message (one, or a batch). */
+function requestIds(message) {
+  return (Array.isArray(message) ? message : [message])
+    .filter((item) => item && typeof item.method === 'string' && item.id !== undefined && item.id !== null)
+    .map((item) => item.id);
+}
+
 function main() {
   const socketPath = findSocket();
   if (!socketPath) {
@@ -98,94 +112,148 @@ function main() {
     return;
   }
 
-  conn = net.createConnection(socketPath);
   let ready = false;
+  /** Whether a connection ever got ready: after that, a lost runner is a
+   *  restart to ride out, not a reason to exit. */
+  let served = false;
   let stdinEnded = false;
   /** Messages the agent sent before the runner accepted the connection. */
   const waiting = [];
+  /** Ids of requests sent to the runner and not answered yet. */
+  const pending = new Set();
+  /** The agent's `initialize`, replayed on a new connection: the runner's
+   *  relay reads the protocol version off its answer. */
+  let initialize = null;
 
-  const toRunner = (message) => {
+  const write = (message) => {
     conn.write(`${JSON.stringify({ type: 'mcp', message })}\n`);
   };
+  const toRunner = (message) => {
+    for (const id of requestIds(message)) pending.add(id);
+    write(message);
+  };
 
-  const readyTimer = setTimeout(() => {
-    finish(EXIT_UNAVAILABLE, 'the runner did not answer.');
-  }, READY_TIMEOUT_MS);
-
-  conn.on('connect', () => {
-    conn.write(
-      `${JSON.stringify({
-        op: 'board-mcp',
-        // Proves the caller is a session the runner spawned (not which one:
-        // sessionToken, below). The runner sets it on every session it
-        // spawns; a caller it did not spawn has none and is refused.
-        token: process.env.FACTIII_SECRETS_TOKEN || '',
-        // Which session this is, for the session tools (link_card and the
-        // rest). Absent from a session older than them.
-        session: process.env.FACTIII_SESSION || '',
-        // Proves that FACTIII_SESSION is this session's: the runner sets it
-        // with it, and refuses a session id this does not match. Absent from
-        // a session older than it, which the session tools then trust less.
-        sessionToken: process.env.FACTIII_SESSION_TOKEN || '',
-        // Which of the session's tabs this agent runs in: tmux's own id for
-        // the pane. Several agents can share a session, and this is how
-        // message_session tells them apart. Absent outside tmux.
-        pane: process.env.TMUX_PANE || ''
-      })}\n`
-    );
-  });
-
-  lines(conn, (line) => {
-    let frame;
-    try {
-      frame = JSON.parse(line);
-    } catch {
-      // A malformed frame is the runner's bug; half a message helps nobody.
+  /** The connection is gone. Before it ever served, exit, as a CLI expects of
+   *  a server that never started. After, answer every open request with an
+   *  error and stay: the next message connects again. That is how the tools
+   *  outlive a runner restart (a self-update), which the agent CLI would not
+   *  restart us for. Nothing retries on its own, so a stopped runner is an
+   *  error on each call, never a server that looks alive and answers nothing. */
+  const lost = (why) => {
+    if (!served || stdinEnded) {
+      finish(served ? EXIT_LOST : EXIT_UNAVAILABLE, why);
       return;
     }
-    if (!frame || typeof frame !== 'object') return;
-    if (frame.type === 'mcp') {
-      process.stdout.write(`${JSON.stringify(frame.message)}\n`);
-      return;
+    const gone = conn;
+    conn = null;
+    ready = false;
+    gone.destroy();
+    const ids = [...pending, ...waiting.flatMap(requestIds)];
+    pending.clear();
+    waiting.length = 0;
+    for (const id of ids) {
+      process.stdout.write(
+        `${JSON.stringify({
+          jsonrpc: '2.0',
+          id,
+          error: { code: -32000, message: `The factiii runner is not reachable: ${why} Try again in a moment.` }
+        })}\n`
+      );
     }
-    if (frame.type === 'board-mcp-ready') {
-      ready = true;
+    process.stderr.write(`factiii-board-mcp: ${why} Connecting again on the next call.\n`);
+  };
+
+  const connect = () => {
+    const c = net.createConnection(socketPath);
+    conn = c;
+    const readyTimer = setTimeout(() => {
+      if (c === conn) lost('the runner did not answer.');
+    }, READY_TIMEOUT_MS);
+
+    c.on('connect', () => {
+      c.write(
+        `${JSON.stringify({
+          op: 'board-mcp',
+          // Proves the caller is a session the runner spawned (not which one:
+          // sessionToken, below). The runner sets it on every session it
+          // spawns; a caller it did not spawn has none and is refused. It
+          // lives in the session's own env, so a restarted runner takes it too.
+          token: process.env.FACTIII_SECRETS_TOKEN || '',
+          // Which session this is, for the session tools (link_card and the
+          // rest). Absent from a session older than them.
+          session: process.env.FACTIII_SESSION || '',
+          // Proves that FACTIII_SESSION is this session's: the runner sets it
+          // with it, and refuses a session id this does not match. Absent from
+          // a session older than it, which the session tools then trust less.
+          sessionToken: process.env.FACTIII_SESSION_TOKEN || '',
+          // Which of the session's tabs this agent runs in: tmux's own id for
+          // the pane. Several agents can share a session, and this is how
+          // message_session tells them apart. Absent outside tmux.
+          pane: process.env.TMUX_PANE || ''
+        })}\n`
+      );
+    });
+
+    lines(c, (line) => {
+      if (c !== conn) return;
+      let frame;
+      try {
+        frame = JSON.parse(line);
+      } catch {
+        // A malformed frame is the runner's bug; half a message helps nobody.
+        return;
+      }
+      if (!frame || typeof frame !== 'object') return;
+      if (frame.type === 'mcp') {
+        const id = frame.message && frame.message.id;
+        if (id === REPLAY_ID) return;
+        if (id !== undefined && frame.message.method === undefined) pending.delete(id);
+        process.stdout.write(`${JSON.stringify(frame.message)}\n`);
+        return;
+      }
+      if (frame.type === 'board-mcp-ready') {
+        ready = true;
+        clearTimeout(readyTimer);
+        if (served && initialize) {
+          write({ ...initialize, id: REPLAY_ID });
+          write({ jsonrpc: '2.0', method: 'notifications/initialized' });
+        }
+        served = true;
+        for (const message of waiting.splice(0)) toRunner(message);
+        // The agent already closed its side: what it sent is now on its way.
+        if (stdinEnded) c.end();
+        return;
+      }
+      if (frame.type === 'log') {
+        process.stderr.write(`factiii-board-mcp: ${frame.text}\n`);
+        return;
+      }
+      if (frame.type === 'error') {
+        // Also what a runner from before this op answers ("Unknown operation.").
+        lost(frame.message);
+      }
+    });
+
+    c.on('error', (err) => {
+      if (c !== conn) return;
+      const why =
+        err.code === 'ENOENT' || err.code === 'ECONNREFUSED'
+          ? 'the runner is not serving this space right now (it is stopped, or still starting)'
+          : `cannot reach the runner (${err.message})`;
+      lost(`${why}.`);
+    });
+    c.on('close', () => {
       clearTimeout(readyTimer);
-      for (const message of waiting.splice(0)) toRunner(message);
-      // The agent already closed its side: what it sent is now on its way.
-      if (stdinEnded) conn.end();
-      return;
-    }
-    if (frame.type === 'log') {
-      process.stderr.write(`factiii-board-mcp: ${frame.text}\n`);
-      return;
-    }
-    if (frame.type === 'error') {
-      // Also what a runner from before this op answers ("Unknown operation.").
-      finish(EXIT_UNAVAILABLE, frame.message);
-    }
-  });
+      if (c !== conn) return;
+      if (stdinEnded && ready) {
+        finish(0);
+        return;
+      }
+      lost('the runner closed the connection (it stopped or restarted, or this space went down).');
+    });
+  };
 
-  conn.on('error', (err) => {
-    const why =
-      err.code === 'ENOENT' || err.code === 'ECONNREFUSED'
-        ? 'the runner is not serving this space right now (it is stopped, or still starting)'
-        : `cannot reach the runner (${err.message})`;
-    finish(ready ? EXIT_LOST : EXIT_UNAVAILABLE, `${why}.`);
-  });
-  conn.on('close', () => {
-    if (stdinEnded && ready) {
-      finish(0);
-      return;
-    }
-    // No reconnect: the agent CLI owns this process and decides what a dead
-    // MCP server means. A loop here would hide a stopped runner behind a
-    // server that looks alive and answers nothing.
-    finish(
-      ready ? EXIT_LOST : EXIT_UNAVAILABLE,
-      'the runner closed the connection (it stopped or restarted, or this space went down).'
-    );
-  });
+  connect();
 
   lines(process.stdin, (line) => {
     let message;
@@ -195,13 +263,19 @@ function main() {
       process.stderr.write('factiii-board-mcp: ignored a line that is not JSON.\n');
       return;
     }
-    if (ready) toRunner(message);
-    else waiting.push(message);
+    if (message && message.method === 'initialize') initialize = message;
+    if (ready) {
+      toRunner(message);
+      return;
+    }
+    waiting.push(message);
+    if (!conn) connect();
   });
   process.stdin.on('end', () => {
     // The agent is done with us. Let what is in flight go out, then leave.
     stdinEnded = true;
     if (ready) conn.end();
+    else if (!conn) finish(0);
   });
   // The agent went away without closing stdin first.
   process.stdout.on('error', () => finish(0));

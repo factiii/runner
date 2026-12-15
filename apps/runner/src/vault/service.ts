@@ -30,7 +30,6 @@ import {
   vaultNotesSchema,
   vaultReadSchema,
   vaultRenameSchema,
-  vaultRpcSchema,
   vaultSearchSchema,
   vaultShareSetSchema,
   vaultUploadStartSchema,
@@ -49,6 +48,7 @@ import {
   vaultReaders,
   vaultRole
 } from '@shared/vault-core/access';
+import { containsPattern, likeEscape } from '@shared/vault-core/like';
 import { VaultChats } from './askChats';
 import { type AuditEntry, VaultAudit } from './audit';
 import { FolderChanges } from './folderChanges';
@@ -65,7 +65,6 @@ import { VaultPosts } from './posts';
 import { type FfmpegTools, findFfmpeg, type RunTool, trimRecordingFile, trimWorkspace } from './recordingTrim';
 import type { JobHandle, StartJob } from '../activity/registry';
 import type { RunnerOneDrive } from './oneDrive';
-import type { RunnerVaultRouter } from './vaultRouter';
 
 // The Vault's actions (.specs/runner-vault.md "Actions"): the cloud vault's
 // rows in the runner's own database, and the bytes in its own store. The SQL
@@ -77,12 +76,10 @@ import type { RunnerVaultRouter } from './vaultRouter';
 // cloud's attach-only body) and `ingestStatus` PENDING; the ingest
 // (ingest.ts) then reads it, writes its rows and embeds them on this machine.
 //
-// `vaultRpc` is the shared vault router (vaultRouter.ts, .specs/vault-router.md):
-// the server's own procedures on this database. `vaultFiles`, `vaultSearch`,
-// `vaultDownload` and `vaultDelete` are the same four as this file's own SQL.
-// No client sends `vaultRpc` yet: these four are what the web, Oakbox and the
-// phone apps call (shared/utils/helpers/runnerVault.ts), so they stay until
-// those clients, installed builds included, have moved to it.
+// `vaultFiles`, `vaultSearch`, `vaultDownload` and `vaultDelete` are what the
+// web, Oakbox and the phone apps call (shared/utils/helpers/runnerVault.ts)
+// for what the server's `onedriveEmbed` answers with `files`, `search`,
+// `downloadUrl` and `deleteFiles` (.specs/vault-router.md).
 //
 // One class, two stores (.specs/runner-vault.md "Two stores"): the daemon
 // makes one RunnerVault on the Vault's database and folder, and one on Runner
@@ -99,8 +96,6 @@ const CATEGORIZE_RUNNING =
 const DOWNLOAD_EXPIRES_S = 900;
 // One string with the app's (runnerFileCall matches it).
 export const NOT_HERE = RUNNER_FILE_NOT_HERE;
-export const VAULT_ROUTER_UPDATING =
-  'This runner is still updating its Vault. Try again in a minute.';
 /** The files one Ask turn reads, and how much of each. About 6k tokens in
  *  all: enough to answer from, small enough for a 1B model's context. */
 const ASK_FILES = 4;
@@ -202,19 +197,16 @@ type UploadRow = {
   createdAt: Date;
   ingestStatus: RunnerVaultFile['ingestStatus'] | null;
   uploadSource: string;
+  sha256: string | null;
 };
 
 const UPLOAD_COLUMNS =
-  'u."id", u."name", u."key", u."userId", u."createdAt", u."ingestStatus", u."uploadSource"';
-
-/** A substring pattern, with ILIKE's own wildcards taken literally (what
- *  Prisma's `contains` does for the cloud's `files`). */
-const containsPattern = (text: string) => `%${text.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
+  'u."id", u."name", u."key", u."userId", u."createdAt", u."ingestStatus", u."uploadSource", u."sha256"';
 
 /** The LIKE pattern of the names under `folder` (its subfolders too), or
  *  null for the whole store. */
 export const underFolder = (folder: string | null | undefined): string | null =>
-  folder ? `${folder.replace(/[\\%_]/g, (c) => `\\${c}`)}/%` : null;
+  folder ? `${likeEscape(folder)}/%` : null;
 
 /** SQL for "`column` is not a folder's placeholder" (its empty `.keep`,
  *  vaultFileTree.ts). The Files list shows a folder by it; Ask and a folder
@@ -250,10 +242,6 @@ export class RunnerVault {
     /** Categorize on this runner (categorize.ts); null where it has no
      *  models to run it on. */
     private readonly categorizer: VaultCategorize | null = null,
-    /** The shared vault router on this Vault (vaultRouter.ts). It throws
-     *  while its Prisma client is not installed yet; null on a Vault made
-     *  without it (the tests of the old actions). */
-    private readonly router: (() => RunnerVaultRouter) | null = null,
     private readonly options: RunnerVaultOptions = {}
   ) {}
 
@@ -423,17 +411,8 @@ export class RunnerVault {
       case 'vaultStatus':
         // A reader never gets here (vault-core/access.ts READER_ACTIONS).
         return this.status(role === 'owner' ? 'owner' : 'member', readers, members);
-      case 'vaultRpc': {
-        if (!this.router) throw new Error(VAULT_ROUTER_UPDATING);
-        const { path, input } = vaultRpcSchema.parse(payload);
-        // The router's caller: the account it acts as, and whose rows it
-        // reads (the owner's and every member's, as below).
-        return this.router().call({ userId: Number(caller), vaultUsers: readers }, path, input);
-      }
-      // `vaultRpc` `files` on the shared router (see the top of this file).
       case 'vaultFiles':
         return this.files(vaultFilesSchema.parse(payload ?? {}), readers, caller, true);
-      // `vaultRpc` `search`.
       case 'vaultSearch':
         return this.search(vaultSearchSchema.parse(payload), readers, caller);
       case 'vaultUploadStart': {
@@ -461,7 +440,7 @@ export class RunnerVault {
       }
       case 'vaultWrite':
         return this.write(vaultWriteSchema.parse(payload), caller);
-      // `vaultRpc` `downloadUrl`, whose ticket `vaultRead` redeems too.
+      // Its ticket is redeemed with `vaultRead`.
       case 'vaultDownload':
         return this.download(vaultDownloadSchema.parse(payload).uploadId, readers);
       case 'vaultRead': {
@@ -476,7 +455,6 @@ export class RunnerVault {
           encoding: 'base64'
         } satisfies BoardAgentActionMap['vaultRead']['result'];
       }
-      // `vaultRpc` `deleteFiles`.
       case 'vaultDelete':
         return this.remove(vaultDeleteSchema.parse(payload).uploadIds, readers, caller);
       // The owner's alone (vault-core/access.ts).
@@ -627,7 +605,10 @@ export class RunnerVault {
       mine: String(row.userId) === caller,
       addedBy: String(row.userId) === caller ? null : String(row.userId),
       store: this.storeName,
-      ...(synced ? { oneDrive: true as const } : {})
+      ...(synced ? { oneDrive: true as const } : {}),
+      // Duplicates across stores are found by it in the app
+      // (.specs/oakbox-stores.md "Copies in two places").
+      ...(row.sha256 ? { sha256: row.sha256 } : {})
     };
   }
 
@@ -942,7 +923,7 @@ export class RunnerVault {
       // The kept words, as the file's own rows after its path: the ingest
       // embeds every row of a file it does not open (a video), so Oakbox's
       // search and Ask find the recording by what was said, on this runner
-      // only (.specs/screen-recording.md → Where a recording is stored).
+      // only (.specs/screen-recording-places.md → Where a recording is stored).
       const words = recording?.transcript ? chunkPages([{ text: recording.transcript }]) : [];
       // Upload, Post, its content rows and the link, together.
       await this.db.batch([
