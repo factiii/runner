@@ -1,6 +1,7 @@
 import { execFileSync } from 'child_process';
 import crypto from 'crypto';
 import fs from 'fs';
+import os from 'os';
 import { keychainAccount } from '@shared/all/helpers/board-agent-core/runner-dir';
 import path from 'path';
 
@@ -34,11 +35,16 @@ export type KeychainStatus = {
   fix: string;
 };
 
+// A keychain dialog nobody can answer (the AI account has no screen) would
+// hang the runner: past this, the call fails and resolve() diagnoses it.
+const KEYCHAIN_TIMEOUT_MS = 15_000;
+
 function run(bin: string, args: string[], input?: string): string {
   return execFileSync(bin, args, {
     encoding: 'utf-8',
     input,
-    stdio: input === undefined ? ['ignore', 'pipe', 'ignore'] : undefined
+    stdio: input === undefined ? ['ignore', 'pipe', 'ignore'] : undefined,
+    timeout: KEYCHAIN_TIMEOUT_MS
   });
 }
 
@@ -69,16 +75,29 @@ function binaryPresent(bin: string): boolean {
 
 // ── macOS: security(1) ──
 
+/** The AI account's own keychain (aiAccount/serve.ts ensureAiKeychain). */
+export const AI_KEYCHAIN = 'factiii-ai.keychain-db';
+
+/** The AI account's keychain when this is the AI account, else null (the
+ *  default keychain). Named on every call there: with no ~/Library/Preferences
+ *  its default keychain never sticks, and a write to "the default" pops a
+ *  create-keychain dialog nobody can answer. */
+export function macKeychain(home = os.homedir()): string | null {
+  const file = path.join(home, 'Library', 'Keychains', AI_KEYCHAIN);
+  return fs.existsSync(file) ? file : null;
+}
+
+export function macReadArgs(keychain: string | null): string[] {
+  return ['find-generic-password', '-s', SERVICE, '-a', ACCOUNT, '-w', ...(keychain ? [keychain] : [])];
+}
+
+export function macWriteInput(key: Buffer, keychain: string | null): string {
+  return `add-generic-password -s ${SERVICE} -a ${ACCOUNT} -w ${key.toString('base64')} -U${keychain ? ` ${keychain}` : ''}\n`;
+}
+
 function macRead(): KeyLookup {
   try {
-    const out = run('security', [
-      'find-generic-password',
-      '-s',
-      SERVICE,
-      '-a',
-      ACCOUNT,
-      '-w'
-    ]);
+    const out = run('security', macReadArgs(macKeychain()));
     const key = Buffer.from(out.trim(), 'base64');
     return key.length === 32 ? { state: 'found', key } : { state: 'error' };
   } catch (err) {
@@ -91,17 +110,11 @@ function macRead(): KeyLookup {
 }
 
 function macWrite(key: Buffer): void {
-  // -U updates in place when the item already exists.
-  run('security', [
-    'add-generic-password',
-    '-s',
-    SERVICE,
-    '-a',
-    ACCOUNT,
-    '-w',
-    key.toString('base64'),
-    '-U'
-  ]);
+  // Sent to `security -i` on stdin, not argv: argv is readable in `ps` by
+  // every local user while it runs. -U updates in place when the item already
+  // exists. Base64, the names and the keychain path hold no spaces or quotes,
+  // so no escaping.
+  run('security', ['-i'], macWriteInput(key, macKeychain()));
 }
 
 // ── Linux: libsecret via secret-tool(1) ──

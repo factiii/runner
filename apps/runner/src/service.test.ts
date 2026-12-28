@@ -509,6 +509,35 @@ describe('installService', () => {
     assert.ok(outcome.lines.some((line) => line.includes('pid 900')));
   });
 
+  it('with replace, stops the runner started by hand and loads the service', async () => {
+    let byHand = ' 900 node /opt/homebrew/bin/factiii-runner start\n';
+    const launchd = fakeLaunchd(false);
+    const { io, ran } = fakeIo({ [file]: renderLaunchAgent(mac) }, (bin, args) => {
+      if (bin === 'kill') byHand = '';
+      return bin === 'ps' ? { code: 0, output: byHand } : launchd(bin, args);
+    });
+    const outcome = await installService(mac, io, { ...opts, replace: true });
+    assert.equal(outcome.ok, true);
+    assert.deepEqual(ran('kill'), [['kill', '900']]);
+    assert.deepEqual(ran('bootstrap'), [['launchctl', 'bootstrap', 'gui/501', file]]);
+    assert.equal(outcome.started, true);
+  });
+
+  it('with replace, stops every pid of that runner, its child too', async () => {
+    let byHand = [
+      ' 900 node /opt/homebrew/bin/factiii-runner start',
+      ' 901 node /opt/homebrew/bin/factiii-runner start'
+    ].join('\n');
+    const launchd = fakeLaunchd(false);
+    const { io, ran } = fakeIo({ [file]: renderLaunchAgent(mac) }, (bin, args) => {
+      if (bin === 'kill' && args.includes('901')) byHand = '';
+      return bin === 'ps' ? { code: 0, output: byHand } : launchd(bin, args);
+    });
+    const outcome = await installService(mac, io, { ...opts, replace: true });
+    assert.equal(outcome.ok, true);
+    assert.deepEqual(ran('kill'), [['kill', '900', '901']]);
+  });
+
   it('reports a load that failed, with what launchctl said', async () => {
     const { io } = fakeIo({}, (_bin, args) =>
       args[0] === 'bootstrap'

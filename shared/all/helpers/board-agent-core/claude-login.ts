@@ -154,7 +154,17 @@ export class ClaudeLoginFlow {
       }
     }
 
-    if (this.submitMark < 0 || this.settled) return;
+    if (this.settled) return;
+    // With the browser on this same machine the CLI gets the answer over
+    // localhost: it prints its success with no code ever pasted, and tmux keeps
+    // the dead pane, so no close arrives either.
+    if (this.submitMark < 0) {
+      if (!this.urlResolver && /login successful/i.test(this.output)) {
+        this.settled = true;
+        void this.verifyAndComplete('', attempt);
+      }
+      return;
+    }
     const afterSubmit = this.output.slice(this.submitMark);
 
     // Success message can arrive without the process exiting right away;

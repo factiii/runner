@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 
 import { ApiError, PROCEDURES, type Api } from './api';
-import { cancelJob, EXIT, exitCodeFor, parseParams, printRunners, runJob, type JobIo, type JobStatus } from './job';
+import { cancelJob, EXIT, exitCodeFor, lastUsedLine, parseParams, printRunners, runJob, type JobIo, type JobStatus } from './job';
 
 function fakeIo(opts: { interruptAfterSleeps?: number } = {}): JobIo & { stdout: string; stderr: string } {
   let handler: (() => void) | null = null;
@@ -365,5 +365,19 @@ describe('parseParams', () => {
   it('refuses a pair with no key', () => {
     assert.throws(() => parseParams(['=v']));
     assert.throws(() => parseParams(['novalue']));
+  });
+});
+
+describe('lastUsedLine', () => {
+  const job = { name: 'deploy', description: '', keys: [], files: [], params: {} };
+  it('says when, by whom and the exit code, or never', () => {
+    assert.equal(
+      lastUsedLine({ ...job, lastRunAt: '2026-12-15T09:00:00.000Z', lastExit: 0, lastRunBy: 'jon' }),
+      'last used 2026-12-15 by jon (exit 0)'
+    );
+    assert.equal(lastUsedLine({ ...job, lastRunAt: '2026-12-15T09:00:00.000Z', lastExit: null }), 'last used 2026-12-15');
+    assert.equal(lastUsedLine({ ...job, lastRunAt: null }), 'never used');
+    // An older runner does not report it: print nothing.
+    assert.equal(lastUsedLine(job), null);
   });
 });

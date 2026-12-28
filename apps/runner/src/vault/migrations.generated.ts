@@ -71,4 +71,8 @@ export const VAULT_MIGRATIONS: { id: string; sql: string }[] = [
     id: "0017_2026-12-13",
     sql: "-- AlterTable\nALTER TABLE \"VaultFolder\" ADD COLUMN     \"skippedItemIds\" TEXT[] DEFAULT ARRAY[]::TEXT[];"
   },
+  {
+    id: "0018_2026-12-27",
+    sql: "-- AlterTable\nALTER TABLE \"Post\" ADD COLUMN     \"aiFlag\" TEXT;"
+  },
 ];

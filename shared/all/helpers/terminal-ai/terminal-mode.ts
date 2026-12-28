@@ -65,6 +65,7 @@ import {
   activityLine,
   AGENT_ACTIVITY_CHANNEL,
   agentActivityKey,
+  hookEngine,
   hookEvent,
   type PaneAgent,
   parseActivityMessage,
@@ -96,6 +97,7 @@ import type { TerminalSession } from './session';
 import {
   PARENTS_MARK,
   parseTerminalTabs,
+  staleTerminalTabs,
   TAB_LIST_FORMAT
 } from './tabNames';
 import { restartTerminalSession, tmuxName } from './terminal';
@@ -352,6 +354,7 @@ export class TerminalModeEngine {
       const agent = this.paneAgent(session.postId, paneId, true)!;
       agent.state = state ?? undefined;
       agent.line = line ?? undefined;
+      agent.engine = hookEngine(raw);
       touched.add(session);
     }
     for (const session of touched) this.rollUp(session);
@@ -544,8 +547,12 @@ export class TerminalModeEngine {
       return;
     }
     const line = activityLine(raw);
+    const engine = hookEngine(raw);
+    const known = this.paneAgent(session.postId, paneId, false);
+    if (known && engine) known.engine = engine;
     if (!line) return;
-    const agent = this.paneAgent(session.postId, paneId, true)!;
+    const agent = known ?? this.paneAgent(session.postId, paneId, true)!;
+    agent.engine = engine ?? agent.engine;
     agent.line = line;
     agent.at = Date.now();
     this.rollUp(session);
@@ -1937,14 +1944,7 @@ export class TerminalModeEngine {
         `${tmuxCli(target)} list-panes -a -F '${TAB_LIST_FORMAT}' 2>/dev/null || true`
       )
       .catch(() => '');
-    const stale: { postId: string; tabId: string }[] = [];
-    for (const postId of postIds) {
-      const prefix = `terminal-${postId.replace(/[^a-zA-Z0-9._-]/g, '_')}-`;
-      for (const row of parseTerminalTabs(stdout, prefix)) {
-        if (row.fp !== current) stale.push({ postId, tabId: row.id });
-      }
-    }
-    return stale;
+    return staleTerminalTabs(stdout, postIds, current);
   }
 
   async bareTerminalHealth({

@@ -29,6 +29,30 @@ export const isRunnerAiSource = (
 ): source is (typeof RUNNER_AI_SOURCES)[number] =>
   source === 'RUNNER' || source === 'OLLAMA';
 
+/** The AI actions whose Trons price is read before they run
+ *  (`aiPrice.estimate`, Jon 2026-12-27): a dark pattern suggestion, one run
+ *  of a routine or a space skill, one research turn, a recording's title,
+ *  one applied pitch Slide or Deck AI change.
+ *  The AI chat's price is `aiChat.estimate`, which reads the page it is
+ *  on. */
+export const AI_PRICE_FEATURES = [
+  'darkPatternSuggest',
+  'routineRun',
+  'research',
+  'recordingTitle',
+  'pitch',
+  // One generate_video clip at its longest, beside a routine's Make videos.
+  'videoClip',
+  // A routine run with Make videos on: a run plus its longest clip.
+  'videoRoutineRun'
+] as const;
+export type AiPriceFeature = (typeof AI_PRICE_FEATURES)[number];
+export const aiPriceInputSchema = z.object({
+  feature: z.enum(AI_PRICE_FEATURES),
+  /** A suggestion's space: its own patterns make the prompt. */
+  spaceSlug: z.string().max(100).optional()
+});
+
 /** The longest answer a client hands back from its runner. */
 export const AI_RUNNER_ANSWER_MAX_CHARS = 100_000;
 

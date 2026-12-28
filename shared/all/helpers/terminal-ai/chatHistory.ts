@@ -8,8 +8,9 @@
 // - Codex: `$CODEX_HOME/sessions/YYYY/MM/DD/rollout-<time>-<id>.jsonl`, one
 //   file per conversation across every folder. Its first line is the
 //   `session_meta` (id, start, cwd), which is how a folder's are found; the
-//   rest are `event_msg` (`user_message`, `agent_message`), `turn_context`
-//   (the model) and `response_item` rows.
+//   rest are `event_msg` (`user_message`, `agent_message`, or in newer
+//   sessions `item_completed`, codexItem), `turn_context` (the model) and
+//   `response_item` rows.
 // - Grok: `$GROK_HOME/agent-host/sessions/<id>/`, one folder per
 //   conversation across every folder. Its `meta.json` holds the id, title,
 //   start and last update and the folders it works in (`workspacePaths`),
@@ -24,6 +25,7 @@ import type { AgentProvider } from '../../domains/electron';
 import type { ExecTarget } from '../board-agent-core/exec';
 import { claudeHome, SESSION_ID_RE } from './chatPane';
 import { parseTranscriptLine } from './chatTranscript';
+import { codexItem } from './codexTranscript';
 
 export type PastConversation = {
   provider: AgentProvider;
@@ -98,7 +100,7 @@ const LIST_SCRIPT = [
   `  find "$2/sessions" -type f -name 'rollout-*.jsonl' -mtime -${CODEX_DAYS} 2>/dev/null | while IFS= read -r f; do`,
   '    head -n 1 "$f" | grep -qF "\\"cwd\\":\\"$cwd\\"" && printf \'%s\\t%s\\n\' "$(date -r "$f" +%s 2>/dev/null || echo 0)" "$f"',
   '  done | sort -rn | head -n "$4" | cut -f2- | while IFS= read -r f; do',
-  `    emit codex "$f" '"type":"(user_message|agent_message)"' '' '"type":"turn_context"'`,
+  `    emit codex "$f" '"type":"(user_message|agent_message|UserMessage|AgentMessage)"' '' '"type":"turn_context"'`,
   '  done',
   'fi',
   'if [ -n "$5" ] && [ -d "$5/agent-host/sessions" ]; then',
@@ -225,13 +227,14 @@ export function summarizeCodex(
     if (row.type === 'turn_context') {
       model = str(p.model) || model;
     } else if (row.type === 'event_msg') {
-      const text = str(p.message).trim();
+      const item = codexItem(p);
+      const text = item ? item.text : str(p.message).trim();
       if (!text) continue;
-      if (p.type === 'user_message') {
+      if (p.type === 'user_message' || item?.role === 'user') {
         lastMessage = text;
         lastRole = 'user';
         lastUser = text;
-      } else if (p.type === 'agent_message') {
+      } else if (p.type === 'agent_message' || item) {
         lastMessage = text;
         lastRole = 'assistant';
       } else {

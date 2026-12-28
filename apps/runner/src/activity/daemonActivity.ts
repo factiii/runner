@@ -11,7 +11,7 @@ import type {
   RunnerJobLog,
   RunnerOllamaService
 } from '@shared/all/domains/runnerActivity';
-import type { VouchedScope } from '@shared/all/helpers/board-agent-core/runner-access';
+import type { ChannelTransport, VouchedScope } from '@shared/all/helpers/board-agent-core/runner-access';
 import type { SessionStarter } from '@shared/all/helpers/board-agent-core/session';
 import {
   runnerActivitySettingsSchema,
@@ -35,7 +35,9 @@ import { type JobHandle, type JobStart, JobRegistry } from './registry';
 // registry and its History, the five actions the apps call, the terminal
 // sessions folded in as `coding` jobs, and the daily purge. The daemon
 // answers the actions before any board (RUNNER_ACTIVITY_ACTIONS); every job
-// and log goes through mayWatchJob first.
+// and log goes through mayWatchJob first. Over the relay (`socket`) a Vault
+// job is left out altogether, so its existence never passes through Factiii
+// (.specs/ai-runs.md): only the direct link lists it.
 
 const DAY_MS = 24 * 60 * 60_000;
 /** A card run in one of these is over, though its record stays. */
@@ -75,7 +77,12 @@ export type ActivityDeps = {
 export type ActivityHost = {
   /** Register a piece of AI work; `end` it when it ends. */
   start(input: JobStart): JobHandle;
-  handle(action: BoardAgentAction, payload: unknown, scope: VouchedScope): Promise<unknown>;
+  handle(
+    action: BoardAgentAction,
+    payload: unknown,
+    scope: VouchedScope,
+    transport: ChannelTransport
+  ): Promise<unknown>;
   /** Fold the boards' sessions in: a new one starts a `coding` job, a gone
    *  one ends it. On every session event and every read. */
   syncSessions(): void;
@@ -155,10 +162,14 @@ export function createActivityHost(deps: ActivityDeps): ActivityHost {
     for (const key of [...stoppedSessions]) if (!seen.has(key)) stoppedSessions.delete(key);
   };
 
-  const view = async (scope: VouchedScope): Promise<RunnerActivityView> => {
+  /** Whether the caller sees `job` on this link: a Vault job never over the
+   *  relay. */
+  const sees = (scope: VouchedScope, transport: ChannelTransport, job: RunnerJob) =>
+    !(job.vault && transport === 'socket') && mayWatchJob(scope, deps.grants(), job);
+
+  const view = async (scope: VouchedScope, transport: ChannelTransport): Promise<RunnerActivityView> => {
     syncSessions();
-    const grants = deps.grants();
-    const visible = (job: RunnerJob) => mayWatchJob(scope, grants, job);
+    const visible = (job: RunnerJob) => sees(scope, transport, job);
     const ollama = await deps.ollama().catch(() => null);
     return {
       running: registry.running().filter(visible),
@@ -172,14 +183,14 @@ export function createActivityHost(deps: ActivityDeps): ActivityHost {
   };
 
   /** A job the caller may see, else the same refusal as a missing one. */
-  const visibleJob = (id: string, scope: VouchedScope): RunnerJob => {
+  const visibleJob = (id: string, scope: VouchedScope, transport: ChannelTransport): RunnerJob => {
     const job = registry.get(id);
-    if (!job || !mayWatchJob(scope, deps.grants(), job)) throw new Error(NO_SUCH_JOB);
+    if (!job || !sees(scope, transport, job)) throw new Error(NO_SUCH_JOB);
     return job;
   };
 
-  const log = (id: string, scope: VouchedScope): RunnerJobLog => {
-    const job = visibleJob(id, scope);
+  const log = (id: string, scope: VouchedScope, transport: ChannelTransport): RunnerJobLog => {
+    const job = visibleJob(id, scope, transport);
     if (job.vault) {
       return { text: '', note: 'A Vault job keeps no log: only its type, engine, times, status and item count.' };
     }
@@ -197,21 +208,26 @@ export function createActivityHost(deps: ActivityDeps): ActivityHost {
     }
   };
 
-  const handle = async (action: BoardAgentAction, payload: unknown, scope: VouchedScope): Promise<unknown> => {
+  const handle = async (
+    action: BoardAgentAction,
+    payload: unknown,
+    scope: VouchedScope,
+    transport: ChannelTransport
+  ): Promise<unknown> => {
     const grants = deps.grants();
     if (!mayOpenActivity(scope, grants)) throw new Error(ACTIVITY_REFUSAL);
     switch (action) {
       case 'runnerActivity':
-        return view(scope);
+        return view(scope, transport);
       case 'runnerJobHistory': {
         const filter = runnerJobHistorySchema.parse(payload ?? {});
-        return history.search(filter, (job) => mayWatchJob(scope, grants, job)) satisfies RunnerJobHistoryPage;
+        return history.search(filter, (job) => sees(scope, transport, job)) satisfies RunnerJobHistoryPage;
       }
       case 'runnerJobLog':
-        return log(runnerJobIdSchema.parse(payload).id, scope);
+        return log(runnerJobIdSchema.parse(payload).id, scope, transport);
       case 'runnerJobStop': {
         const { id } = runnerJobIdSchema.parse(payload);
-        visibleJob(id, scope);
+        visibleJob(id, scope, transport);
         return { stopped: await registry.stop(id, personOf(scope).name) };
       }
       case 'runnerActivitySettings': {
@@ -225,7 +241,7 @@ export function createActivityHost(deps: ActivityDeps): ActivityHost {
           history.setAllowRemoteStarts(settings.allowRemoteStarts);
           deps.onRemoteStartsChanged?.();
         }
-        return view(scope);
+        return view(scope, transport);
       }
       default:
         throw new Error(`Unknown Activity action: ${String(action)}`);

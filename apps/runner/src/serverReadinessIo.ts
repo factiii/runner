@@ -7,6 +7,7 @@ import {
   LID_AWAKE_FILE,
   parseLidAwakeFile,
   parsePmsetSettings,
+  READINESS_TOGGLES,
   readinessChecks,
   readRemoteAccess
 } from '@shared/all/helpers/serverReadiness';
@@ -29,8 +30,35 @@ const READ_TIMEOUT_MS = 3000;
  *  is open: four processes a read add up on a Mac near its process cap. */
 const CACHE_MS = 60_000;
 
-let cached: { at: number; value: Omit<RunnerServerReadiness, 'keepAwake'> } | null =
-  null;
+let cached: {
+  at: number;
+  value: Omit<RunnerServerReadiness, 'keepAwake'>;
+} | null = null;
+
+/** Server > Stays up by itself's on/off for a check READINESS_TOGGLES marks
+ *  `user`: its command as this user (no admin, no shell), then the cache
+ *  dropped so the next read shows the change. */
+export async function readinessSet(
+  run: Run,
+  id: string,
+  fix: boolean
+): Promise<{ ok: boolean; message: string }> {
+  const toggle = Object.hasOwn(READINESS_TOGGLES, id)
+    ? READINESS_TOGGLES[id as keyof typeof READINESS_TOGGLES]
+    : undefined;
+  const command = (fix ? toggle?.fix : toggle?.undo)?.user;
+  if (toggle?.how !== 'user' || !command) {
+    throw new Error('Only the desktop app on that Mac can change this one.');
+  }
+  const res = await run(command[0], command.slice(1), { timeoutMs: 30_000 });
+  cached = null;
+  return {
+    ok: res.code === 0,
+    message:
+      res.output.trim().split('\n').slice(-4).join('\n') ||
+      (res.code === 0 ? 'Done.' : 'It did not change.')
+  };
+}
 
 function fileVaultOn(output: string): boolean | null {
   if (/FileVault is On/.test(output)) return true;

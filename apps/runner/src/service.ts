@@ -525,12 +525,13 @@ export function runnerPids(
   return pids;
 }
 
-/** A runner someone started by hand, or under another process manager. */
+/** A runner someone started by hand, or under another process manager: every
+ *  pid of it (a runner's child shows up as a `start` too). */
 async function runningByHand(
   spec: ServiceSpec,
   io: ServiceIo,
   opts: InstallOptions
-): Promise<number | null> {
+): Promise<number[]> {
   const list =
     spec.platform === 'win32'
       ? await io.run('powershell', [
@@ -539,15 +540,18 @@ async function runningByHand(
           'Get-CimInstance Win32_Process -Filter "Name=\'node.exe\'" | ForEach-Object { "$($_.ProcessId) $($_.CommandLine)" }'
         ])
       : await io.run('ps', ['-A', '-o', 'pid=,args=']);
-  if (list.code !== 0) return null;
+  if (list.code !== 0) return [];
   const scripts = [spec.entry, opts.invoked].filter(Boolean);
-  return runnerPids(list.output, scripts, opts.selfPid)[0] ?? null;
+  return runnerPids(list.output, scripts, opts.selfPid);
 }
 
 export type InstallOptions = {
   /** `process.argv[1]`: how a runner started by hand shows up in `ps`. */
   invoked: string;
   selfPid: number;
+  /** Stop a runner started by hand and start the service in its place
+   *  (Factiii Desktop's switch to the ops user, after its own Start). */
+  replace?: boolean;
 };
 
 export type ServiceOutcome = {
@@ -589,8 +593,8 @@ async function unload(spec: ServiceSpec, io: ServiceIo): Promise<void> {
  * Write the service and load it. Running it twice changes nothing; running it
  * after the node or the runner moved rewrites the file and restarts the
  * service. A file of the same name that this command did not write is left
- * alone, and so is a runner that is already running: a second one on the same
- * pairing would fight the first for every job.
+ * alone, and so is a runner that is already running (unless `replace` stops
+ * it): a second one on the same pairing would fight the first for every job.
  */
 export async function installService(
   spec: ServiceSpec,
@@ -621,7 +625,21 @@ export async function installService(
     };
   }
 
-  const other = status.running ? null : await runningByHand(spec, io, opts);
+  const byHand = status.running ? [] : await runningByHand(spec, io, opts);
+  let other: number | null = byHand[0] ?? null;
+  if (other && opts.replace) {
+    // Every pid, not just the first: killing only the parent left its child
+    // running, and the first try failed.
+    const pids = byHand.map(String);
+    await (spec.platform === 'win32'
+      ? io.run('taskkill', [...pids.flatMap((pid) => ['/PID', pid]), '/T', '/F'])
+      : io.run('kill', pids));
+    for (let tries = 0; other && tries < BOOTOUT_POLLS; tries += 1) {
+      await new Promise((resolve) => setTimeout(resolve, BOOTOUT_POLL_MS));
+      other = (await runningByHand(spec, io, opts))[0] ?? null;
+    }
+    if (other) return failed([], `Stopping the runner (pid ${other})`, 'it is still running');
+  }
   // A changed file under a loaded service: the old one has to go first.
   if (!current && status.loaded) await unload(spec, io);
   for (const { file, content } of wanted) io.write(file, content);

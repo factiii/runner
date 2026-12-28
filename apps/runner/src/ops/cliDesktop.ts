@@ -20,26 +20,14 @@ import { applyMacUpdate } from './updaterMac';
 // stdout, so Desktop reads results, never scrapes text. None of them uses
 // sudo: the one privileged step is Desktop's admin prompt.
 
-/** The ops the panel may send through `ops call`: the store-local actions,
- *  the updater, and the prompt answered straight to the ops half. */
-export const PANEL_OPS: ReadonlySet<OpsOp> = new Set<OpsOp>([
-  'store-set',
-  'store-unset',
-  'store-set-file',
-  'store-unset-file',
-  'store-change-password',
-  'backup-export',
-  'backup-import',
-  'update-state',
-  'update-now',
-  'gate-state',
-  'gate-answer',
-  'key-names',
-  'inbox-list'
-]);
+/** The ops Factiii Desktop may send through `ops call`: the updater's
+ *  (desktop helpers/ops-updates.ts, Check for Updates… and the runner
+ *  settings' Update now). The store actions go through the board's Secrets
+ *  tab (ops-store-actions.ts). */
+export const DESKTOP_OPS: ReadonlySet<OpsOp> = new Set<OpsOp>(['update-state', 'update-now']);
 
-/** Who the panel acts as in the ops audit log. */
-const PANEL_ACTOR = { userId: 'owner', name: 'This computer (Factiii Desktop)' };
+/** Who Desktop acts as in the ops audit log. */
+const DESKTOP_ACTOR = { userId: 'owner', name: 'This computer (Factiii Desktop)' };
 
 const json = (value: unknown) => process.stdout.write(`${JSON.stringify(value)}\n`);
 
@@ -74,6 +62,19 @@ export function appServeProgram(
     // would swap the real app's release into it.
     env: { ELECTRON_RUN_AS_NODE: '1', FACTIII_BUNDLED_RUNNER: '1', ...(id === PROD_OPS ? { [OPS_APP_ENV]: app } : {}) }
   };
+}
+
+/** The tools folder of the app bundle `entry` (this CLI) sits in:
+ *  Contents/Resources/tools beside Contents/Resources/runner/dist/cli.js, or
+ *  null for a CLI-run service. The ops service's FACTIII_TOOLS_DIR (`ops
+ *  serve`): the ops user cannot read the person's own tools folder (their
+ *  home is 0750), but it can read the bundle, whose age the secrets store
+ *  needs. */
+export function appToolsDir(entry: string | undefined): string | null {
+  if (!entry) return null;
+  const resources = path.resolve(path.dirname(entry), '..', '..');
+  const tools = path.join(resources, 'tools');
+  return resources.endsWith(path.join('Contents', 'Resources')) && fs.existsSync(tools) ? tools : null;
 }
 
 export function registerOpsDesktopCommands(ops: Command): void {
@@ -119,11 +120,11 @@ export function registerOpsDesktopCommands(ops: Command): void {
 
   ops
     .command('call <op>')
-    .description("Send one ops-panel op (JSON body on stdin) to the ops service; prints the answer")
+    .description("Send one of Factiii Desktop's ops (JSON body on stdin) to the ops service; prints the answer")
     .requiredOption('--board <slug>', 'the board')
     .action(async (op: string, opts: { board: string }) => {
-      if (!(OPS_OPS as readonly string[]).includes(op) || !PANEL_OPS.has(op as OpsOp)) {
-        json({ ok: false, error: `${op} is not an ops-panel op.` });
+      if (!(OPS_OPS as readonly string[]).includes(op) || !DESKTOP_OPS.has(op as OpsOp)) {
+        json({ ok: false, error: `${op} is not one of Factiii Desktop's ops.` });
         process.exit(1);
       }
       let body: Record<string, unknown> = {};
@@ -145,7 +146,7 @@ export function registerOpsDesktopCommands(ops: Command): void {
           token: () => readBoardToken(settings.runDir, board)
         });
         const answer = await client.call(op as Exclude<OpsOp, 'job-stream'>, {
-          by: PANEL_ACTOR,
+          by: DESKTOP_ACTOR,
           via: 'owner-terminal',
           ...body
         });

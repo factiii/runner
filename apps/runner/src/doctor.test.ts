@@ -32,6 +32,7 @@ const BINS = [
   'sops',
   'age-keygen',
   'ollama',
+  'yt-dlp',
   'orb',
   'tailscale',
   'tart'
@@ -287,7 +288,8 @@ describe('fixes', () => {
     toolPlans({
       git: { command: 'brew install git', sudo: false },
       node: { command: 'brew install node', sudo: false },
-      sops: { command: 'brew install sops', sudo: false }
+      sops: { command: 'brew install sops', sudo: false },
+      'yt-dlp': { command: 'brew install yt-dlp', sudo: false }
     });
 
   it('never asks without a terminal', async () => {
@@ -320,8 +322,9 @@ describe('fixes', () => {
     };
     const host = fakeHost({ tools: async () => (installed ? toolPlans() : missingTools()) });
     const { results, exitCode } = await runDoctor(buildChecks(host), ui, { fix: true });
-    assert.deepEqual(ui.installed, ['git', 'node', 'sops']);
-    assert.deepEqual(ui.asked, ['Fix it for me? [Y/n] ', 'Fix it for me? [Y/n] ', 'Fix it for me? [Y/n] ']);
+    // yt-dlp too: the free YouTube transcript path, asked like the rest.
+    assert.deepEqual(ui.installed, ['git', 'node', 'sops', 'yt-dlp']);
+    assert.deepEqual(ui.asked, Array(4).fill('Fix it for me? [Y/n] '));
     assert.equal(exitCode, 0);
     assert.equal(state(results, 'git'), 'met');
   });
@@ -363,7 +366,7 @@ describe('fixes', () => {
       ui,
       { fix: true }
     );
-    assert.equal(ui.asked.length, 3);
+    assert.equal(ui.asked.length, 4);
     assert.deepEqual(ui.installed, []);
     assert.equal(exitCode, 0);
   });

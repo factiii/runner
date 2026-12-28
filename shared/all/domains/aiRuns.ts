@@ -6,6 +6,11 @@
 /** A server AI job still `RUNNING` after this long was lost to a restart. */
 export const AI_RUN_LOST_MS = 60 * 60_000;
 
+/** An outside assistant (an McpConnection) that called the MCP this
+ *  recently is a row of its own. Its lastUsedAt is written at most every
+ *  5 minutes (helpers/mcpOAuth.ts), so one in use always shows. */
+export const ASSISTANT_RECENT_MS = 10 * 60_000;
+
 /** What pays for a server AI job. */
 export type AiRunEngine = 'trons' | 'openrouter';
 
@@ -18,7 +23,8 @@ export type AiJobKind =
   | 'agent'
   | 'routine'
   | 'routineRun'
-  | 'server';
+  | 'server'
+  | 'assistant';
 
 /** One row of the report. */
 export type AiJob = {
@@ -43,6 +49,11 @@ export type AiJob = {
 export const FACTIII_TRONS: AiJobWhere = {
   place: 'factiii',
   name: 'Factiii server, on Trons'
+};
+/** Where an outside assistant reaches Factiii: it runs on its own servers. */
+export const FACTIII_MCP: AiJobWhere = {
+  place: 'factiii',
+  name: "Factiii's MCP"
 };
 export const FACTIII_OPENROUTER: AiJobWhere = {
   place: 'factiii',
@@ -77,6 +88,8 @@ export function sayJob(job: {
  *  pays. */
 function whereWords(job: { where: AiJobWhere; engine: string | null }) {
   if (job.where.place === 'runner') return `on ${job.where.name}`;
+  // An outside assistant: nothing of Factiii's runs it.
+  if (!job.engine) return `on ${job.where.name}`;
   return job.engine === 'openrouter'
     ? 'on the server, your OpenRouter key'
     : 'on the server, Trons';
@@ -90,4 +103,45 @@ export function sayJobs(jobs: { state: string }[]): string {
     counts.set(job.state, (counts.get(job.state) ?? 0) + 1);
   const parts = [...counts].map(([state, n]) => `${n} ${state}`);
   return `${jobs.length} AI job${jobs.length === 1 ? '' : 's'}: ${parts.join(', ')}.`;
+}
+
+/** One call carried from one AI job to another (`ai-run-talk`, to the
+ *  person's `user-<id>` room; .todos/ai-runs.md "Who is talking to whom"):
+ *  the two rows' ids and the tool, never the message. Not stored. */
+export type AiRunTalk = { from: string; to: string; tool: string; at: number };
+
+/** A session's row id in a talk: `r12:<session>` on a runner, `d:<session>`
+ *  in the desktop app (a relay target `desktop:<userId>`). */
+export const aiTalkSessionId = (target: string, session: string) =>
+  target.startsWith('desktop:') ? `d:${session}` : `${target}:${session}`;
+
+/** The same id for a session row of the AI sidebar (no runner: the desktop
+ *  app's own). */
+export const railTalkId = (runnerId: number | undefined, postId: string) =>
+  runnerId === undefined ? `d:${postId}` : `r${runnerId}:${postId}`;
+
+/** What a talk's end may land on, most specific first: its row (or a folded
+ *  group listing it), then its place's header: `factiii` for an outside
+ *  assistant or a server job, `local` for the desktop app, else its runner. */
+export function aiTalkMarks(id: string): string[] {
+  if (/^(c\d+|f:)/.test(id)) return [id, 'factiii'];
+  if (id.startsWith('d:')) return [id, 'local'];
+  return [id, id.split(':')[0]!];
+}
+
+/** How long one talk's dot takes from one row to the other (web and app). */
+export const AI_TALK_MS = 1200;
+
+/** Where on the list (its own y) a talk's end is drawn: the middle of the
+ *  first mark on screen (`view`), else the first one's held to the edge. */
+export function talkY(
+  marks: { top: number; height: number }[],
+  view: { top: number; bottom: number }
+): number | null {
+  const mid = (m: { top: number; height: number }) =>
+    m.top + Math.min(m.height, 32) / 2;
+  const seen = marks.find((m) => mid(m) >= view.top && mid(m) <= view.bottom);
+  if (seen) return mid(seen);
+  if (!marks[0]) return null;
+  return Math.min(Math.max(mid(marks[0]), view.top), view.bottom);
 }

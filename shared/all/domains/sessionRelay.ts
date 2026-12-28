@@ -148,6 +148,8 @@ export type RelaySession = {
   engine?: 'claude' | 'codex' | 'grok';
   /** What its agent last said it was doing. */
   doing?: string;
+  /** The CLI of the agent `doing` came from. Absent: not known. */
+  doingEngine?: 'claude' | 'codex' | 'grok';
   /** Its agents, when more than one is open in its tabs. */
   agents?: RelaySessionAgent[];
 };
@@ -156,6 +158,8 @@ export type RelaySession = {
 export type RelaySessionAgent = {
   tab: number;
   state: 'working' | 'idle' | 'needs you' | 'unreported';
+  /** The CLI in this tab. Absent: take the session's. */
+  engine?: 'claude' | 'codex' | 'grok';
   doing?: string;
 };
 
@@ -214,6 +218,10 @@ export type RelayRead = {
   /** Why the oldest of them waits. Absent with none waiting, and from a
    *  runner from before this was said. */
   hold?: RelayMessageHold;
+  /** The one tab this was read from, when the op named one, and its CLI.
+   *  Absent: the session's own conversation, whatever was asked. */
+  tab?: number;
+  engine?: 'claude' | 'codex' | 'grok';
 };
 
 /** A message the asking session sent, as read_session lists them. */

@@ -115,6 +115,9 @@ export type SessionAgent = {
   paneId: string;
   /** As its hooks last reported; unreported when they have said nothing. */
   state: 'working' | 'idle' | 'needs you' | 'unreported';
+  /** The CLI in this tab, which can differ from the session's. Absent until
+   *  its hooks have said. */
+  engine?: AgentProvider;
   /** What it last said it was doing. */
   doing?: string;
 };
@@ -378,7 +381,7 @@ export const HYPERVISOR_TOOLS = [
   {
     name: 'list_sessions',
     description:
-      "Every AI job your person has running: each Chat and Code session on the boards you can use, on this runner and on the other runners and desktop app you can reach (board, runner (where it runs) and runnerName, id, title, state (starting, working, idle, needs you, error), mode (Chat or Code), engine (claude, codex, grok), linked card, and, on this runner, worktree and whether an agent started it); then under jobs their routines (routine:N), routine runs going now (run:N) and AI jobs on Factiii's server (f:N), each saying where it runs (a runner, or the server on Trons) and send (message, run or none, with why). A session with more than one agent open in its tabs (they share its worktree and branch) lists them under agents: tab, state, what each is doing, and you: true on the one that is asking. For a spoken read-out, read summary, then each row's say (and each agent's) in order. To give a session more work, message_session with its id (and tab for one agent); a routine takes run_routine instead.",
+      "Every AI job your person has running: each Chat and Code session on the boards you can use, on this runner and on the other runners and desktop app you can reach (board, runner (where it runs) and runnerName, id, title, state (starting, working, idle, needs you, error), mode (Chat or Code), engine (claude, codex, grok), linked card, and, on this runner, worktree and whether an agent started it); then under jobs their routines (routine:N), routine runs going now (run:N) and AI jobs on Factiii's server (f:N), each saying where it runs (a runner, or the server on Trons) and send (message, run or none, with why). A session with more than one agent open in its tabs (they share its worktree and branch) lists them under agents: tab, state, engine (when known), what each is doing, and you: true on the one that is asking. For a spoken read-out, read summary, then each row's say (and each agent's) in order. To give a session more work, message_session with its id (and tab for one agent); a routine takes run_routine instead.",
     inputSchema: {
       type: 'object',
       properties: {
@@ -800,7 +803,12 @@ function spoken<
     mode: string;
     engine?: string;
     doing?: string;
-    agents?: { tab: number; state: string; doing?: string }[];
+    agents?: {
+      tab: number;
+      state: string;
+      engine?: string;
+      doing?: string;
+    }[];
   }
 >(row: R, runner: string, name: string): R & { say: string } {
   const where = { place: 'runner' as const, runner, name };
@@ -823,7 +831,7 @@ function spoken<
               what: `Tab ${a.tab} of`,
               title: row.title,
               where,
-              engine,
+              engine: a.engine ?? engine,
               state: a.state,
               doing: a.doing
             })
@@ -864,6 +872,7 @@ async function listSessions(
                 agents: severalAgents(s).map((a) => ({
                   tab: a.tab,
                   state: a.state,
+                  ...(a.engine ? { engine: a.engine } : {}),
                   ...(a.doing ? { doing: a.doing } : {}),
                   ...(slug === caller.slug &&
                   s.id === caller.session &&
@@ -1707,7 +1716,21 @@ export async function answerSessionOp(
     };
   }
   if (op.op === 'read') {
-    return { ok: true, read: await readView(board, session, op.limit) };
+    const agent = agentArg(session, op.tab);
+    if (typeof agent === 'string') return { error: agent };
+    const read = await readView(
+      board,
+      session,
+      op.limit,
+      agent ?? undefined
+    );
+    // Says it read the tab, which an older runner cannot.
+    return {
+      ok: true,
+      read: agent
+        ? { ...read, tab: agent.tab, engine: agent.engine ?? session.engine }
+        : read
+    };
   }
   if (op.op === 'file')
     return answerFileOp(host, board, session, starter, op, from);

@@ -515,6 +515,15 @@ export type RunnerJobInfo = {
    *  the Shell level waits for the runner owner to approve each call (owner-approval.ts). Absent from an older runner,
    *  which does not gate on it. */
   dangerous?: boolean;
+  /** When the job was last called, from the runner's audit log (its newest
+   *  `job` or `job-end` line). Null = never in the current log; absent = an
+   *  older runner that does not say. */
+  lastRunAt?: string | null;
+  /** That call's exit code. Null while it runs, or when it ended without
+   *  one (denied, cancelled, killed). */
+  lastExit?: number | null;
+  /** Who made that call, as the audit line names them. */
+  lastRunBy?: string | null;
 };
 
 /** The runner's answer to `attention`. Names and booleans only. */
@@ -895,9 +904,19 @@ export type DesktopSetupMode = 'setup' | 'repair';
  *  its own made by the same admin prompt. */
 export type DesktopSetupPlace = 'here' | 'account';
 
+/** Set up's options beyond the simple one, which runs everything as the
+ *  person (.specs/runner-desktop-setup.md, "The options"): the hidden AI
+ *  account for privacy, and the ops user for production secrets. Each adds
+ *  its own steps; they do not depend on each other. */
+export type DesktopSetupExtras = { aiUser: boolean; opsUser: boolean };
+
 export type DesktopSetupView = {
   mode: DesktopSetupMode;
   running: boolean;
+  /** Running, but only waiting for the person (the AI's sign-in, the first
+   *  session), so the options may still change. Absent from an older shell:
+   *  locked while running. */
+  onlyWaiting?: boolean;
   /** Reading which steps this Mac already has, before the first start
    *  (each such step then reads `done`, "Already done"). Absent from a shell
    *  older than the check. */
@@ -919,6 +938,9 @@ export type DesktopSetupView = {
   opsUser?: string;
   /** Factiii Dev, beside the real app. */
   devBuild?: boolean;
+  /** Set up only: the options picked (desktop keeps them in
+   *  `setup-choice.json`). Absent from an older shell: no picker. */
+  extras?: DesktopSetupExtras;
   steps: DesktopSetupStepView[];
 };
 
@@ -934,7 +956,7 @@ export type DesktopRecommendation = {
   title: string;
   detail: string;
   /** What the Fix button does; null: steps only. */
-  fix: 'account' | 'repair' | 'keep-awake' | null;
+  fix: 'ai-user' | 'repair' | 'keep-awake' | null;
   steps: string[];
 };
 
@@ -956,11 +978,12 @@ export type DesktopTeardownResult = {
 export type DesktopSetupActionId =
   | DesktopSetupStepActionId
   | 'remove-old-copies'
-  | 'open-ops-panel'
   | 'place-here'
   | 'place-here-anyway'
   | 'place-account'
   | 'account-password-saved'
+  | 'extra-ai-user'
+  | 'extra-ops-user'
   | `ai-${DesktopSetupAi}`;
 
 /** The runner's launchd job as Factiii Desktop last read it
@@ -2312,6 +2335,9 @@ export type RunnerAccessState = {
   /** The runner keeps secrets under the ops user (.specs/ops-user.md), so a
    *  shell there can't read them. Absent from an older runner: read as off. */
   opsUser?: boolean;
+  /** The runner runs in the AI account (.specs/ai-account.md), so a shell
+   *  there is that account's. Absent from an older runner: read as off. */
+  aiUser?: boolean;
 };
 
 /** Which part of the product a tool of the environment is for. */
@@ -2944,8 +2970,9 @@ export type BoardAgentActionMap = {
   secretsExportBackup: {
     payload: { password: string; passphrase: string };
     /** With the ops user on, the backup stays in the ops home and `bundle`
-     *  is '': `keptOnRunner` names the file there, which Factiii Desktop's
-     *  ops panel copies out ("Save a copy"). Absent: `bundle` is the file. */
+     *  is '': `keptOnRunner` names the file there, which Factiii Desktop on
+     *  that Mac copies out (Back up secrets' "Save a copy…", desktop
+     *  ipc/this-mac.ts). Absent: `bundle` is the file. */
     result: { filename: string; bundle: string; keptOnRunner?: string };
   };
   /** Read a backup file's secrets (owner only, never over the relay). The
@@ -3149,6 +3176,14 @@ export type BoardAgentActionMap = {
   /** Turn the runner's keep-awake on (until a time, until turned off, or
    *  automatic: while work runs) or off. Runner-wide and the owner's alone.
    *  An older runner ignores `auto` and holds until turned off. */
+  /** Server > Stays up by itself: turn one check's setting on (`fix`: met)
+   *  or off, for a check READINESS_TOGGLES marks `user` (no admin). The
+   *  runner runs the command as its user and reads the checks afresh.
+   *  Owner only, runner-wide. */
+  readinessSet: {
+    payload: { id: RunnerReadinessCheck['id']; fix: boolean };
+    result: DesktopServerResult;
+  };
   keepAwakeSet: {
     payload: {
       on: boolean;
@@ -3700,8 +3735,8 @@ export type BoardAgentActionMap = {
   /**
    * Whether this board's terminals still match what the runner ships. Answers
    * the "your update needs a restart" prompt: `staleTabs` is what a refresh
-   * would restart, and `acked` is true once the user has said "skip for this
-   * version" to this exact digest.
+   * would restart, and `acked` is true once the user has answered the prompt
+   * (on any device) for this exact digest.
    *
    * Digest, not runner version: a release that changes nothing about terminals
    * asks nobody, and one that does is caught without anyone maintaining a list.
@@ -3787,9 +3822,9 @@ export type BoardAgentActionMap = {
     result: void;
   };
 
-  /** Record "skip for this version" for the digest the runner is on now, so
-   *  the prompt stays down until something about terminals actually changes
-   *  again. */
+  /** Record an answer to the refresh prompt (a refresh or a skip) for the
+   *  digest the runner is on now, so the prompt stays down on every device
+   *  until something about terminals actually changes again. */
   bareAckTerminalDigest: {
     payload: Record<string, never>;
     result: void;
@@ -4138,6 +4173,13 @@ export type BoardAgentActionMap = {
       store?: RunnerStoreName;
     };
     result: { rows: RunnerAuditRow[]; more: boolean; intact: boolean };
+  };
+  /** A store action sealed between the device and the store service
+   *  (.specs/ai-account.md "Store channel", helpers/storeChannel.ts): the
+   *  runner in the AI account carries it and cannot open it. */
+  storeSealed: {
+    payload: { sid: string; n: number; box: string; ticket?: string };
+    result: { n: number; box: string };
   };
   /** Categorize on the runner (.specs/runner-vault-ask.md "Categorize on the
    *  runner"), owner only: the category tree comes with the start, the tags
@@ -4865,4 +4907,40 @@ export type OpenedSecretsBackup = {
   /** File secrets. `data` is base64, or null when the file is too large to
    *  send to the page. */
   files: { name: string; size: number; data: string | null }[];
+};
+
+/** An Apple in-app purchase product, as the Mac App Store build's StoreKit
+ *  lists it (desktop helpers/iap-bridge.ts). */
+export type DesktopIapProduct = {
+  id: string;
+  title: string;
+  /** In the buyer's currency, e.g. 4.99. */
+  price: number;
+  formattedPrice: string;
+  currencyCode: string;
+};
+
+/** A paid Apple transaction the app has not finished yet. The server credits
+ *  it by `transactionId` (creditPurchase); the page then finishes it. */
+export type DesktopIapTransaction = {
+  transactionId: string;
+  productId: string;
+  /** As StoreKit gave it (ISO 8601); finishing goes by this. */
+  transactionDate: string;
+};
+
+/** `electronAPI.iap`, the Mac App Store build only (desktop ipc/iap.ts). */
+export type DesktopIap = {
+  products: (ids: string[]) => Promise<DesktopIapProduct[]>;
+  /** Apple's purchase sheet. Null when cancelled or awaiting approval (Ask
+   *  to Buy: it arrives later, in `pending`). `appAccountToken` is the one
+   *  checkPurchase returned: it ties the purchase to the account. */
+  buy: (
+    productId: string,
+    appAccountToken: string
+  ) => Promise<DesktopIapTransaction | null>;
+  /** Paid and not finished: bought earlier and never credited. */
+  pending: () => Promise<DesktopIapTransaction[]>;
+  /** After the server credited it. */
+  finish: (transactionId: string) => Promise<void>;
 };

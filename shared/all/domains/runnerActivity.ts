@@ -41,6 +41,11 @@ export const RUNNER_JOB_TYPE_LABELS: Record<RunnerJobType, string> = {
   'ai-request': 'AI request'
 };
 
+/** A runner's refusal of a job for a board it was not set up for
+ *  (apps/runner/src/daemon.ts `knownEngine`); the server matches these words
+ *  to ask the next board (helpers/spaceSkills.ts). */
+export const RUNNER_NOT_SERVED_SPACE = 'This runner does not serve that space.';
+
 export const RUNNER_JOB_ENGINES = [
   'claude',
   'codex',

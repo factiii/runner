@@ -187,7 +187,19 @@ export function printJobs(jobs: RunnerJobInfo[], where: string, io: Pick<JobIo, 
     if (params.length) {
       io.out(`${' '.repeat(width)}  params: ${params.map((p) => `--param ${p}=...`).join(' ')}\n`);
     }
+    const used = lastUsedLine(job);
+    if (used) io.out(`${' '.repeat(width)}  ${used}\n`);
   }
+}
+
+/** `last used 2026-12-15 by jon (exit 0)` or `never used`; null from an
+ *  older runner that does not report it. */
+export function lastUsedLine(job: RunnerJobInfo): string | null {
+  if (job.lastRunAt === undefined) return null;
+  if (job.lastRunAt === null) return 'never used';
+  const by = job.lastRunBy ? ` by ${job.lastRunBy}` : '';
+  const exit = typeof job.lastExit === 'number' ? ` (exit ${job.lastExit})` : '';
+  return `last used ${job.lastRunAt.slice(0, 10)}${by}${exit}`;
 }
 
 /** Call a job, stream its log in order, and return the exit code. */

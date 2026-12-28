@@ -62,6 +62,11 @@ fi
 # only on one of the board's session ports.
 if [ "$(uname -s)" = Darwin ] && xcrun --find clang >/dev/null 2>&1; then
   echo '- Browser: streams a tab of a QA Chrome you start on a $FACTIII_PORTS debugging port, never the user'"'"'s own profile.'
+  # Nobody logs in to the AI account, so full Chrome renders nothing there
+  # (.specs/ai-account.md "Network").
+  case "$(id -un)" in factiii-ai | factiii-dev-ai)
+    echo '  Here (the AI account) that Chrome is chrome-headless-shell: Google Chrome renders nothing in this account.' ;;
+  esac
 fi
 # Screen Sharing needs macOS Screen Sharing turned on and Tailscale, which
 # carries the vnc:// link.
@@ -70,6 +75,17 @@ if [ "$(uname -s)" = Darwin ] && command -v tailscale >/dev/null 2>&1 &&
   echo '- Screen Sharing: a vnc:// link to this Mac over Tailscale, for something that only exists as a window.'
 else
   echo '- Screen Sharing: off here. For something that only exists as a window, screenshot it into the Scratchpad.'
+fi
+
+# The AI account sees the user's things only through the shared folder and
+# the gatekeeper (.specs/ai-account.md "Gatekeeper").
+case "$(id -un)" in
+  factiii-ai) shared='/Users/Shared/Factiii Shared' ;;
+  factiii-dev-ai) shared='/Users/Shared/Factiii Dev Shared' ;;
+  *) shared='' ;;
+esac
+if [ -n "$shared" ]; then
+  echo "You run in the AI account: the user's home is closed to you. Files they share with you are in \"$shared\" (read only). Their calendar's free/busy times: the calendar_free_slots tool."
 fi
 
 # Skills on request: kept out of the folders the CLIs list, so each costs no

@@ -41,6 +41,7 @@
     "./helpers/board-agent-core": "./helpers/board-agent-core/index.ts",
     "./helpers/board-agent-core/agent": "./helpers/board-agent-core/agent.ts",
     "./helpers/board-agent-core/agent-homes": "./helpers/board-agent-core/agent-homes.ts",
+    "./helpers/board-agent-core/ai-account": "./helpers/board-agent-core/ai-account.ts",
     "./helpers/board-agent-core/ansi": "./helpers/board-agent-core/ansi.ts",
     "./helpers/board-agent-core/audit": "./helpers/board-agent-core/audit.ts",
     "./helpers/board-agent-core/board-mcp-relay": "./helpers/board-agent-core/board-mcp-relay.ts",
@@ -116,6 +117,7 @@
     "./helpers/board-agent-core/space-core": "./helpers/board-agent-core/space-core.ts",
     "./helpers/board-agent-core/spacePaths": "./helpers/board-agent-core/spacePaths.ts",
     "./helpers/board-agent-core/state": "./helpers/board-agent-core/state.ts",
+    "./helpers/board-agent-core/store-tools": "./helpers/board-agent-core/store-tools.ts",
     "./helpers/board-agent-core/tmux": "./helpers/board-agent-core/tmux.ts",
     "./helpers/board-agent-core/toolchain": "./helpers/board-agent-core/toolchain.ts",
     "./helpers/board-agent-core/workName": "./helpers/board-agent-core/workName.ts",
@@ -162,6 +164,7 @@
     "./helpers/serverReadiness": "./helpers/serverReadiness.ts",
     "./helpers/similarSecretKey": "./helpers/similarSecretKey.ts",
     "./helpers/skillConnections": "./helpers/skillConnections.ts",
+    "./helpers/storeChannel": "./helpers/storeChannel.ts",
     "./helpers/storeErrors": "./helpers/storeErrors.ts",
     "./helpers/storeMove": "./helpers/storeMove.ts",
     "./helpers/terminal-ai/agentActivity": "./helpers/terminal-ai/agentActivity.ts",
@@ -205,6 +208,7 @@
     "./validators/mcpApprovals": "./validators/mcpApprovals.ts",
     "./validators/mcpConnections": "./validators/mcpConnections.ts",
     "./validators/oakboxBackend": "./validators/oakboxBackend.ts",
+    "./validators/previewAccess": "./validators/previewAccess.ts",
     "./validators/releaseNotice": "./validators/releaseNotice.ts",
     "./validators/reportSites": "./validators/reportSites.ts",
     "./validators/routines": "./validators/routines.ts",
@@ -221,7 +225,9 @@
     "./validators/youtubeTranscript": "./validators/youtubeTranscript.ts"
   },
   "dependencies": {
-    "zod": "^4.6.7"
+    "zod": "^4.6.7",
+    "@noble/hashes": "^2.2.0",
+    "@noble/ciphers": "^2.4.0"
   },
   "devDependencies": {
     "@configs/typescript": "workspace:*"

@@ -9,6 +9,9 @@
 // - `event_msg` / `user_message`: what the person typed, as typed. (The
 //   `response_item` user messages also carry what Codex injects: AGENTS.md,
 //   the environment context, permissions. Those are never shown.)
+// - `event_msg` / `item_completed` with a `UserMessage` item: the same, as
+//   newer sessions (`history_mode: paginated` in session_meta) record it
+//   instead of `user_message` (codexItem).
 // - `response_item` / `message` (role `assistant`): a reply, `output_text`.
 // - `response_item` / `custom_tool_call` (`exec`, code mode: a script calling
 //   `tools.exec_command(...)`, `tools.apply_patch(...)`), `function_call`
@@ -165,6 +168,28 @@ export function codexOutput(output: unknown): {
   return { isError, preview: preview(text.trim()) };
 }
 
+/** Who said what in an `item_completed` row's `UserMessage` or
+ *  `AgentMessage`, as newer Codex sessions record a message. Null for any
+ *  other row. An image is `[image]`. */
+export function codexItem(
+  payload: Record<string, unknown>
+): { role: 'user' | 'assistant'; text: string } | null {
+  const item = payload.item as Row | undefined;
+  if (payload.type !== 'item_completed' || !Array.isArray(item?.content)) {
+    return null;
+  }
+  if (item.type !== 'UserMessage' && item.type !== 'AgentMessage') return null;
+  const text = item.content
+    .map((b: Row) =>
+      b && typeof b === 'object'
+        ? str(b.text).trim() || (str(b.type).includes('image') ? '[image]' : '')
+        : ''
+    )
+    .filter(Boolean)
+    .join('\n');
+  return { role: item.type === 'UserMessage' ? 'user' : 'assistant', text };
+}
+
 /** The chat's events in one Codex session line. */
 export function parseCodexLine(line: string): ChatEvent[] {
   let row: Row;
@@ -180,6 +205,13 @@ export function parseCodexLine(line: string): ChatEvent[] {
   const time = str(row.timestamp);
 
   if (row.type === 'event_msg') {
+    const item = codexItem(p);
+    // A reply is read from its `response_item`, below.
+    if (item) {
+      return item.role === 'user' && item.text
+        ? [{ type: 'user', id: `u:${time}`, text: item.text, time }]
+        : [];
+    }
     if (p.type !== 'user_message') return [];
     const images = Array.isArray(p.images) ? p.images.length : 0;
     const typed = str(p.message).trim();

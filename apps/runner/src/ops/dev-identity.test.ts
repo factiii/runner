@@ -6,16 +6,20 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, it } from 'node:test';
 
 import {
+  aiIdentity,
+  DEV_AI,
   DEV_OPS,
   DEV_RUNNER_WRAPPER,
   opsHomeOf,
   opsIdentity,
   opsRunDirOf,
+  PROD_AI,
+  storeLabelOf,
   PROD_OPS
 } from '@shared/all/helpers/board-agent-core/ops-identity';
 import { RUNNER_DIR_ENV } from '@shared/all/helpers/board-agent-core/runner-dir';
 
-import { appServeProgram } from './cliDesktop';
+import { appServeProgram, appToolsDir } from './cliDesktop';
 import { opsCommandRefusal } from './cli';
 import { opsServicePlist } from './servers';
 import { defaultOpsHome, defaultRunDir, OPS_GROUP, OPS_USER, readOpsSettings } from './settings';
@@ -88,6 +92,32 @@ describe('the ops identity', () => {
     assert.match(script, /launchctl bootstrap system \/Library\/LaunchDaemons\/com\.factiii\.ops\.plist/);
     assert.match(script, /seq 461 499/);
     assert.match(script, /prod_ed25519/);
+  });
+
+  it('pins the real AI account, and keeps Dev\'s apart from it', () => {
+    assert.deepEqual(
+      { ...PROD_AI, ops: PROD_AI.ops.user },
+      {
+        user: 'factiii-ai',
+        realName: 'Factiii AI',
+        label: 'com.factiii.ai.runner',
+        storeLabel: 'com.factiii.store',
+        ops: 'factiii-ops',
+        runnerDirName: '.factiii-runner',
+        firstId: 416,
+        lastId: 430
+      }
+    );
+    assert.equal(DEV_AI.ops, DEV_OPS);
+    // The store service's labels: neither matches the other's, nor the real
+    // ops globs (`com.factiii.ops.*`) from Dev.
+    assert.equal(storeLabelOf(PROD_AI, true), 'com.factiii.ops.store');
+    assert.equal(storeLabelOf(DEV_AI, true), 'com.factiii.dev-ops.store');
+    assert.equal(storeLabelOf(DEV_AI, false), 'com.factiii.dev-store');
+    assert.ok(DEV_AI.lastId < PROD_AI.firstId && DEV_AI.lastId < DEV_OPS.firstId);
+    assert.equal(aiIdentity({}, 'someone'), PROD_AI);
+    assert.equal(aiIdentity({ [RUNNER_DIR_ENV]: path.join(os.homedir(), '.factiii-runner-dev') }, 'someone'), DEV_AI);
+    assert.equal(aiIdentity({}, 'factiii-dev-ai'), DEV_AI);
   });
 
   it('resolves by runner folder, then by the ops user running', () => {
@@ -167,6 +197,17 @@ describe('the ops identity', () => {
     fs.writeFileSync(path.join(app, 'Contents', 'Resources', 'runner', 'dist', 'cli.js'), '');
     assert.ok('FACTIII_OPS_APP' in appServeProgram(app, '/h', '/r', PROD_OPS).env);
     assert.ok(!('FACTIII_OPS_APP' in appServeProgram(app, HOME, RUN, DEV_OPS).env));
+    fs.rmSync(app, { recursive: true, force: true });
+  });
+
+  it("points the ops service at the app's own tools (the person's home is closed to it)", () => {
+    const app = fs.mkdtempSync(path.join(os.tmpdir(), 'dev-app-'));
+    const entry = path.join(app, 'Contents', 'Resources', 'runner', 'dist', 'cli.js');
+    assert.equal(appToolsDir(entry), null);
+    fs.mkdirSync(path.join(app, 'Contents', 'Resources', 'tools'), { recursive: true });
+    assert.equal(appToolsDir(entry), path.join(app, 'Contents', 'Resources', 'tools'));
+    assert.equal(appToolsDir('/usr/local/lib/node_modules/factiii-runner/dist/cli.js'), null);
+    assert.equal(appToolsDir(undefined), null);
     fs.rmSync(app, { recursive: true, force: true });
   });
 

@@ -733,6 +733,17 @@ export const adminTransferSpaceOwnershipSchema = z.object({
   newOwnerUserId: z.number()
 });
 
+export const adminTransferFactiiiOwnershipSchema = z.object({
+  factiiiId: z.number(),
+  newOwnerUserId: z.number()
+});
+
+/** An admin retires a factiii or brings it back (.specs/superadmin.md). */
+export const adminSetFactiiiStatusSchema = z.object({
+  factiiiId: z.number(),
+  status: z.enum(['APPROVED', 'RETIRED'])
+});
+
 /** Cards a board column loads at a time on web (BoardList), and the most a
  *  page may ask for. */
 export const BOARD_PAGE_SIZE = 40;
@@ -742,7 +753,9 @@ const baseSchema = {
   cursor: z.union([z.string(), z.number()]).optional(),
   type: z.enum(['new', 'trending', 'popular', 'board']).optional(),
   filterBots: z.boolean().optional(),
-  // Omitted = show; hiding new accounts is opt-in via the quick filter.
+  // Omitted = show (API callers). The apps always send it: hidden by
+  // default (HIDE_NEW_ACCOUNTS_BY_DEFAULT), false once the F panel's New
+  // accounts chip is on.
   filterNewAccounts: z.boolean().optional(),
   showBoards: z.boolean().optional(),
   factiiiIds: z.number().array().optional(),
@@ -797,11 +810,11 @@ export const postFeedInputSchema = z.discriminatedUnion('source', [
   z.object({
     source: z.literal('user'),
     username: z.string(),
-    // The author's "show archived" view: only their ARCHIVED posts. Ignored on
-    // anyone else's profile.
+    // The author's Archived chip (F panel): only their ARCHIVED posts.
+    // Ignored on anyone else's profile.
     archived: z.boolean().optional(),
-    // Only the posts that got trons: an award on them (.specs/trons.md →
-    // "Profile awards").
+    // The Got trons chip: only the posts that got trons, an award on them
+    // (.specs/trons.md → "Profile awards").
     awarded: z.boolean().optional(),
     ...baseSchema
   }),
@@ -1398,6 +1411,7 @@ export * from './validators/audioRooms';
 export * from './validators/business';
 export * from './validators/e2ee';
 export * from './validators/mcpApprovals';
+export * from './validators/previewAccess';
 export * from './validators/reportSites';
 export * from './validators/secureChat';
 export * from './validators/spaceMembers';

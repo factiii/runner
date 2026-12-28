@@ -195,23 +195,6 @@ export const READINESS_COPY: Record<
   }
 };
 
-/** The checks fixed in System Settings (or a download page): where the
- *  desktop app's button opens. */
-export const SETTINGS_FIXES: Partial<
-  Record<RunnerReadinessCheck['id'], string>
-> = {
-  login: 'x-apple.systempreferences:com.apple.Users-Groups-Settings.extension',
-  screenlock:
-    'x-apple.systempreferences:com.apple.Lock-Screen-Settings.extension',
-  'screen-recording':
-    'x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture',
-  accessibility:
-    'x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility',
-  screensharing:
-    'x-apple.systempreferences:com.apple.Sharing-Settings.extension',
-  tailscale: 'https://tailscale.com/download'
-};
-
 /** macOS Screen Sharing over Tailscale: opens the Mac's own VNC from a Mac
  *  (Screen Sharing.app) or a phone with a VNC app. */
 export const screenSharingUrl = (tailscaleIp: string): string =>
@@ -230,13 +213,221 @@ export const SCREEN_SHARING_STEPS = [
 export const SCREEN_SHARING_NO_ADDRESS =
   'This Mac has no Tailscale address. Install Tailscale on it (tailscale.com/download, or from the Factiii desktop app), sign in, and the link shows here.';
 
-/** The checks the desktop app can fix itself, behind the admin prompt. */
+// Server > Stays up by itself: every row's on/off button (Jon, 2026-12-24,
+// .specs/runner-keep-awake.md "On/off buttons"). How a setting changes
+// decides where the button can do it:
+// - user: a command the Mac's own user may run, so the runner does it from
+//   anywhere (readinessSet), or the desktop app on that Mac.
+// - admin: a root command behind macOS's admin prompt, which only the
+//   desktop app on that Mac raises. The prompt is the person's: nothing here
+//   answers it or types a password.
+// - settings: macOS keeps the switch in System Settings (and asks for a
+//   password there), so the desktop app opens the pane; nobody else can.
+
+/** One direction of a toggle: `fix` makes the check met, `undo` unmet. */
+type ToggleStep = {
+  label: string;
+  /** admin: the root command. */
+  admin?: string;
+  /** user: the command and its arguments, no shell. */
+  user?: string[];
+  /** What it does beyond the change itself, said in the confirm. A user
+   *  step without one acts at once. */
+  warn?: string;
+};
+
+type ReadinessToggle = { fix: ToggleStep; undo: ToggleStep } & (
+  | { how: 'user' }
+  | { how: 'admin' }
+  | {
+      how: 'settings';
+      /** Where in System Settings, said in the confirm. */
+      pane: string;
+      /** The pane the desktop app opens. */
+      url: string;
+    }
+);
+
+/** The Tailscale app's own CLI (App Store and standalone builds): the same
+ *  binary /usr/local/bin/tailscale wraps, and on no launchd PATH. */
+const TAILSCALE_CLI = '/Applications/Tailscale.app/Contents/MacOS/Tailscale';
+
+const WAY_IN =
+  'It is the way in when Factiii is down: with it off and the runner offline, nobody reaches this Mac without being in front of it.';
+
+export const READINESS_TOGGLES: Partial<
+  Record<RunnerReadinessCheck['id'], ReadinessToggle>
+> = {
+  login: {
+    how: 'settings',
+    pane: 'Users & Groups > Automatically log in as',
+    url: 'x-apple.systempreferences:com.apple.Users-Groups-Settings.extension',
+    fix: {
+      label: 'Turn on',
+      warn: 'Pick the user there; macOS asks for that user’s password.'
+    },
+    undo: {
+      label: 'Turn off',
+      warn: 'After a restart the Mac then waits at the login window, and the runner stays off until someone signs in.'
+    }
+  },
+  filevault: {
+    how: 'settings',
+    pane: 'Privacy & Security > FileVault',
+    url: 'x-apple.systempreferences:com.apple.preference.security?FileVault',
+    fix: {
+      label: 'Turn off FileVault',
+      warn: 'Turning it off decrypts the disk, which takes a while, and leaves it unencrypted: only for a Mac kept somewhere secure.'
+    },
+    undo: {
+      label: 'Turn on FileVault',
+      warn: 'Turning it on encrypts the disk in the background. macOS then asks for a password at every startup, so the Mac no longer logs in by itself after a restart.'
+    }
+  },
+  screenlock: {
+    how: 'settings',
+    pane: 'Lock Screen > Require password after screen saver begins or display is turned off',
+    url: 'x-apple.systempreferences:com.apple.Lock-Screen-Settings.extension',
+    fix: {
+      label: 'Stop locking',
+      warn: 'Set it to Never. Anyone at the Mac can then use it.'
+    },
+    undo: {
+      label: 'Lock again',
+      warn: 'Set it to a time. Screen Sharing then signs in at the lock screen first.'
+    }
+  },
+  sleep: {
+    how: 'admin',
+    fix: { label: 'Never sleep', admin: 'pmset -c sleep 0 disksleep 0' },
+    undo: {
+      label: 'Allow sleep',
+      admin: 'pmset -c sleep 10 disksleep 10',
+      warn: 'On power it then sleeps after 10 idle minutes, and the runner with it, unless keep-awake holds it.'
+    }
+  },
+  autorestart: {
+    how: 'admin',
+    fix: { label: 'Turn on', admin: 'pmset -a autorestart 1' },
+    undo: {
+      label: 'Turn off',
+      admin: 'pmset -a autorestart 0',
+      warn: 'After a power cut it then stays off until someone presses its power button.'
+    }
+  },
+  womp: {
+    how: 'admin',
+    fix: { label: 'Turn on', admin: 'pmset -a womp 1' },
+    undo: {
+      label: 'Turn off',
+      admin: 'pmset -a womp 0',
+      warn: 'Asleep, it then no longer wakes when something reaches it over the network.'
+    }
+  },
+  screensharing: {
+    how: 'settings',
+    pane: 'General > Sharing > Screen Sharing',
+    url: 'x-apple.systempreferences:com.apple.Sharing-Settings.extension',
+    fix: { label: 'Turn on' },
+    undo: {
+      label: 'Turn off',
+      warn: `${WAY_IN} Watching over Screen Sharing now, turning it off ends that too.`
+    }
+  },
+  tailscale: {
+    how: 'user',
+    fix: { label: 'Connect', user: [TAILSCALE_CLI, 'up'] },
+    undo: {
+      label: 'Disconnect',
+      user: [TAILSCALE_CLI, 'down'],
+      warn: `Screen Sharing over Tailscale stops reaching it. ${WAY_IN} While the runner is online you can connect it again from here.`
+    }
+  }
+};
+
+/** The checks fixed in System Settings (or a download page): where the
+ *  desktop app's button opens. The settings toggles' panes, from
+ *  READINESS_TOGGLES, and the checks with no toggle. */
+export const SETTINGS_FIXES: Partial<
+  Record<RunnerReadinessCheck['id'], string>
+> = {
+  ...Object.fromEntries(
+    Object.entries(READINESS_TOGGLES).flatMap(([id, toggle]) =>
+      toggle?.how === 'settings' ? [[id, toggle.url]] : []
+    )
+  ),
+  'screen-recording':
+    'x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture',
+  accessibility:
+    'x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility',
+  tailscale: 'https://tailscale.com/download'
+};
+
+/** The checks the desktop app can fix itself, behind the admin prompt: the
+ *  admin toggles' `fix` commands. Kept for the desktop's `server-mode:fix`,
+ *  which an older web page still calls; READINESS_TOGGLES has both
+ *  directions. */
 export const ADMIN_FIXES: Partial<Record<RunnerReadinessCheck['id'], string>> =
-  {
-    sleep: 'pmset -c sleep 0 disksleep 0',
-    autorestart: 'pmset -a autorestart 1',
-    womp: 'pmset -a womp 1'
-  };
+  Object.fromEntries(
+    Object.entries(READINESS_TOGGLES).flatMap(([id, toggle]) =>
+      toggle?.fix.admin ? [[id, toggle.fix.admin]] : []
+    )
+  );
+
+/** A row's button, from where it is pressed. `run`: desktop (the desktop
+ *  app on that Mac does it), runner (readinessSet), settings (the desktop
+ *  app opens the pane) or away (someone must be at that Mac: the confirm
+ *  says so and does nothing). `confirm` null: act at once. Null: no button
+ *  (the check is not read, not offered here, or has no toggle). */
+export type TogglePlan = {
+  fix: boolean;
+  label: string;
+  run: 'desktop' | 'runner' | 'settings' | 'away';
+  confirm: string | null;
+};
+
+export function togglePlan(
+  check: RunnerReadinessCheck,
+  where: { local: boolean; mac: string }
+): TogglePlan | null {
+  const toggle = READINESS_TOGGLES[check.id];
+  if (!toggle || check.ok === null) return null;
+  const fix = !check.ok;
+  const step = fix ? toggle.fix : toggle.undo;
+  const warn = step.warn ? ` ${step.warn}` : '';
+  const mac = where.local ? 'this Mac' : where.mac;
+  const atTheMac = ` macOS asks for the password on ${where.mac} itself, so it is done there: in the Factiii desktop app on that Mac, or over Screen Sharing.`;
+  const plan = (run: TogglePlan['run'], confirm: string | null) => ({
+    fix,
+    label: step.label,
+    run,
+    confirm
+  });
+  if (toggle.how === 'user') {
+    const command = (step.user ?? [])
+      .join(' ')
+      .replace(TAILSCALE_CLI, 'tailscale');
+    return plan(
+      where.local ? 'desktop' : 'runner',
+      step.warn ? `Runs “${command}” on ${mac}.${warn}` : null
+    );
+  }
+  if (toggle.how === 'admin') {
+    const command = `${where.local ? 'Runs' : 'It takes'} “sudo ${step.admin}” on ${mac}.`;
+    return where.local
+      ? plan('desktop', `${command} macOS asks for an admin password.${warn}`)
+      : plan('away', `${command}${atTheMac}${warn}`);
+  }
+  return where.local
+    ? plan(
+        'settings',
+        `Opens System Settings > ${toggle.pane}, where macOS may ask for your password.${warn}`
+      )
+    : plan(
+        'away',
+        `It is changed in System Settings > ${toggle.pane} on ${where.mac}.${atTheMac}${warn}`
+      );
+}
 
 /** Every check met (one the runner cannot tell is not held against it). */
 export const serverReady = (server: RunnerServerReadiness): boolean =>

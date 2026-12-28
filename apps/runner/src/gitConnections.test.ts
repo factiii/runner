@@ -15,7 +15,8 @@ const FAKE_SECURITY = `#!/usr/bin/env node
 const fs = require('fs');
 const store = process.env.FAKE_KEYCHAIN;
 const items = fs.existsSync(store) ? JSON.parse(fs.readFileSync(store, 'utf8')) : {};
-const args = process.argv.slice(2);
+// \`security -i\` takes the command on stdin (keychain.ts macWrite).
+const args = process.argv[2] === '-i' ? fs.readFileSync(0, 'utf8').trim().split(/\\s+/) : process.argv.slice(2);
 const flag = (f) => args[args.indexOf(f) + 1];
 const id = flag('-s') + '/' + flag('-a');
 if (args[0] === 'find-generic-password') {

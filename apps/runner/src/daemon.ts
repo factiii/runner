@@ -8,7 +8,11 @@ import {
   type RunnerGrants,
   type RunnerHealthAlert
 } from '@shared/all/domains/electron';
-import { RUNNER_JOB_ENGINES, type RunnerJobEngine } from '@shared/all/domains/runnerActivity';
+import {
+  RUNNER_JOB_ENGINES,
+  RUNNER_NOT_SERVED_SPACE,
+  type RunnerJobEngine
+} from '@shared/all/domains/runnerActivity';
 import { isAgentProvider } from '@shared/all/helpers/board-agent-core/providers';
 import {
   listMachineSkills,
@@ -120,6 +124,7 @@ import {
 import { type ExecTarget, hostTarget } from '@shared/all/helpers/board-agent-core/exec';
 import { revokeGithubTokenViaServer } from '@shared/all/helpers/board-agent-core/github-auth';
 import { isSecondRunner, runnerDir } from '@shared/all/helpers/board-agent-core/runner-dir';
+import { type AgentStoreCall, CALENDAR_TOOL } from '@shared/all/helpers/board-agent-core/store-tools';
 import { TerminalManager } from '@shared/all/helpers/terminal-ai/terminal';
 
 import {
@@ -127,6 +132,7 @@ import {
   getConfiguredConnections,
   boardFiles,
   listConfiguredSlugs,
+  listSessionSlugs,
   localConfigProvider
 } from './agent-adapter';
 import {
@@ -163,7 +169,7 @@ import { runningServices } from './machineHealthIo';
 import { createRunnerConnections, personOf, type RunnerConnectionsHost } from './runnerConnections';
 import { writeRunnerOnline } from '@shared/all/helpers/runnerOnline';
 import { CONFIG_DIR, safeSlug } from './paths';
-import { serverReadiness } from './serverReadinessIo';
+import { readinessSet, serverReadiness } from './serverReadinessIo';
 import { startStatusHeartbeat } from './statusPage';
 import { promptPassword } from './promptPassword';
 import { reportedRoutineSessions, watchRoutineSession } from './routineWatch';
@@ -220,7 +226,10 @@ import { type AiPromptEngines, aiPromptInfo, answerAiPrompt } from './vault/aiPr
 import { machineAskEngines, ollamaBaseUrl } from './vault/askEngines';
 import { machineCategorizeEngines } from './vault/categorizeEngine';
 import { createDaemonMail, type DaemonMail, isMailOnly, mailLinkAllowed } from './mail/daemonMail';
-import { createDaemonVault, type DaemonVault } from './vault/daemonVault';
+import { createDaemonVault, type DaemonVault, type DaemonVaultOptions } from './vault/daemonVault';
+import { aiAccountStoreSocket } from './store/aiSide';
+import { remoteDaemonVault } from './store/client';
+import { aiAccountGatekeeper, callGatekeeper } from './gatekeeper/serve';
 import { FindingsJob } from './vault/findingsJob';
 import { createApi } from './remote/api';
 import { vaultEmbedder } from './vault/embedder';
@@ -770,37 +779,56 @@ export async function startDaemon(config: RunnerConfig): Promise<void> {
   // The Vault, runner-wide too (vault/daemonVault.ts). Who the owner let in
   // goes to the server beside the grants, which vouches only those of them
   // who are in the owner's shared vault on Factiii.
-  const vault = createDaemonVault(
-    CONFIG_DIR,
-    ownerUserId,
-    () => {
-      if (socket.connected) {
-        socket.emit('runner:access-state', { grants, vault: vault.members() });
-      }
-      // Taken out: a link with nothing else on this runner goes.
-      for (const [scope, close] of [...linkClosers]) {
-        if (scope.role !== 'owner' && !mayConnect(scope)) close();
-      }
-    },
-    embedder,
-    askEngines,
-    machineCategorizeEngines(askEngines),
-    {
-      onEngagementPush: () => findingsJob.pushed(),
-      startJob: startVaultJob,
-      // The public feed, asked with no token: the same answer for everyone,
-      // so asking says nothing of whose runner this is or what they read.
-      fetchTagChanges: (after) =>
-        createApi({ serverUrl: config.serverUrl }).query('autoTag.changes', { after }),
-      // OneDrive is connected on Factiii; the runner borrows a read-only
-      // token for the hour and keeps no sign-in (vault/oneDrive.ts).
-      fetchOneDriveToken: () =>
-        createApi({ serverUrl: config.serverUrl, botToken: config.authToken }).mutation(
-          'onedriveEmbed.runnerToken',
-          undefined
-        )
+  const onVaultMembers = () => {
+    if (socket.connected) {
+      socket.emit('runner:access-state', { grants, vault: vault.members() });
     }
-  );
+    // Taken out: a link with nothing else on this runner goes.
+    for (const [scope, close] of [...linkClosers]) {
+      if (scope.role !== 'owner' && !mayConnect(scope)) close();
+    }
+  };
+  const categorizeEngines = machineCategorizeEngines(askEngines);
+  const vaultOptions: DaemonVaultOptions = {
+    onEngagementPush: () => findingsJob.pushed(),
+    startJob: startVaultJob,
+    // The public feed, asked with no token: the same answer for everyone,
+    // so asking says nothing of whose runner this is or what they read.
+    fetchTagChanges: (after) =>
+      createApi({ serverUrl: config.serverUrl }).query('autoTag.changes', { after }),
+    // OneDrive is connected on Factiii; the runner borrows a read-only
+    // token for the hour and keeps no sign-in (vault/oneDrive.ts).
+    fetchOneDriveToken: () =>
+      createApi({ serverUrl: config.serverUrl, botToken: config.authToken }).mutation(
+        'onedriveEmbed.runnerToken',
+        undefined
+      )
+  };
+  // In the AI account (.specs/ai-account.md "Store service") the stores are
+  // the store service's, in the protected account, reached over store.sock
+  // only; it calls back here for what lives on this side (CLI sign-ins,
+  // Activity, the OneDrive token). Otherwise they are this process's.
+  const storeService = aiAccountStoreSocket();
+  const remoteStores = storeService
+    ? remoteDaemonVault({
+        ...storeService,
+        ownerUserId,
+        serverUrl: config.serverUrl,
+        reverse: { onMembers: onVaultMembers, askEngines, categorizeEngines, ...vaultOptions }
+      })
+    : null;
+  // The gatekeeper's calendar tool rides with the store tools: both sit
+  // behind the person's account, only in the AI account.
+  const gatekeeper = remoteStores ? aiAccountGatekeeper() : null;
+  const agentStoreTools: AgentStoreCall | undefined = remoteStores
+    ? async (tool, args, ctx) =>
+        tool === CALENDAR_TOOL && gatekeeper
+          ? { text: JSON.stringify(await callGatekeeper(gatekeeper, 'calendar-free', { args, ctx })), isError: false }
+          : remoteStores.agent(tool, args, ctx)
+    : undefined;
+  const vault: Omit<DaemonVault, 'keys' | 'runnerStore'> =
+    remoteStores ??
+    createDaemonVault(CONFIG_DIR, ownerUserId, onVaultMembers, embedder, askEngines, categorizeEngines, vaultOptions);
   // Findings, a scheduled job on this runner over the owner's viewing data in
   // the Vault (vault/findingsJob.ts): after a push brings rows, and daily.
   // Its row shows in every board's Running jobs, and it is a `findings` job
@@ -1040,7 +1068,7 @@ export async function startDaemon(config: RunnerConfig): Promise<void> {
   ): ReturnType<BoardAgentEngine['terminalDefault']> | null => {
     for (const [spaceSlug, engine] of engines) {
       if (!rawUseAllowed(levelOn(scope, spaceSlug), 'terminal')) continue;
-      if (engine.getCardTarget(postId)) return engine.terminalDefault();
+      if (engine.getCardTarget(postId)) return engine.terminalDefault(postId);
     }
     return null;
   };
@@ -1415,6 +1443,7 @@ export async function startDaemon(config: RunnerConfig): Promise<void> {
         // A session on this runner that calls a job acts as the owner.
         ownerActor: () => ownerActor,
         hypervisor,
+        storeTools: agentStoreTools,
         sessionTarget: devVm?.sessionTarget(safeSlug(spaceSlug)),
         opsLink: ops?.linkFor(safeSlug(spaceSlug)),
         // Only this id may approve a member's dangerous job call.
@@ -1459,8 +1488,9 @@ export async function startDaemon(config: RunnerConfig): Promise<void> {
   }
 
   // Build every space's engine at startup so interrupted card work resumes
-  // without waiting for a client (see reattachAndHydrate).
-  for (const slug of listConfiguredSlugs()) {
+  // without waiting for a client (see reattachAndHydrate). Boards with
+  // sessions count too: a Chat-only board has no settings file.
+  for (const slug of new Set([...listConfiguredSlugs(), ...listSessionSlugs()])) {
     getEngine(slug);
   }
 
@@ -1708,8 +1738,10 @@ export async function startDaemon(config: RunnerConfig): Promise<void> {
     // First, so a board renamed while this runner was offline is found
     // under its new slug.
     seeBoard(spaceId, spaceSlug);
-    if (!listConfiguredSlugs().includes(spaceSlug)) {
-      throw new Error('This runner does not serve that space.');
+    // A board open here counts too: a Chat-only board has no saved settings
+    // (github.json) yet, but its sessions are in this runner's report.
+    if (!engines.has(spaceSlug) && !listConfiguredSlugs().includes(spaceSlug)) {
+      throw new Error(RUNNER_NOT_SERVED_SPACE);
     }
     return getEngine(spaceSlug, spaceId);
   };
@@ -3105,7 +3137,7 @@ async function handleDataChannelMessage(
   getEngine: (spaceSlug: string, spaceId?: number) => BoardAgentEngine,
   onSecureChange: (status: SecureStoreStatus) => void,
   access: ChannelAccess,
-  vault: DaemonVault,
+  vault: Omit<DaemonVault, 'keys' | 'runnerStore'>,
   localAiTags: LocalAiTags,
   /** The engines Factiii's AI features run on (vault/aiPrompt.ts). */
   aiEngines: AiPromptEngines,
@@ -3170,7 +3202,7 @@ async function handleDataChannelMessage(
   // is answered before the per-board gate: a vault member may have no board.
   if (STORE_ACTIONS.has(action)) {
     try {
-      const result = await vault.handle(action, payload, scope);
+      const result = await vault.handle(action, payload, scope, transport);
       sendResult({ type: 'result', requestId, result });
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
@@ -3252,6 +3284,28 @@ async function handleDataChannelMessage(
         throw new Error('Keep-awake needs on, and until (a time, or null).');
       }
       const result = keepAwake.set(parsed.data);
+      sendResult({ type: 'result', requestId, result });
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      console.error(`[${ts()}] ✗ ${action} FAILED: ${message}`);
+      sendResult({ type: 'result', requestId, error: message });
+    }
+    return;
+  }
+
+  // Server > Stays up by itself: a setting of the machine its user may
+  // change (Tailscale), so runner-wide and the owner's alone.
+  if (action === 'readinessSet') {
+    try {
+      if (scope.role !== 'owner') {
+        throw new Error('Only the owner of this runner can change its Mac.');
+      }
+      const { id, fix } = (payload ?? {}) as { id?: unknown; fix?: unknown };
+      if (typeof id !== 'string' || typeof fix !== 'boolean') {
+        throw new Error('Say which check (id) and fix: true or false.');
+      }
+      const result = await readinessSet(run, id, fix);
+      console.log(`[server] ${id} ${fix ? 'on' : 'off'}: ${result.ok ? 'done' : 'failed'} (by ${scope.name})`);
       sendResult({ type: 'result', requestId, result });
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
@@ -3355,10 +3409,11 @@ async function handleDataChannelMessage(
   // The runner's Activity (activity/): its AI jobs, logs, Stop and History.
   // Runner-wide whether or not a board is named: the owner sees every job, a
   // member at Shell their boards' (activity/access.ts). A log is refused on
-  // the relay above (relaySecretsRefusal).
+  // the relay above (relaySecretsRefusal), and a Vault job is left out of
+  // every answer on the relay (daemonActivity.ts).
   if (RUNNER_ACTIVITY_ACTIONS.has(action)) {
     try {
-      const result = await activity.handle(action, payload, scope);
+      const result = await activity.handle(action, payload, scope, transport);
       sendResult({ type: 'result', requestId, result });
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
@@ -3525,8 +3580,14 @@ async function handleDataChannelMessage(
       sendResult({
         type: 'result',
         requestId,
-        // The Shell picker's copy follows the ops user (.specs/ops-user.md).
-        result: { ...access.state(scope, msg.spaceSlug), opsUser: opsEnabled() }
+        // The Shell picker's copy follows the ops user (.specs/ops-user.md)
+        // and the AI account (.specs/ai-account.md): the store socket is
+        // only set when this runner runs in an enabled AI account.
+        result: {
+          ...access.state(scope, msg.spaceSlug),
+          opsUser: opsEnabled(),
+          aiUser: aiAccountStoreSocket() !== null
+        }
       });
     } catch (err) {
       sendResult({

@@ -239,13 +239,15 @@ export function serviceSpec(): ServiceSpec | null {
 
 /** Install the service for this runner, as `service install` and setup do. */
 export async function installThisService(
-  spec: ServiceSpec
+  spec: ServiceSpec,
+  replace = false
 ): Promise<ServiceOutcome> {
   // The service writes its log here before the runner has made anything.
   fs.mkdirSync(path.join(CONFIG_DIR, 'logs'), { recursive: true });
   return installService(spec, serviceIo, {
     invoked: process.argv[1],
-    selfPid: process.pid
+    selfPid: process.pid,
+    replace
   });
 }
 

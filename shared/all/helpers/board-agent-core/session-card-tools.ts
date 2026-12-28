@@ -25,6 +25,11 @@ import {
 import type { BoardMcpChannel, BoardMcpRelay } from './board-mcp-relay';
 import { isCardPostId } from './boardTerminal';
 import {
+  type AgentStoreCall,
+  STORE_TOOL_NAMES,
+  STORE_TOOLS
+} from './store-tools';
+import {
   callHypervisorTool,
   HYPERVISOR_TOOL_NAMES,
   HYPERVISOR_TOOLS,
@@ -212,12 +217,22 @@ export function withSessionCardTools(opts: {
   pane?: string;
   links: SessionLinks;
   hypervisor?: { host: HypervisorHost; slug: string } | null;
+  /** The agent store tools (store-tools.ts), where the runner's stores sit
+   *  behind the store service: board `slug`'s grant only. */
+  store?: { call: AgentStoreCall; slug: string } | null;
 }): BoardMcpRelay {
   const { channel, session, verified, links } = opts;
   const hypervisor = opts.hypervisor ?? null;
-  const tools = hypervisor ? [...TOOLS, ...HYPERVISOR_TOOLS] : [...TOOLS];
+  const store = opts.store ?? null;
+  const tools = [
+    ...TOOLS,
+    ...(hypervisor ? HYPERVISOR_TOOLS : []),
+    ...(store ? STORE_TOOLS : [])
+  ];
   const ours = (name: string): boolean =>
-    LOCAL.has(name) || Boolean(hypervisor && HYPERVISOR_TOOL_NAMES.has(name));
+    LOCAL.has(name) ||
+    Boolean(hypervisor && HYPERVISOR_TOOL_NAMES.has(name)) ||
+    Boolean(store && STORE_TOOL_NAMES.has(name));
   // Ids of tools/list requests on their way to the server.
   const listing = new Set<unknown>();
   // Session tool calls that write, sent to the server first for the approval
@@ -225,15 +240,19 @@ export function withSessionCardTools(opts: {
   const held = new Map<unknown, { name: string; args: Loose }>();
 
   const answerHere = (id: unknown, name: string, args: Loose): void => {
-    const answer =
-      hypervisor && HYPERVISOR_TOOL_NAMES.has(name)
-        ? callHypervisorTool(
-            hypervisor.host,
-            { slug: hypervisor.slug, session, verified, pane: opts.pane },
-            name,
-            args
-          )
-        : callSessionTool(links, session, name, args);
+    let answer: Promise<{ text: string; isError: boolean }>;
+    if (store && STORE_TOOL_NAMES.has(name)) {
+      answer = store.call(name, args, { board: store.slug, session, verified });
+    } else if (hypervisor && HYPERVISOR_TOOL_NAMES.has(name)) {
+      answer = callHypervisorTool(
+        hypervisor.host,
+        { slug: hypervisor.slug, session, verified, pane: opts.pane },
+        name,
+        args
+      );
+    } else {
+      answer = callSessionTool(links, session, name, args);
+    }
     void answer
       .catch((err: unknown) => ({
         text: err instanceof Error ? err.message : String(err),

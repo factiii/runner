@@ -1,6 +1,7 @@
 import { execFile, spawn } from 'child_process';
 import crypto from 'crypto';
 import fs from 'fs/promises';
+import os from 'os';
 import path from 'path';
 import { promisify } from 'util';
 
@@ -20,6 +21,7 @@ import {
   unsetEnvFileKey
 } from '../envFile';
 import { hostEnv } from './host-env';
+import { DEV_OPS, PROD_OPS } from './ops-identity';
 import { throttledPasswordCheck } from './password-throttle';
 import type { SecretMeta } from './secret-descriptions';
 
@@ -67,13 +69,22 @@ async function binaryAvailable(bin: string): Promise<boolean> {
   }
 }
 
+/** What to say when `bin` is missing. The ops user runs the store with
+ *  ops on (ops serve) and finds age in the app bundle (cliDesktop.ts
+ *  appToolsDir), never in the person's tools folder: there the Secrets part's
+ *  Install would answer "installed" from the person's own copy and change
+ *  nothing, so it is not offered. */
+export function missingBinaryMessage(bin: string, username: string = os.userInfo().username): string {
+  const name = bin === 'sops' ? 'sops' : 'age';
+  if (name === 'age' && [PROD_OPS.user, DEV_OPS.user].includes(username)) {
+    return `The secrets store needs age where the ops user (${username}) can run it. Update Factiii (the app carries age), or run \`brew install age\`.`;
+  }
+  return missingPartMessage('secrets', `The secrets store needs ${name} on the runner.`);
+}
+
 async function assertBinaries(): Promise<void> {
   for (const bin of ['sops', 'age-keygen']) {
-    if (!(await binaryAvailable(bin))) {
-      throw new Error(
-        missingPartMessage('secrets', `The secrets store needs ${bin === 'sops' ? 'sops' : 'age'} on the runner.`)
-      );
-    }
+    if (!(await binaryAvailable(bin))) throw new Error(missingBinaryMessage(bin));
   }
 }
 

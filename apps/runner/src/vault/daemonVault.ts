@@ -13,7 +13,7 @@ import type {
   RunnerVaultNote,
   RunnerVaultStatus
 } from '@shared/all/domains/electron';
-import type { VouchedScope } from '@shared/all/helpers/board-agent-core/runner-access';
+import type { ChannelTransport, VouchedScope } from '@shared/all/helpers/board-agent-core/runner-access';
 import { RUNNER_NO_VAULT } from '@shared/all/helpers/oakboxRunnerSetup';
 import { MOVE_NOT_YOURS } from '@shared/all/helpers/storeMove';
 import {
@@ -136,6 +136,10 @@ const KEY_ACTIONS: ReadonlySet<BoardAgentAction> = new Set<BoardAgentAction>([
   'vaultSnapshotRestore'
 ]);
 const KEYS_OWNER_ONLY = 'Only the owner of this runner manages its Vault key.';
+/** Factiii has a store channel key for this runner, but its stores are here,
+ *  not behind a store service (the AI account was turned off). */
+export const NO_STORE_CHANNEL =
+  "This runner keeps its stores itself now, but Factiii still has its store service's key. Open Runners in Factiii Desktop on that Mac to clear it, or turn the AI account back on.";
 
 const ASK_ACTIONS: ReadonlySet<BoardAgentAction> = new Set<BoardAgentAction>([
   'vaultAskModels',
@@ -216,7 +220,9 @@ export function mergePages(
 }
 
 export type DaemonVault = {
-  handle(action: BoardAgentAction, payload: unknown, scope: VouchedScope): Promise<unknown>;
+  /** `transport`: how the link came, for the store service to check the
+   *  relay refusal again (store/serve.ts); the daemon checked it first. */
+  handle(action: BoardAgentAction, payload: unknown, scope: VouchedScope, transport?: ChannelTransport): Promise<unknown>;
   isMember(userId: string): boolean;
   members(): string[];
   /** Read the share table once at start, where the Vault is added. */
@@ -233,6 +239,9 @@ export type DaemonVault = {
    *  owner's viewing data. Never unlocks the Vault: a locked one is
    *  skipped. */
   findings(): Promise<FindingsJobOutcome>;
+  /** Runner, for the agent store tools (store/agentTools.ts), or null when
+   *  this runner has none yet. Never the Vault. */
+  runnerStore(): RunnerVault | null;
 };
 
 export type DaemonVaultOptions = {
@@ -935,6 +944,9 @@ export function createDaemonVault(
 
   return {
     handle: async (action, payload, scope) => {
+      // Sealed calls are for a store service in another account
+      // (store/channel.ts); this runner keeps its stores itself.
+      if (action === 'storeSealed') throw new Error(NO_STORE_CHANNEL);
       // Oakbox asks every runner it reaches. One with no Vault answers that
       // it has none, so the app leaves it out without a note; to someone it
       // never let in it is still the refusal.
@@ -1085,6 +1097,7 @@ export function createDaemonVault(
       await Promise.all(STORES.map(releaseSlot));
     },
     keys,
+    runnerStore: () => (exists('runner') ? get('runner') : null),
     findings: async () => {
       if (!ownerUserId || !engineInstalled(paths.engine)) return { state: 'absent' };
       if (keys.sealed() && keys.state() !== 'unlocked') return { state: 'locked' };

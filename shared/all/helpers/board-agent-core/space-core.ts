@@ -115,6 +115,7 @@ import {
 } from './session';
 import { type SessionLinks, withSessionCardTools } from './session-card-tools';
 import type { HypervisorHost } from './session-hypervisor';
+import type { AgentStoreCall } from './store-tools';
 import { repoPaths } from './spacePaths';
 import { ensureRedis, ensureStateStore } from './state';
 import {
@@ -213,6 +214,9 @@ export interface SpaceCoreOptions {
    *  tools (session-hypervisor.ts). Set by the daemon, which holds every
    *  board's engine; absent on desktop, whose MCP has no hypervisor tools. */
   hypervisor?: HypervisorHost;
+  /** The agent store tools (store-tools.ts): set by the daemon when the
+   *  runner's stores sit behind the store service (AI account on). */
+  storeTools?: AgentStoreCall;
   /** Where this board's sessions run, given the host target: the dev VM
    *  (.specs/dev-vm.md, apps/runner/src/devVm) when the runner turns it on.
    *  Absent: on this host, as always. What must stay on the host (sign-ins,
@@ -299,6 +303,7 @@ export class SpaceCore {
     this.onGateOpen = options.onGateOpen;
     this.ownerActor = options.ownerActor;
     this.hypervisor = options.hypervisor;
+    this.storeTools = options.storeTools;
     this.sessionTargetOf = options.sessionTarget;
     // A window opening releases the jobs queued behind the prompt that opened
     // it, and either edge changes what secretsAuthState reports - so clients
@@ -376,6 +381,7 @@ export class SpaceCore {
   private readonly onGateOpen?: (request: PendingSecretsAuth) => void;
   private readonly ownerActor?: () => { userId: string; name: string };
   private readonly hypervisor?: HypervisorHost;
+  private readonly storeTools?: AgentStoreCall;
 
   /** The engine's jobs, for the bridge's job ops (see LocalJobs). */
   localJobs: LocalJobs | null = null;
@@ -750,6 +756,9 @@ export class SpaceCore {
           const hypervisor = this.hypervisor
             ? { host: this.hypervisor, slug: this.spaceSlug }
             : null;
+          const store = this.storeTools
+            ? { call: this.storeTools, slug: this.spaceSlug }
+            : null;
           return links
             ? withSessionCardTools({
                 open,
@@ -758,7 +767,8 @@ export class SpaceCore {
                 verified,
                 pane,
                 links,
-                hypervisor
+                hypervisor,
+                store
               })
             : open(channel);
         },

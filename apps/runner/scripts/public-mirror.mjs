@@ -185,7 +185,14 @@ function writeWorkspace(out, version, files) {
   writeJson(out, 'apps/runner/package.json', runner);
 
   const all = readJson('shared/all/package.json');
-  writeJson(out, 'shared/all/package.json', sharedManifest('shared/all', files, { zod: all.dependencies.zod }, {}));
+  // @noble/hashes and @noble/ciphers: helpers/storeChannel.ts (the runner's
+  // store channel).
+  const allDeps = {
+    zod: all.dependencies.zod,
+    '@noble/hashes': all.dependencies['@noble/hashes'],
+    '@noble/ciphers': all.dependencies['@noble/ciphers']
+  };
+  writeJson(out, 'shared/all/package.json', sharedManifest('shared/all', files, allDeps, {}));
 
   // vault-core: the stores' access rules, the Ollama-only gate, encryption
   // and the lock (.specs/runner-vault.md "vault-core"), and the inputs the

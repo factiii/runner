@@ -20,8 +20,10 @@ const FAKE_SECURITY = `#!/usr/bin/env node
 const fs = require('fs');
 const store = process.env.FAKE_KEYCHAIN;
 const items = fs.existsSync(store) ? JSON.parse(fs.readFileSync(store, 'utf8')) : {};
-const args = process.argv.slice(2);
-fs.appendFileSync(store + '.log', JSON.stringify(args) + '\\n');
+// \`security -i\` takes the command on stdin; it is logged after '-i'.
+const viaStdin = process.argv[2] === '-i';
+const args = viaStdin ? fs.readFileSync(0, 'utf8').trim().split(/\\s+/) : process.argv.slice(2);
+fs.appendFileSync(store + '.log', JSON.stringify(viaStdin ? ['-i', ...args] : args) + '\\n');
 const flag = (f) => args[args.indexOf(f) + 1];
 const id = flag('-s') + '/' + flag('-a');
 if (args[0] === 'find-generic-password') {
@@ -79,6 +81,11 @@ describe('FACTIII_RUNNER_DIR', { skip: process.platform !== 'darwin' }, () => {
       .split('\n')
       .map((l) => JSON.parse(l) as string[]);
     assert.ok(calls.length > 0);
+    // The key is written through `security -i` on stdin, never in argv
+    // (readable in `ps` by every local user).
+    const writes = calls.filter((args) => args.includes('add-generic-password'));
+    assert.ok(writes.length > 0);
+    for (const args of writes) assert.equal(args[0], '-i');
     for (const args of calls) {
       const account = args[args.indexOf('-a') + 1];
       assert.notEqual(account, 'config-encryption-key');

@@ -439,8 +439,19 @@ export class JobRunner {
     private now: () => number = Date.now
   ) {}
 
+  /** The jobs, each with when it was last used from the audit log. */
   async list(): Promise<RunnerJobInfo[]> {
-    return (await this.host.load()).map(describeJob);
+    const defs = await this.host.load();
+    const runs = (await this.host.audit?.lastJobRuns()) ?? new Map();
+    return defs.map((def) => {
+      const run = runs.get(def.name);
+      return {
+        ...describeJob(def),
+        lastRunAt: run?.at ?? null,
+        lastExit: run?.exit ?? null,
+        lastRunBy: run?.by ?? null
+      };
+    });
   }
 
   /**

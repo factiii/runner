@@ -475,6 +475,29 @@ export function listConfiguredSlugs(): string[] {
   }
 }
 
+/** Every board folder with a session record (state/store/card), configured
+ *  or not. A Chat-only board has no settings file, so listConfiguredSlugs
+ *  misses it, but the daemon still has to reattach its sessions at startup:
+ *  else an outside AI sees none of them until someone opens the board. */
+export function listSessionSlugs(configDir = CONFIG_DIR): string[] {
+  try {
+    return fs
+      .readdirSync(configDir, { withFileTypes: true })
+      .filter((e) => e.isDirectory())
+      .map((e) => e.name)
+      .filter((slug) => {
+        try {
+          const dir = path.join(configDir, slug, 'state', 'store', 'card');
+          return fs.readdirSync(dir).some((f) => f.endsWith('.json'));
+        } catch {
+          return false;
+        }
+      });
+  } catch {
+    return [];
+  }
+}
+
 /** The board's own file as stored, for the move to root Git connections
  *  (gitConnections.ts), which must see a board's old fields, not resolved
  *  ones. */

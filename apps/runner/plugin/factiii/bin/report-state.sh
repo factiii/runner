@@ -58,10 +58,13 @@ if [ "$state" = started ]; then
   state=idle
 fi
 # Grok fires Notification `task_complete` as a turn ends (Claude never sends
-# it): that is a turn over, not a prompt waiting on the person.
+# it): that is a turn over, not a prompt waiting on the person. So is
+# `idle_prompt`, which Claude and Grok both fire about a minute after a turn
+# ended with nothing typed since.
 if [ "$state" = blocked ]; then
   case "$input" in
     *'"notification_type":"task_complete"'* | *'"notification_type": "task_complete"'*) state=idle ;;
+    *'"notification_type":"idle_prompt"'* | *'"notification_type": "idle_prompt"'*) state=idle ;;
   esac
 fi
 # The pane is the identity; the runner resolves it to a session. Keeping that

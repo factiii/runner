@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -5,6 +6,7 @@ import path from 'node:path';
 import { z } from 'zod';
 
 import { JobTargets } from '@shared/all/helpers/board-agent-core/job-targets';
+import { aiIdentity } from '@shared/all/helpers/board-agent-core/ops-identity';
 
 import { createOpsBoard, type OpsBoard } from './board';
 import { opsClone } from './opsClone';
@@ -66,6 +68,18 @@ export function readOpsConfig(opsHome: string): OpsConfig {
 /** Refuse a run dir someone else could have made or can write: owned by us,
  *  nothing for others, and the peer dir exactly 1730. Creates what is
  *  missing (Linux's RuntimeDirectory starts empty). */
+/** The AI account's uid when it exists (.specs/ai-account.md): a runner moved
+ *  there calls jobs too. A restart of this service picks up one made later. */
+function aiUid(): number[] {
+  const id = aiIdentity();
+  if (!id || process.platform !== 'darwin') return [];
+  try {
+    return [Number(execFileSync('id', ['-u', id.user], { encoding: 'utf-8', stdio: ['ignore', 'pipe', 'ignore'] }).trim())];
+  } catch {
+    return [];
+  }
+}
+
 export function assertRunDir(runDir: string, uid: number | undefined = process.getuid?.()): void {
   const { peerDir, tokensDir } = opsRunPaths(runDir);
   fs.mkdirSync(tokensDir, { recursive: true, mode: 0o750 });
@@ -159,7 +173,7 @@ export async function runOpsServe(opts: {
   const updater = macUpdater({ opsHome: opts.opsHome, runDir: opts.runDir, boards, log });
   const server = await startOpsServer({
     socketPath: run.socket,
-    peer: challengePeerCheck({ peerDir: run.peerDir, allowedUids: new Set(config.allowedUids) }),
+    peer: challengePeerCheck({ peerDir: run.peerDir, allowedUids: new Set([...config.allowedUids, ...aiUid()]) }),
     board: (slug) => boards.get(slug) ?? null,
     tokenFor: (slug) => tokens.get(slug) ?? null,
     addBoard,

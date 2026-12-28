@@ -107,3 +107,88 @@ export function opsTargetRefusal(
   }
   return null;
 }
+
+// The AI account (.specs/ai-account.md): the hidden macOS user every AI, the
+// runner and its sessions run as, beside the person's own. Factiii Dev gets
+// its own (`factiii-dev-ai`), as it has its own ops user; the real names
+// never change once a Mac has the user.
+
+export type AiIdentity = {
+  user: string;
+  /** Its own primary group, same name. Never `staff`. */
+  realName: string;
+  /** The runner's LaunchDaemon (UserName = user). */
+  label: string;
+  /** The store service's LaunchDaemon when ops is off (UserName = the
+   *  person); with ops on it is `<ops label>.store`, as the ops user. */
+  storeLabel: string;
+  /** The ops identity whose group (the ops and store sockets) it joins. */
+  ops: OpsIdentity;
+  /** Its runner dir's name in its home (`~/<runnerDirName>`). */
+  runnerDirName: string;
+  firstId: number;
+  lastId: number;
+};
+
+export const PROD_AI: AiIdentity = {
+  user: 'factiii-ai',
+  realName: 'Factiii AI',
+  label: 'com.factiii.ai.runner',
+  storeLabel: 'com.factiii.store',
+  ops: PROD_OPS,
+  runnerDirName: '.factiii-runner',
+  firstId: 416,
+  lastId: 430
+};
+
+export const DEV_AI: AiIdentity = {
+  user: 'factiii-dev-ai',
+  realName: 'Factiii Dev AI',
+  label: 'com.factiii.dev-ai.runner',
+  storeLabel: 'com.factiii.dev-store',
+  ops: DEV_OPS,
+  runnerDirName: '.factiii-runner-dev',
+  firstId: 401,
+  lastId: 415
+};
+
+/** The AI identity this process belongs to: by its own user name when it
+ *  runs as one, else by its ops identity (the person's runner). */
+export function aiIdentity(
+  env: NodeJS.ProcessEnv = process.env,
+  username: string = os.userInfo().username
+): AiIdentity | null {
+  if (username === DEV_AI.user) return DEV_AI;
+  if (username === PROD_AI.user) return PROD_AI;
+  const ops = opsIdentity(env, username);
+  if (ops === PROD_OPS) return PROD_AI;
+  return ops === DEV_OPS ? DEV_AI : null;
+}
+
+/** The AI account's home: a real one under /Users, so Xcode, simulators and
+ *  the CLIs find their usual folders. 0700. */
+export const aiHomeOf = (id: AiIdentity): string => `/Users/${id.user}`;
+
+/** Its run dir (`desktop.sock`, its peer dir): <ai>:<ops group> 0750, so the
+ *  person (in the ops group) reaches it and nobody else does. */
+export const aiRunDirOf = (id: AiIdentity): string => `/private/var/${id.user}-run`;
+
+/** The store service's LaunchDaemon label (.specs/ai-account.md "Store
+ *  service"): the ops user's when ops is on, else the person's own. */
+export const storeLabelOf = (id: AiIdentity, opsOn: boolean): string =>
+  opsOn ? `${id.ops.label}.store` : id.storeLabel;
+
+/** The runner dir inside the AI account. */
+export const aiRunnerDirOf = (id: AiIdentity): string => `${aiHomeOf(id)}/${id.runnerDirName}`;
+
+/** The gatekeeper's and shared folder's group (.specs/ai-account.md
+ *  "Gatekeeper"): the person and the AI account, nobody else. Dev's own. */
+export const shareGroupOf = (id: AiIdentity): string => id.user.replace(/-ai$/, '-share');
+
+/** The shared folder: the person writes, the AI account reads. */
+export const sharedFolderOf = (id: AiIdentity): string =>
+  `/Users/Shared/${id.realName.replace(/ AI$/, '')} Shared`;
+
+/** The gatekeeper's run dir (`gatekeeper.sock`, its token and peer dir):
+ *  <you>:<share group> 0750, made by the setup script. */
+export const gateRunDirOf = (id: AiIdentity): string => `/private/var/${id.user}-gate`;

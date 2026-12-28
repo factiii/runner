@@ -82,7 +82,7 @@ export const MACHINE_SERVERS: readonly MachineServer[] = [
   },
   {
     id: 'frps',
-    description: 'frp server for previews, *.factiii.org (and *.dev.factiii.com until every runner has moved) (7443 control, 8081 vhost, admin 127.0.0.1:7500)',
+    description: 'frp server for previews, *.factiii.org (7443 control, 8081 vhost, admin 127.0.0.1:7500)',
     program: ['{servers}/dev-tunnel/bin/frps', '-c', '{servers}/dev-tunnel/frps.toml'],
     run: { kind: 'keep-alive' },
     credentials: [],
@@ -92,7 +92,7 @@ export const MACHINE_SERVERS: readonly MachineServer[] = [
   {
     id: 'previews-tunnel',
     description:
-      'Cloudflare Tunnel "factiii-previews": frp.factiii.org -> frps 7443 (frpc over wss), *.factiii.org -> nginx 127.0.0.1:8082 -> frps 8081',
+      'Cloudflare Tunnel "factiii-previews": frp.factiii.org -> frps 7443 (frpc over websocket), *.factiii.org -> nginx 127.0.0.1:8082 -> frps 8081',
     program: [
       '/opt/homebrew/bin/cloudflared',
       'tunnel',
@@ -111,12 +111,12 @@ export const MACHINE_SERVERS: readonly MachineServer[] = [
     ],
     replaces: 'com.factiii.cloudflared-previews',
     notes:
-      'Routes live in Cloudflare (remotely managed tunnel), set with the CLOUDFLARE_FACTIII_ORG_TOKEN key. No home port: once every runner uses it, the router forwards nothing and cloudflare-ddns and cert-renew go.'
+      'Routes live in Cloudflare (remotely managed tunnel), set with the CLOUDFLARE_FACTIII_ORG_TOKEN key. No home port: the router forwards nothing (since 2026-12-25).'
   },
   {
     id: 'dev-previews-nginx',
     description:
-      'nginx in front of frps 8081: 127.0.0.1:8082 for the factiii.org tunnel (offline page, health), and *.dev.factiii.com 80/443 until every runner has moved',
+      'nginx in front of frps 8081: 127.0.0.1:8082 for the factiii.org tunnel (offline page, health)',
     program: [
       '/opt/homebrew/bin/nginx',
       '-c',
@@ -125,54 +125,10 @@ export const MACHINE_SERVERS: readonly MachineServer[] = [
       'daemon off;'
     ],
     run: { kind: 'keep-alive' },
-    credentials: [
-      {
-        name: 'letsencrypt/live/dev.factiii.com/privkey.pem',
-        what: 'the *.dev.factiii.com wildcard TLS key',
-        today: '~/factiii-dev-tunnel/letsencrypt'
-      }
-    ],
+    credentials: [],
     replaces: 'sh.brew.nginx (brew services)',
     notes:
       'Not a com.factiii agent today. Needs its own nginx.conf (pid, logs and temp dirs under the server dir) that includes dev-previews.conf.'
-  },
-  {
-    id: 'cloudflare-ddns',
-    description:
-      'Keeps dev.factiii.com and *.dev.factiii.com A records on the home IP (goes once every runner uses the factiii.org tunnel)',
-    program: ['/bin/sh', '{servers}/ddns/cloudflare-ddns.sh'],
-    run: { kind: 'interval', seconds: 300 },
-    credentials: [
-      {
-        name: 'CF_DNS_TOKEN',
-        what: 'Cloudflare API token, Zone:DNS:Edit on factiii.com',
-        today: '~/.config/factiii/cloudflare-ddns.env (with CF_ZONE_ID, CF_RECORDS)'
-      }
-    ],
-    replaces: 'com.factiii.cloudflare-ddns',
-    notes: 'The script reads $HOME/.config/factiii/cloudflare-ddns.env; HOME is the ops home.'
-  },
-  {
-    id: 'cert-renew',
-    description:
-      'Renews the *.dev.factiii.com wildcard (DNS-01) weekly and reloads nginx (goes with dev.factiii.com; Cloudflare holds factiii.org\'s certificate)',
-    program: ['/bin/bash', '{servers}/dev-tunnel/renew-cert.sh'],
-    run: { kind: 'calendar', weekday: 1, hour: 4, minute: 17 },
-    credentials: [
-      {
-        name: 'cloudflare-dns.ini',
-        what: 'Cloudflare API token for certbot dns-cloudflare',
-        today: '~/factiii-dev-tunnel/cloudflare-dns.ini'
-      },
-      {
-        name: 'letsencrypt/accounts',
-        what: "Let's Encrypt account key",
-        today: '~/factiii-dev-tunnel/letsencrypt'
-      }
-    ],
-    replaces: 'com.factiii.cert-renew',
-    notes:
-      'Today runs certbot with `docker run` in Colima `default`, the dev VM, which must not hold the token. Run certbot natively (pipx certbot certbot-dns-cloudflare) and reload with the same nginx -c.'
   },
   {
     id: 'analytics',

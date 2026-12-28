@@ -14,6 +14,7 @@ import {
   processLine
 } from '@shared/all/helpers/runnerHealthCopy';
 
+import { aiAccountChecks } from './aiAccount/network';
 import type { modelCheck } from './localAiModel';
 import { VAULT_ENGINE_PACKAGE, VAULT_ENGINE_VERSION } from './vault/engine';
 import {
@@ -255,6 +256,9 @@ export function buildChecks(host: DoctorHost): {
             tool(t.bin, t.title, t.purpose, t.manual)
           ),
           tool('ollama', 'Ollama', 'local AI', ollamaManualInstall(host.platform)),
+          // A runner without it refuses a YouTube transcript
+          // (RUNNER_NO_YT_DLP) and the server offers it for Trons instead.
+          tool('yt-dlp', 'yt-dlp', 'YouTube transcripts kept free on this machine'),
           {
             id: 'local-ai-model',
             title: 'Local AI model',
@@ -450,6 +454,8 @@ export function buildChecks(host: DoctorHost): {
       }
     );
   }
+  // Running as the AI account: its network wall and the person's Chrome.
+  checks.push(...aiAccountChecks(host));
 
   const platform = servicePlatform(host.platform);
   if (platform) {

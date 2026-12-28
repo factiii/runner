@@ -6,6 +6,7 @@
 // payload, so the JSON can arrive cut mid-string; every field is read with a
 // real parse first, then a lenient scan that tolerates the cut.
 
+import type { AgentProvider } from '../../domains/electron';
 import type { AgentState } from './agentState';
 
 /** Channel and key mirror agentState's, so one redis-cli subscriber reads both. */
@@ -234,10 +235,23 @@ export function hookSessionId(raw: string): string | undefined {
   return field(parseLenient(raw), raw, 'session_id');
 }
 
+/** Which CLI a hook fired in, which need not be the session's: any CLI can be
+ *  typed in a tab. Grok alone also sends its fields in camel case, Codex keeps
+ *  its transcripts as `rollout-….jsonl`, and the third is Claude. Undefined
+ *  when the payload names no transcript. */
+export function hookEngine(raw: string): AgentProvider | undefined {
+  if (/^\s*\{\s*"hookEventName"/.test(raw)) return 'grok';
+  const transcript = field(parseLenient(raw), raw, 'transcript_path');
+  if (!transcript) return undefined;
+  return /^rollout-/.test(baseName(transcript)) ? 'codex' : 'claude';
+}
+
 /** One agent in one tab of a session, as its hooks last reported it. */
 export type PaneAgent = {
   state?: AgentState;
   line?: string;
+  /** The CLI it is, once a hook of its own has said (hookEngine). */
+  engine?: AgentProvider;
   /** When it last reported, for picking the freshest line. */
   at: number;
   /** The tab's place in the strip, 1-based, for naming it when there are

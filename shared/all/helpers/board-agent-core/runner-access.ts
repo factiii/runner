@@ -230,6 +230,9 @@ export const OWNER_ONLY_ACTIONS: ReadonlySet<BoardAgentAction> =
     'localSessionOp',
     // The machine's sleep: runner-wide, so the owner's (daemon.ts).
     'keepAwakeSet',
+    // A Server tab setting of the machine (Tailscale up/down): runner-wide,
+    // so the owner's (daemon.ts). An id and a boolean; the relay may carry it.
+    'readinessSet',
     // The runner's own automatic update (Software > Update automatically):
     // runner-wide, so the owner's (daemon.ts). A switch and the last
     // outcome's version numbers; the relay may carry both.
@@ -452,7 +455,11 @@ export const STORE_ACTIONS: ReadonlySet<BoardAgentAction> =
     'vaultSnapshots',
     'vaultSnapshotSettings',
     'vaultSnapshotRun',
-    'vaultSnapshotRestore'
+    'vaultSnapshotRestore',
+    // Any of the above sealed between the device and the store service
+    // (.specs/ai-account.md "Store channel"): the runner in the AI account
+    // only carries it. Never on the relay, like what it carries.
+    'storeSealed'
   ]);
 
 /** The Vault mailbox of secure chat (.specs/secure-chat.md → Vault mailbox;

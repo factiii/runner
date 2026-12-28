@@ -1,5 +1,6 @@
 import { z } from 'zod';
 
+import { usdToTrons } from '../domains/products';
 import { isValidTimeZone, TIME_OF_DAY_REGEX } from '../helpers/routineSchedule';
 
 // Inputs for the `routines` router (.specs/routines.md), shared by the server,
@@ -12,6 +13,12 @@ export const ROUTINE_TITLE_MAX = 80;
 /** Routines one person may keep. Each enabled one is a session or an AI call
  *  every day, so a loop that creates them should hit a wall. */
 export const ROUTINES_PER_USER_MAX = 25;
+/** The Trons one run may spend when its owner set no per-run limit (for
+ *  Jon, 2026-12-27): ten cents of AI, so a run's price before it runs reads
+ *  "Up to 100,000 Trons", not the million its steps could reach. The server
+ *  raises it to one worst-case first step when that is more, so a run can
+ *  always start (helpers/routines.ts defaultRunCap). */
+export const ROUTINE_DEFAULT_RUN_TRONS = usdToTrons(0.1);
 
 export const routineEngineSchema = z.enum(['RUNNER', 'TRONS']);
 export type RoutineEngine = z.infer<typeof routineEngineSchema>;
@@ -59,6 +66,9 @@ const routineFields = {
    *  Absent (an older client): left as they are. */
   factiiiPost: z.boolean().optional(),
   boardWrite: z.boolean().optional(),
+  /** May make paid videos (generate_video) into the owner's drafts. Absent
+   *  (an older client): left as it is. */
+  generateMedia: z.boolean().optional(),
   /** Where a finished answer goes besides History: a post in this space, a
    *  card on this board. Absent: left as they are; null: nowhere. */
   resultSpaceSlug: z.string().min(1).max(128).nullable().optional(),
@@ -87,7 +97,8 @@ export const updateRoutineSchema = z
 export type UpdateRoutineInput = z.infer<typeof updateRoutineSchema>;
 
 /** Trons all of a person's routines may spend in one run, and in one UTC day
- *  together. Null: no limit but the balance. */
+ *  together. Null per run: the default (ROUTINE_DEFAULT_RUN_TRONS); null per
+ *  day: no limit but the balance. */
 export const routineSettingsSchema = z.object({
   maxTronsPerRun: tronCapSchema,
   maxTronsPerDay: tronCapSchema

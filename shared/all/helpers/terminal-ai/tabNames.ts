@@ -110,3 +110,36 @@ export const parseTerminalTabs = (
     (a, b) => (parseInt(a.id, 10) || 0) - (parseInt(b.id, 10) || 0)
   );
 };
+
+/**
+ * The tabs on these posts that run an older setup than `current` (the
+ * runner's terminal digest now): what the refresh prompt counts and a refresh
+ * restarts. A tab opened since the update was stamped with `current`, so it
+ * never counts; one with no stamp predates stamping and does.
+ */
+export const staleTerminalTabs = (
+  stdout: string,
+  postIds: string[],
+  current: string
+): { postId: string; tabId: string }[] => {
+  if (!current) return [];
+  return postIds.flatMap((postId) =>
+    parseTerminalTabs(
+      stdout,
+      `terminal-${postId.replace(/[^a-zA-Z0-9._-]/g, '_')}-`
+    )
+      .filter((row) => row.fp !== current)
+      .map((row) => ({ postId, tabId: row.id }))
+  );
+};
+
+/**
+ * Whether a client shows the refresh prompt. Any answer is recorded on the
+ * runner against the digest (`bareAckTerminalDigest`), so `acked` is the same
+ * for every browser, phone and desktop app: the prompt is answered once per
+ * update that changes terminals, not once per device.
+ */
+export const askTerminalRefresh = (health: {
+  acked: boolean;
+  staleTabs: unknown[];
+}): boolean => health.staleTabs.length > 0 && !health.acked;

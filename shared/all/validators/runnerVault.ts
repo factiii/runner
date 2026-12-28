@@ -504,3 +504,25 @@ export const vaultNoteDeleteSchema = z.object({ noteId: z.string().uuid() });
 export type RunnerCategorizePayload = z.infer<
   typeof vaultCategorizeStartSchema
 >;
+
+/** 32 bytes in base64: an X25519 public key or the store channel's ticket
+ *  key (.specs/ai-account.md "Store channel"). */
+const key32Schema = z.string().regex(/^[A-Za-z0-9+/]{43}=$/);
+
+/** Desktop's publish of the store service's keys, under the owner's login;
+ *  `publicKey: null` takes them away (the AI account turned off). */
+export const runnerStoreKeyPublishSchema = z
+  .object({
+    runnerId: z.number().int().positive(),
+    publicKey: key32Schema.nullable(),
+    ticketKey: key32Schema.optional()
+  })
+  .refine((v) => v.publicKey === null || v.ticketKey !== undefined, {
+    message: 'A store key is published with its ticket key.'
+  });
+
+/** A device's ask for a store channel ticket for its fresh key. */
+export const runnerStoreChannelSchema = z.object({
+  runnerId: z.number().int().positive(),
+  channelKey: key32Schema
+});

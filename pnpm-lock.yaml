@@ -15,6 +15,12 @@ overrides:
   '@remotion/renderer>ws': ^8.23.0
   app-builder-lib>tar: ^8.0.2
   app-builder-lib>unzipper: ^0.12.5
+  app-builder-lib>semver: ^7.8.6
+  electron-updater>semver: ^7.8.6
+  '@remotion/cli>semver': ^7.8.6
+  '@remotion/studio>semver': ^7.8.6
+  '@remotion/studio-server>semver': ^7.8.6
+  prisma>mysql2: ^3.25.0
 
 importers:
 
@@ -22,6 +28,9 @@ importers:
 
   apps/runner:
     dependencies:
+      '@noble/ciphers':
+        specifier: ^2.4.0
+        version: 2.4.0
       node-datachannel:
         specifier: ^0.12.0
         version: 0.12.0
@@ -70,6 +79,12 @@ importers:
 
   shared/all:
     dependencies:
+      '@noble/ciphers':
+        specifier: ^2.4.0
+        version: 2.4.0
+      '@noble/hashes':
+        specifier: ^2.2.0
+        version: 2.2.0
       zod:
         specifier: ^4.6.7
         version: 4.6.7
@@ -413,6 +428,14 @@ packages:
     engines: {node: '>=18'}
     cpu: [x64]
     os: [win32]
+
+  '@noble/ciphers@2.4.0':
+    resolution: {integrity: sha512-AnjFn0Jv92laAkvMrghlFZq4qQCIN/4DxFV/eooqtC2YTjB7kBeLMS2T9KJX4Dn+ZVXLOwK0lSgqDtx9gvxtiw==}
+    engines: {node: '>= 20.19.0'}
+
+  '@noble/hashes@2.2.0':
+    resolution: {integrity: sha512-IYqDGiTXab6FniAgnSdZwgWbomxpy9FtYvLKs7wCUs2a8RkITG+DFGO1DM9cr+E3/RgADRpFjrKVaJ1z6sjtEg==}
+    engines: {node: '>= 20.19.0'}
 
   '@socket.io/component-emitter@3.1.2':
     resolution: {integrity: sha512-9BCxFwvbGg/RsZK9tjXd8s4UcwR0MWeFQ1XEKIQVVvAGJyINdrqKMcTRyLoK8Rse1GjzLV9cwjWV1olXRWEXVA==}
@@ -1045,6 +1068,10 @@ snapshots:
 
   '@esbuild/win32-x64@0.28.1':
     optional: true
+
+  '@noble/ciphers@2.4.0': {}
+
+  '@noble/hashes@2.2.0': {}
 
   '@socket.io/component-emitter@3.1.2': {}
 

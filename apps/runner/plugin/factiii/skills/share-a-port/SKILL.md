@@ -50,9 +50,7 @@ Two more `.env` values matter once the app has logins, and both fail silently:
   authenticated call 401s while the UI looks signed in.
 - `COOKIE_DOMAIN=.factiii.org` — previews are `https://<name>.factiii.org`
   (2026-11-11). It is not under factiii.com, so a preview never receives a
-  visitor's real Factiii cookies. An older runner prints `*.dev.factiii.com`
-  links: use the same name on `factiii.org` instead (it reaches the same
-  tunnel). Every link and `COOKIE_DOMAIN` must be on one domain, or the sign-in
+  visitor's real Factiii cookies. Every link and `COOKIE_DOMAIN` must be on one domain, or the sign-in
   cookie is dropped as third-party and the app shows you signed out.
 - `NEXT_PUBLIC_COOKIE_PREFIX` — keep it different from production's.
   `.env.example` already ships a distinct value.

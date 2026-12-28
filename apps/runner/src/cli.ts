@@ -29,6 +29,9 @@ import { resetMailPrimary } from './mail/daemonMail';
 import { registerMigrateCommands } from './migrate';
 import { registerNukeCommand } from './nukeCli';
 import { registerOpsCommands } from './ops/cli';
+import { registerAiAccountCommands } from './aiAccount/cli';
+import { registerStoreCommands } from './store/cli';
+import { registerGatekeeperCommands } from './gatekeeper/cli';
 import { registerPartsCommands } from './partsCli';
 import { CONFIG_DIR, safeSlug, spaceDirPath } from './paths';
 import { promptPassword } from './promptPassword';
@@ -379,14 +382,15 @@ const service = program
 service
   .command('install')
   .description('Install the service for the current user, and start it')
-  .action(async () => {
+  .option('--replace', 'stop a runner started by hand and start the service in its place')
+  .action(async (cmdOpts: { replace?: boolean }) => {
     try {
       const spec = requireServiceSpec();
       if (!configExists()) {
         console.error('No config found. Run "factiii-runner setup" first.');
         process.exit(1);
       }
-      const outcome = await installThisService(spec);
+      const outcome = await installThisService(spec, cmdOpts.replace);
       for (const line of outcome.lines) console.log(line);
       if (!outcome.ok) process.exit(1);
       printAlwaysOnNotes(spec);
@@ -551,5 +555,8 @@ registerRemoteCommands(program);
 // The dev VM's owner controls (.specs/dev-vm.md).
 registerDevVmCommands(program);
 registerOpsCommands(program);
+registerAiAccountCommands(program);
+registerStoreCommands(program);
+registerGatekeeperCommands(program);
 
 program.parse(process.argv);

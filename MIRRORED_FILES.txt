@@ -11,6 +11,8 @@ apps/runner/embedder/onnx_backend.py
 apps/runner/embedder/overrides-onnx.txt
 apps/runner/embedder/requirements-onnx.txt
 apps/runner/embedder/serve.py
+apps/runner/native/calfree.m
+apps/runner/native/calfree.plist
 apps/runner/native/h264encoder.h
 apps/runner/native/jpegstream.m
 apps/runner/native/simhid.m
@@ -42,6 +44,16 @@ apps/runner/src/activity/history.ts
 apps/runner/src/activity/registry.ts
 apps/runner/src/agent-adapter.test.ts
 apps/runner/src/agent-adapter.ts
+apps/runner/src/aiAccount/aiAccount.test.ts
+apps/runner/src/aiAccount/cli.ts
+apps/runner/src/aiAccount/desktopSocket.ts
+apps/runner/src/aiAccount/migrate.test.ts
+apps/runner/src/aiAccount/migrate.ts
+apps/runner/src/aiAccount/network.test.ts
+apps/runner/src/aiAccount/network.ts
+apps/runner/src/aiAccount/serve.ts
+apps/runner/src/aiAccount/settings.ts
+apps/runner/src/aiAccount/setup.ts
 apps/runner/src/auth.ts
 apps/runner/src/authenticatorBackupStore.test.ts
 apps/runner/src/authenticatorBackupStore.ts
@@ -83,6 +95,12 @@ apps/runner/src/diskCaches.test.ts
 apps/runner/src/diskCaches.ts
 apps/runner/src/doctor.test.ts
 apps/runner/src/doctor.ts
+apps/runner/src/gatekeeper/calendar.ts
+apps/runner/src/gatekeeper/cli.ts
+apps/runner/src/gatekeeper/gatekeeper.test.ts
+apps/runner/src/gatekeeper/rules.ts
+apps/runner/src/gatekeeper/serve.ts
+apps/runner/src/gatekeeper/setup.ts
 apps/runner/src/gitConnections.test.ts
 apps/runner/src/gitConnections.ts
 apps/runner/src/healthHistory.test.ts
@@ -91,6 +109,7 @@ apps/runner/src/healthWatch.test.ts
 apps/runner/src/healthWatch.ts
 apps/runner/src/keepAwake.test.ts
 apps/runner/src/keepAwake.ts
+apps/runner/src/keychain.test.ts
 apps/runner/src/keychain.ts
 apps/runner/src/lidHold.test.ts
 apps/runner/src/lidHold.ts
@@ -136,6 +155,7 @@ apps/runner/src/ops/link.ts
 apps/runner/src/ops/ops.test.ts
 apps/runner/src/ops/opsClone.ts
 apps/runner/src/ops/peer.ts
+apps/runner/src/ops/prodDbRowLoss.test.ts
 apps/runner/src/ops/prodSsh.test.ts
 apps/runner/src/ops/protocol.ts
 apps/runner/src/ops/serve.ts
@@ -196,6 +216,7 @@ apps/runner/src/selfUpdate.test.ts
 apps/runner/src/selfUpdate.ts
 apps/runner/src/serverPeer.test.ts
 apps/runner/src/serverPeer.ts
+apps/runner/src/serverReadinessIo.test.ts
 apps/runner/src/serverReadinessIo.ts
 apps/runner/src/service.test.ts
 apps/runner/src/service.ts
@@ -204,6 +225,15 @@ apps/runner/src/sessionRelay.ts
 apps/runner/src/setup.ts
 apps/runner/src/statusPage.test.ts
 apps/runner/src/statusPage.ts
+apps/runner/src/store/agentTools.ts
+apps/runner/src/store/aiSide.ts
+apps/runner/src/store/channel.ts
+apps/runner/src/store/cli.ts
+apps/runner/src/store/client.ts
+apps/runner/src/store/protocol.ts
+apps/runner/src/store/serve.ts
+apps/runner/src/store/server.ts
+apps/runner/src/store/store.test.ts
 apps/runner/src/supervisor.ts
 apps/runner/src/test-fixtures/connection-storage-probe.ts
 apps/runner/src/test-fixtures/git-connections-probe.ts
@@ -345,6 +375,7 @@ shared/all/domains/vaultText.ts
 shared/all/domains/watchProgress.ts
 shared/all/helpers/board-agent-core/agent-homes.ts
 shared/all/helpers/board-agent-core/agent.ts
+shared/all/helpers/board-agent-core/ai-account.ts
 shared/all/helpers/board-agent-core/ansi.ts
 shared/all/helpers/board-agent-core/audit.ts
 shared/all/helpers/board-agent-core/board-mcp-relay.ts
@@ -420,6 +451,7 @@ shared/all/helpers/board-agent-core/skill-format.ts
 shared/all/helpers/board-agent-core/space-core.ts
 shared/all/helpers/board-agent-core/spacePaths.ts
 shared/all/helpers/board-agent-core/state.ts
+shared/all/helpers/board-agent-core/store-tools.ts
 shared/all/helpers/board-agent-core/tmux.ts
 shared/all/helpers/board-agent-core/toolchain.ts
 shared/all/helpers/board-agent-core/workName.ts
@@ -466,6 +498,7 @@ shared/all/helpers/secretScan.ts
 shared/all/helpers/serverReadiness.ts
 shared/all/helpers/similarSecretKey.ts
 shared/all/helpers/skillConnections.ts
+shared/all/helpers/storeChannel.ts
 shared/all/helpers/storeErrors.ts
 shared/all/helpers/storeMove.ts
 shared/all/helpers/terminal-ai/agentActivity.ts
@@ -511,6 +544,7 @@ shared/all/validators/engagementVault.ts
 shared/all/validators/mcpApprovals.ts
 shared/all/validators/mcpConnections.ts
 shared/all/validators/oakboxBackend.ts
+shared/all/validators/previewAccess.ts
 shared/all/validators/releaseNotice.ts
 shared/all/validators/reportSites.ts
 shared/all/validators/routines.ts

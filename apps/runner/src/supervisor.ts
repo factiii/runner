@@ -2,6 +2,7 @@ import { spawnSync } from 'node:child_process';
 
 import { readRunnerConfig } from './config';
 import { startDaemon } from './daemon';
+import { aiAccountRefusal } from './aiAccount/settings';
 import { bothOnRefusal } from './ops/settings';
 import { CONFIG_DIR } from './paths';
 import {
@@ -51,7 +52,7 @@ export async function runSupervised(workerArgs: string[]): Promise<never> {
 
   // Here, not in the worker: a worker that exits after a self-update reads as
   // a failed update and is rolled back.
-  const bothOn = bothOnRefusal(CONFIG_DIR);
+  const bothOn = bothOnRefusal(CONFIG_DIR) ?? aiAccountRefusal(CONFIG_DIR);
   if (bothOn) {
     console.error(bothOn);
     process.exit(1);

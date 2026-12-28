@@ -119,7 +119,7 @@ describe('the directory report', () => {
               cardId: null,
               worktree: '/w',
               engine: 'codex',
-              agents: [{ tab: 1, paneId: '%1', state: 'working', doing: 'Running the tests' }]
+              agents: [{ tab: 1, paneId: '%1', state: 'working', engine: 'grok', doing: 'Running the tests' }]
             }
           ]
         }) as unknown as HypervisorBoard
@@ -127,6 +127,8 @@ describe('the directory report', () => {
     const [row] = sessionsReport(codex, OFFERS, false).boards[0]!.sessions;
     assert.equal(row!.engine, 'codex');
     assert.equal(row!.doing, 'Running the tests');
+    // Whose line it is, which need not be the session's CLI.
+    assert.equal(row!.doingEngine, 'grok');
     // One agent: no agents to tell apart.
     assert.equal(row!.agents, undefined);
   });
@@ -147,7 +149,7 @@ describe('the directory report', () => {
               engine: 'grok',
               agents: [
                 { tab: 1, paneId: '%1', state: 'working', doing: 'Editing api.ts' },
-                { tab: 2, paneId: '%2', state: 'idle' }
+                { tab: 2, paneId: '%2', state: 'idle', engine: 'codex' }
               ]
             }
           ]
@@ -156,7 +158,7 @@ describe('the directory report', () => {
     const [row] = sessionsReport(two, OFFERS, false).boards[0]!.sessions;
     assert.deepEqual(row!.agents, [
       { tab: 1, state: 'working', doing: 'Editing api.ts' },
-      { tab: 2, state: 'idle' }
+      { tab: 2, state: 'idle', engine: 'codex' }
     ]);
   });
 

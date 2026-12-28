@@ -163,6 +163,10 @@ fi
 case "$NAME" in *[!a-zA-Z0-9-]*|"") echo "name must be [a-zA-Z0-9-]" >&2; exit 1 ;; esac
 # <name>-<tag>: the tag is a short hash of the task id (frpc.ts previewTag).
 # An env file written before the tag existed falls back to the whole task id.
+# A caller's FACTIII_FRP_TAG_PIN wins over the env file's tag, which is
+# whichever session wrote it last: scripts/preview.sh pins a worktree's tag so
+# its links stay the same across sessions.
+if [ -n "\${FACTIII_FRP_TAG_PIN:-}" ]; then FACTIII_FRP_TAG="$FACTIII_FRP_TAG_PIN"; fi
 if [ -n "$FACTIII_FRP_TAG" ]; then
   PROXY="\${NAME}-\${FACTIII_FRP_TAG}"
 else
@@ -197,12 +201,20 @@ if [ -z "$FRP_TOKEN" ]; then
   echo "factiii-expose: the runner gave no tunnel credential. This works inside a session the runner started, while the runner is up." >&2
   exit 1
 fi
+# frp's own TLS inside the WebSocket, trusting only frps's pinned
+# certificate (frpc.ts FRPS_CERT_PEM). An env file from an older runner names
+# no certificate and keeps its wss, whose only TLS is Cloudflare's.
+TLS_LINES=''
+if [ -n "\${FACTIII_FRP_CERT:-}" ]; then
+  TLS_LINES="transport.tls.enable = true
+transport.tls.trustedCaFile = '$FACTIII_FRP_CERT'"
+fi
 cat > "$TOML" <<EOF
 serverAddr = "\${FACTIII_FRP_SERVER}"
 serverPort = \${FACTIII_FRP_PORT}
 loginFailExit = false
 transport.protocol = "\${FACTIII_FRP_PROTOCOL:-tcp}"
-
+\${TLS_LINES}
 [metadatas]
 factiii_token = "{{ .Envs.FACTIII_FRP_TOKEN }}"
 
@@ -372,7 +384,7 @@ printf '%s' "$OWNER" > "$RUN/\${NAME}.owner"
 # https: Cloudflare terminates TLS for *.factiii.org (its free wildcard
 # certificate, one level deep) and "Always Use HTTPS" sends http:// there;
 # frps only speaks HTTP behind the tunnel. (Before 2026-11-11: the runner Mac's
-# nginx, with its own *.dev.factiii.com certificate.)
+# nginx, with its own certificate.)
 echo "https://\${DOMAIN}"
 `;
 }

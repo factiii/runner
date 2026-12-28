@@ -120,7 +120,14 @@ export const RUNNER_FEATURES = [
   /** `audit` on `runner:job-end` (the audit log's line count and last
    *  line's hash), and `checkLine` on `auditRead`, answered with `lineHash`
    *  and `clearedAt` (.specs/runner-secrets-gate.md "Audit log"). */
-  'auditHead'
+  'auditHead',
+  /** `readinessSet`: Server > Stays up by itself's on/off button for a
+   *  setting the Mac's own user may change (serverReadiness.ts
+   *  READINESS_TOGGLES). */
+  'readinessToggle',
+  /** `storeSealed`: store calls sealed between the device and the store
+   *  service in the person's account (.specs/ai-account.md "Store channel"). */
+  'storeChannel'
 ] as const;
 export type RunnerFeature = (typeof RUNNER_FEATURES)[number];
 
@@ -187,6 +194,7 @@ export const ACTION_FEATURE: Partial<Record<BoardAgentAction, RunnerFeature>> =
     vaultRename: 'vaultFolders',
     vaultAskChange: 'vaultChanges',
     vaultAudit: 'vaultChanges',
+    storeSealed: 'storeChannel',
     recordingCopy: 'recordingCopy',
     recordingCopyStatus: 'recordingCopy',
     recordingCompose: 'recordingCompose',
@@ -209,7 +217,8 @@ export const ACTION_FEATURE: Partial<Record<BoardAgentAction, RunnerFeature>> =
     scratchpadDeleteFolder: 'scratchpadFolders',
     scratchpadReview: 'scratchpadReviews',
     repoAdd: 'multiRepo',
-    repoRemove: 'multiRepo'
+    repoRemove: 'multiRepo',
+    readinessSet: 'readinessToggle'
   };
 
 /** One side's announcement, as read off the wire. */

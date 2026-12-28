@@ -19,10 +19,11 @@ export function isCardPostId(id: string): boolean {
   return UUID_RE.test(id);
 }
 
-/** The CLI a session's agent runs. A synthetic terminal (`bare-…`) opens a
- *  plain shell and its only agent is the chat's, which is always Claude
- *  (chatRun.ts), so the provider recorded on it (the board default, which
- *  older runners stored) says nothing about it. */
+/** The CLI a new session's agent runs before the runner says. A synthetic
+ *  terminal (`bare-…`) opens a plain shell and, unless it was started with a
+ *  CLI (start_session's `cli`), its chat runs Claude (chatRun.ts), whatever
+ *  the board default. Once the runner reports the session, the clients take
+ *  its provider as is. */
 export function sessionProvider(
   postId: string,
   provider: AgentProvider

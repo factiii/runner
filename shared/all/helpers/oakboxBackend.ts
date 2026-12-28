@@ -432,6 +432,11 @@ export const locationCopy = (location: DataLocation): LocationCopy =>
   DEFAULT_LOCATIONS.find((m) => m.location === location) ??
   DEFAULT_LOCATIONS[0]!;
 
+/** Factiii's Settings > AI over the default location: the one setting,
+ *  shown in both products (.specs/vault.md "Shared settings"). */
+export const DEFAULT_LOCATION_SHARED_NOTE =
+  'Where new things you keep go, such as a website audit. Shared with Oakbox: changing it here changes it there. The computer is chosen in Oakbox > Account > Backend.';
+
 /** What Account says over the steps to add one, when Runner mode has no
  *  runner to use (backend/AddRunner.tsx). */
 export const NO_RUNNER_NOTE =

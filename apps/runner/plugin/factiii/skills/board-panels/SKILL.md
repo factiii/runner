@@ -37,6 +37,24 @@ Streams and controls a tab of the Chrome you test web pages in.
 Never point it at the user's own Chrome profile. The panel finds a Chrome only
 on one of the board's session ports.
 
+In the AI account (`whoami` is `factiii-ai` or `factiii-dev-ai`), Google
+Chrome renders nothing, headless or not: nobody is logged in to that account.
+Use Playwright's `chrome-headless-shell` (`npx playwright install
+chromium-headless-shell`; Playwright's headless Chromium without a `channel`
+already is it) with the same two flags.
+
+## Driving the user's own Chrome (a laptop)
+
+When the user wants an agent (Claude in Chrome) to drive Chrome on their own
+computer, tell them to give it a profile of its own, never their everyday one:
+
+1. Chrome > Profiles > Add, named "Factiii Agent". Sign in to test or seed
+   accounts only, never their own mail, bank or password manager.
+2. Install Claude in Chrome in that profile only, and in its settings allow
+   only the sites the agent needs (the preview, the app under test).
+3. Never start Chrome with `--remote-debugging-port` on any profile of theirs:
+   every program and account on the computer can drive a Chrome that does.
+
 ## Screen Sharing
 
 A `vnc://` link to this Mac over Tailscale, which the user opens in macOS

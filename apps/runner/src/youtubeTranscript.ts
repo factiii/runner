@@ -49,10 +49,11 @@ const stamp = (ms: number): string => {
   return s >= 3600 ? `${Math.floor(s / 3600)}:${mmss.padStart(5, '0')}` : mmss;
 };
 
-/** yt-dlp's json3 captions as plain lines, `m:ss text`. */
+/** yt-dlp's json3 captions as plain lines, `m:ss text`: a caption's own
+ *  line breaks become spaces, so one caption is one line. */
 export function transcriptText(json3: Json3): string {
   return (json3.events ?? [])
-    .map((e) => ({ at: e.tStartMs ?? 0, text: (e.segs ?? []).map((seg) => seg.utf8 ?? '').join('').trim() }))
+    .map((e) => ({ at: e.tStartMs ?? 0, text: (e.segs ?? []).map((seg) => seg.utf8 ?? '').join('').replace(/\s+/g, ' ').trim() }))
     .filter((line) => line.text)
     .map((line) => `${stamp(line.at)} ${line.text}`)
     .join('\n');
@@ -81,7 +82,11 @@ export async function saveYoutubeTranscript(videoId: string, deps: YoutubeTransc
       '--write-subs',
       '--write-auto-subs',
       '--sub-langs',
-      'en.*',
+      // English as spoken (manual en/en-US/en-GB, auto en-orig), not `en.*`:
+      // that also matches YouTube's ~150 machine translations into English
+      // (`de-en`) and out of it (`en-de`), one request each, and YouTube
+      // answers 429 well before the end.
+      'en,en-orig,en-US,en-GB',
       '--sub-format',
       'json3',
       '--no-playlist',

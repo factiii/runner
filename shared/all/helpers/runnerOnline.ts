@@ -45,7 +45,9 @@ export function parseRunnerOnline(raw: string): RunnerOnline | null {
 }
 
 /** The daemon's side: one small file, replaced whole (a reader never sees
- *  half of it). Never throws: a runner that cannot write it still runs. */
+ *  half of it). Never throws: a runner that cannot write it still runs. A
+ *  daemon going offline leaves the file alone once another live daemon has
+ *  written it: after a restart the old one can disconnect last. */
 export function writeRunnerOnline(
   runnerDir: string,
   state: Omit<RunnerOnline, 'at'>,
@@ -54,6 +56,10 @@ export function writeRunnerOnline(
   const file = path.join(runnerDir, RUNNER_ONLINE_FILE);
   const tmp = `${file}.${process.pid}.tmp`;
   try {
+    if (!state.online && fs.existsSync(file)) {
+      const last = parseRunnerOnline(fs.readFileSync(file, 'utf-8'));
+      if (last && last.pid !== state.pid && pidAlive(last.pid)) return;
+    }
     fs.writeFileSync(
       tmp,
       `${JSON.stringify({ ...state, at: now.toISOString() })}\n`,

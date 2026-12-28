@@ -53,12 +53,18 @@ const relaySessionSchema = z.object({
   engine: aiCliSchema.optional(),
   /** What its agent last said it was doing, one line. */
   doing: z.string().max(200).optional(),
+  /** The CLI of the agent `doing` came from: any CLI can be typed in a tab.
+   *  Absent from older runners, and until its hooks have said. */
+  doingEngine: aiCliSchema.optional(),
   /** Its agents, when more than one is open in its tabs. */
   agents: z
     .array(
       z.object({
         tab: z.number().int().min(1).max(MAX_TABS),
         state: z.enum(['working', 'idle', 'needs you', 'unreported']),
+        /** The CLI in this tab. Absent from older runners, and until its
+         *  hooks have said: then the session's. */
+        engine: aiCliSchema.optional(),
         doing: z.string().max(200).optional()
       })
     )
@@ -187,6 +193,9 @@ export const sessionOpSchema = z.discriminatedUnion('op', [
     op: z.literal('read'),
     session: sessionId,
     limit: z.number().int().min(1).max(100),
+    /** The agent in this tab only. An older runner drops it and reads the
+     *  session's own conversation: its answer then has no `tab`. */
+    tab: z.number().int().min(1).max(MAX_TABS).optional(),
     ...opBase
   }),
   z.object({

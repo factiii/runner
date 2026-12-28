@@ -125,10 +125,15 @@ export function sessionFilesConfig(
 }
 
 /** The first thing one of its agents said it was doing, cut to the
- *  directory's line. */
-const doingOf = (s: HypervisorSession): { doing?: string } => {
-  const doing = s.agents?.find((a) => a.doing)?.doing;
-  return doing ? { doing: doing.slice(0, 200) } : {};
+ *  directory's line, and that agent's CLI. */
+const doingOf = (s: HypervisorSession) => {
+  const agent = s.agents?.find((a) => a.doing);
+  return agent?.doing
+    ? {
+        doing: agent.doing.slice(0, 200),
+        ...(agent.engine ? { doingEngine: agent.engine } : {})
+      }
+    : {};
 };
 
 /** Its agents when more than one is open in its tabs, as list_sessions
@@ -139,6 +144,7 @@ const agentsOf = (s: HypervisorSession) =>
         agents: s.agents!.slice(0, 20).map((a) => ({
           tab: a.tab,
           state: a.state,
+          ...(a.engine ? { engine: a.engine } : {}),
           ...(a.doing ? { doing: a.doing.slice(0, 200) } : {})
         }))
       }

@@ -52,7 +52,7 @@ import {
 import { codexInterrupt } from '../terminal-ai/codexPane';
 import { tmuxName } from '../terminal-ai/terminal';
 import { TerminalModeEngine } from '../terminal-ai/terminal-mode';
-import { signOut, spawnAgent } from './agent';
+import { assertAgentSignedIn, signOut, spawnAgent } from './agent';
 import {
   boardTerminalKey,
   isCardPostId,
@@ -2885,10 +2885,19 @@ export class BoardAgentEngine {
   }
 
   /** What a new terminal on this board starts, for the tab of a session
-   *  opened on the Terminal (TerminalManager `bootDefault`). */
-  terminalDefault(): Pick<CardAIConfig, 'terminalDefault' | 'terminalCommand'> {
+   *  opened on the Terminal (TerminalManager `bootDefault`). A session
+   *  started with Codex or Grok (start_session's `cli`) opens its own CLI,
+   *  whatever the board's default; a bare session records Claude otherwise
+   *  (cardProvider), so Claude still means the default. */
+  terminalDefault(
+    postId: string
+  ): Pick<CardAIConfig, 'terminalDefault' | 'terminalCommand'> {
     const { terminalDefault, terminalCommand } = this.core.readConfig();
-    return { terminalDefault, terminalCommand };
+    const own = this.terminal.get(postId)?.provider;
+    return {
+      terminalDefault: own && own !== 'claude' ? own : terminalDefault,
+      terminalCommand
+    };
   }
 
   /** A device-code sign-in is blocked on the user until the code expires, so
@@ -3448,8 +3457,9 @@ export class BoardAgentEngine {
 
   // ── Cross-mode coordinators ──
 
-  /** The CLI a session started with `payload` runs: per job, defaulting to
-   *  the space config. A synthetic terminal has no agent but the chat's
+  /** The CLI a session started with `payload` runs: the one asked for (a
+   *  start_session's `cli`, which its chat then runs), else the space
+   *  config's. A synthetic terminal started without one runs the chat's
    *  Claude, whatever the default. */
   private cardProvider(
     payload: Pick<
@@ -3457,9 +3467,12 @@ export class BoardAgentEngine {
       'postId' | 'provider'
     >
   ): AgentProvider {
-    return sessionProvider(
-      String(payload.postId),
-      payload.provider ?? resolveProvider(this.core.readConfig().provider)
+    return (
+      payload.provider ??
+      sessionProvider(
+        String(payload.postId),
+        resolveProvider(this.core.readConfig().provider)
+      )
     );
   }
 
@@ -3926,6 +3939,7 @@ export class BoardAgentEngine {
           tab: a.tab,
           paneId: a.paneId,
           state: AGENT_STATE_WORDS[a.state ?? 'unreported'],
+          ...(a.engine ? { engine: a.engine } : {}),
           doing: a.line
         })),
         startedBy: s.startedBy,
@@ -3979,6 +3993,11 @@ export class BoardAgentEngine {
         return postId;
       },
       message: async (id, text, opts) => {
+        // A CLI that is not signed in fails the turn at once and the text
+        // shows nowhere: refused, naming the CLI, rather than `delivered`. A
+        // message to one tab's agent goes by that agent's own state.
+        const target = opts?.paneId ? null : this.getCardTarget(id);
+        if (target) await assertAgentSignedIn(this.chatRuns.cli(id).id, target);
         const entry = await this.sessionInbox.add(id, text, opts);
         if (entry.approvalFrom) this.emitHeldMessages(id);
         return {
@@ -4004,8 +4023,8 @@ export class BoardAgentEngine {
             })
           ).events;
         }
-        // One tab's agent, in the session's CLI. Claude records which pane
-        // it runs in; Codex and Grok say their conversation in the hooks
+        // One tab's agent, in its own CLI (else the session's, until its hooks
+        // have said which it is). Claude records which pane it runs in; Codex and Grok say their conversation in the hooks
         // they fire from it (chatCli.ts hookedPane).
         const target = this.getCardTarget(id);
         if (!target) return [];
@@ -4017,7 +4036,10 @@ export class BoardAgentEngine {
             '',
             0,
             undefined,
-            chatCli(this.terminal.get(id)?.provider),
+            chatCli(
+              this.terminal.agents(id).find((a) => a.paneId === paneId)
+                ?.engine ?? this.terminal.get(id)?.provider
+            ),
             paneId
           )
         ).events;

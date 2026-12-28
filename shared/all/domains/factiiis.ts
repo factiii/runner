@@ -260,6 +260,16 @@ export const factiiiOwnerLabel = (factiii: {
   return factiii.owner?.username ? `Owned by @${factiii.owner.username}` : null;
 };
 
+/** Who made it, for its header, when that is not its owner (an approved
+ *  factiii is owned by factiii-bot): "Added by @<maker>"; null otherwise. */
+export const factiiiAddedByLabel = (factiii: {
+  owner: { id: number } | null;
+  addedBy?: { id: number; username: string | null } | null;
+}) =>
+  factiii.addedBy?.username && factiii.addedBy.id !== factiii.owner?.id
+    ? `Added by @${factiii.addedBy.username}`
+    : null;
+
 export enum FactiiiStatus {
   PENDING = 'PENDING',
   APPROVED = 'APPROVED',

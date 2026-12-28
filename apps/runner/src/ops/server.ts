@@ -504,7 +504,10 @@ async function handle(
           keys: [...j.keys],
           files: [...j.files],
           params: { ...j.params },
-          dangerous: j.dangerous === true
+          dangerous: j.dangerous === true,
+          lastRunAt: j.lastRunAt ?? null,
+          lastExit: j.lastExit ?? null,
+          lastRunBy: j.lastRunBy ?? null
         }))
       };
     case 'job-call': {

@@ -141,6 +141,10 @@ model Post {
   // Made by the author's AI (a runner token), not by them in person. The
   // author is still the user (.specs/ai-actions.md).
   byAi                 Boolean            @default(false)
+  // Why the AI's own check of a video it made flagged it (helpers/videoAudit.ts,
+  // .specs/ai-tools.md → Phase 2). Null: passed or never checked. A flag never
+  // stops the draft; the person decides (Drafts shows it, web and phone).
+  aiFlag               String?
   // Row 1 of contentRows only, so a list read stays one table and a feed never
   // ships more than one row. clients/prisma.ts splits every write.
   content              String

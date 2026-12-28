@@ -301,7 +301,7 @@ describe('the daemon host', () => {
     const { activity, alpha } = host();
     alpha.sessions.set('p1', { postId: 'p1', taskTitle: 'Fix it', provider: 'claude', phase: 'bare-active', agentState: 'working', startedAt: 10 });
     alpha.sessions.set('p2', { postId: 'p2', taskTitle: 'Card run', chatCli: 'codex', phase: 'implement', startedAt: 20 });
-    const view = (await activity.handle('runnerActivity', undefined, owner)) as RunnerActivityView;
+    const view = (await activity.handle('runnerActivity', undefined, owner, 'webrtc')) as RunnerActivityView;
     assert.deepEqual(
       view.running.map((j) => [j.type, j.title, j.engine, j.boardName, j.startedBy?.name, j.session?.postId]),
       // The terminal's job is its turn, started now: newest first.
@@ -355,8 +355,8 @@ describe('the daemon host', () => {
   it('stops a session from Activity and tells its starter; it is not taken up again', async () => {
     const { activity, alpha, told } = host();
     alpha.sessions.set('p2', { postId: 'p2', taskTitle: 'Card run', phase: 'bare-active', agentState: 'working' });
-    const [job] = ((await activity.handle('runnerActivity', undefined, owner)) as RunnerActivityView).running;
-    const result = await activity.handle('runnerJobStop', { id: job!.id }, owner);
+    const [job] = ((await activity.handle('runnerActivity', undefined, owner, 'webrtc')) as RunnerActivityView).running;
+    const result = await activity.handle('runnerJobStop', { id: job!.id }, owner, 'webrtc');
     assert.deepEqual(result, { stopped: true });
     assert.deepEqual(alpha.stopped, ['p2']);
     assert.equal(told[0]!.startedBy?.name, 'Ann');
@@ -370,7 +370,7 @@ describe('the daemon host', () => {
     const grants: RunnerGrants = { alpha: { '5': 'jobs' }, beta: { '6': 'shell' } };
     const { activity, alpha } = host(grants);
     alpha.sessions.set('p1', { postId: 'p1', taskTitle: 'Fix it', phase: 'bare-active', agentState: 'working' });
-    const [job] = ((await activity.handle('runnerActivity', undefined, owner)) as RunnerActivityView).running;
+    const [job] = ((await activity.handle('runnerActivity', undefined, owner, 'webrtc')) as RunnerActivityView).running;
     const limited = member('5', ['alpha']);
     for (const [action, payload] of [
       ['runnerActivity', undefined],
@@ -378,17 +378,17 @@ describe('the daemon host', () => {
       ['runnerJobLog', { id: job!.id }],
       ['runnerJobStop', { id: job!.id }]
     ] as const) {
-      await assert.rejects(activity.handle(action, payload, limited), { message: ACTIVITY_REFUSAL });
+      await assert.rejects(activity.handle(action, payload, limited, 'webrtc'), { message: ACTIVITY_REFUSAL });
     }
     // Full access on beta: Activity opens, but alpha's job is not theirs.
     const other = member('6', ['beta']);
-    const view = (await activity.handle('runnerActivity', undefined, other)) as RunnerActivityView;
+    const view = (await activity.handle('runnerActivity', undefined, other, 'webrtc')) as RunnerActivityView;
     assert.deepEqual(view.running, []);
     assert.equal(view.owner, false);
-    await assert.rejects(activity.handle('runnerJobStop', { id: job!.id }, other), { message: NO_SUCH_JOB });
-    await assert.rejects(activity.handle('runnerJobLog', { id: job!.id }, other), { message: NO_SUCH_JOB });
+    await assert.rejects(activity.handle('runnerJobStop', { id: job!.id }, other, 'webrtc'), { message: NO_SUCH_JOB });
+    await assert.rejects(activity.handle('runnerJobLog', { id: job!.id }, other, 'webrtc'), { message: NO_SUCH_JOB });
     await assert.rejects(
-      activity.handle('runnerActivitySettings', { retentionDays: 3 }, other),
+      activity.handle('runnerActivitySettings', { retentionDays: 3 }, other, 'webrtc'),
       { message: ACTIVITY_SETTINGS_REFUSAL }
     );
     assert.equal(activity.registry.running().length, 1);
@@ -402,34 +402,52 @@ describe('the daemon host', () => {
     alpha.sessions.set('p1', { postId: 'p1', phase: 'bare-active', agentState: 'working' });
     activity.syncSessions();
     const coding = activity.registry.running().find((j) => j.type === 'coding')!;
-    const read = (id: string) => activity.handle('runnerJobLog', { id }, owner) as Promise<RunnerJobLog>;
+    const read = (id: string) => activity.handle('runnerJobLog', { id }, owner, 'webrtc') as Promise<RunnerJobLog>;
     assert.equal((await read(ask.id)).text, 'Question: why?');
     assert.match((await read(research.id)).note ?? '', /Vault job keeps no log/);
     assert.match((await read(coding.id)).note ?? '', /open its terminal/);
   });
 
+  it('leaves every Vault job out over the relay, and lists it on the direct link', async () => {
+    const { activity } = host();
+    const vault = activity.start({ type: 'research', title: 'Ask the Vault' });
+    activity.start({ type: 'tagging', title: 'Categorize' }).end('done');
+    const plain = activity.start({ type: 'ai-request', title: 'Title' });
+    const seen = async (transport: 'socket' | 'webrtc') => {
+      const view = (await activity.handle('runnerActivity', undefined, owner, transport)) as RunnerActivityView;
+      const page = (await activity.handle('runnerJobHistory', {}, owner, transport)) as RunnerJobHistoryPage;
+      return [view.running.map((j) => j.id).sort(), view.recent.length, page.jobs.length];
+    };
+    assert.deepEqual(await seen('socket'), [[plain.id], 0, 0]);
+    assert.deepEqual(await seen('webrtc'), [[plain.id, vault.id].sort(), 1, 1]);
+    // Nor can the relay stop one by its id.
+    await assert.rejects(activity.handle('runnerJobStop', { id: vault.id }, owner, 'socket'), {
+      message: NO_SUCH_JOB
+    });
+  });
+
   it('lets the owner set the days and finds History', async () => {
     const { activity } = host();
     activity.start({ type: 'ai-request', title: 'Title for a recording' }).end('done');
-    const page = (await activity.handle('runnerJobHistory', { query: 'recording' }, owner)) as RunnerJobHistoryPage;
+    const page = (await activity.handle('runnerJobHistory', { query: 'recording' }, owner, 'webrtc')) as RunnerJobHistoryPage;
     assert.equal(page.jobs.length, 1);
-    const view = (await activity.handle('runnerActivitySettings', { retentionDays: 3 }, owner)) as RunnerActivityView;
+    const view = (await activity.handle('runnerActivitySettings', { retentionDays: 3 }, owner, 'webrtc')) as RunnerActivityView;
     assert.equal(view.retentionDays, 3);
   });
 
   it('keeps "Allow sessions to be started from other runners" off until the owner turns it on', async () => {
     const { activity } = host({ beta: { '6': 'shell' } });
-    const before = (await activity.handle('runnerActivity', undefined, owner)) as RunnerActivityView;
+    const before = (await activity.handle('runnerActivity', undefined, owner, 'webrtc')) as RunnerActivityView;
     assert.equal(before.allowRemoteStarts, false);
     assert.equal(activity.allowRemoteStarts(), false);
-    const on = (await activity.handle('runnerActivitySettings', { allowRemoteStarts: true }, owner)) as RunnerActivityView;
+    const on = (await activity.handle('runnerActivitySettings', { allowRemoteStarts: true }, owner, 'webrtc')) as RunnerActivityView;
     assert.equal(on.allowRemoteStarts, true);
     // The days are kept beside it.
-    await activity.handle('runnerActivitySettings', { retentionDays: 9 }, owner);
+    await activity.handle('runnerActivitySettings', { retentionDays: 9 }, owner, 'webrtc');
     assert.equal(activity.allowRemoteStarts(), true);
     const member6 = member('6', ['beta']);
     await assert.rejects(
-      activity.handle('runnerActivitySettings', { allowRemoteStarts: false }, member6),
+      activity.handle('runnerActivitySettings', { allowRemoteStarts: false }, member6, 'webrtc'),
       { message: ACTIVITY_SETTINGS_REFUSAL }
     );
   });

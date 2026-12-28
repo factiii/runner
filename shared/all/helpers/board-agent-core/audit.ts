@@ -163,6 +163,31 @@ export class AuditLog {
     };
   }
 
+  /** Each job's newest `job` or `job-end` line: when it was last called, by
+   *  whom, and the exit code when that line is its end. The jobs list shows
+   *  it as "last used". Only the current file: a clear starts it over. */
+  async lastJobRuns(): Promise<
+    Map<string, { at: string; exit: number | null; by: string }>
+  > {
+    await this.tail;
+    const lines = await this.lines();
+    const runs = new Map<
+      string,
+      { at: string; exit: number | null; by: string }
+    >();
+    for (let i = lines.length - 1; i >= 0; i -= 1) {
+      const entry = parseLine(lines[i]);
+      if (!entry?.job || runs.has(entry.job)) continue;
+      if (entry.action !== 'job' && entry.action !== 'job-end') continue;
+      runs.set(entry.job, {
+        at: entry.ts,
+        exit: entry.action === 'job-end' ? entry.exitCode : null,
+        by: entry.actor.name
+      });
+    }
+    return runs;
+  }
+
   /** Newest first, filtered. `chainIntact` covers the WHOLE file, not only the
    *  page returned: a break outside the page is still a break. With
    *  `checkLine`, `lineHash` is the sha256 of that line (null when the file is

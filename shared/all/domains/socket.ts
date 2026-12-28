@@ -30,6 +30,7 @@ import type {
   RunnerJobState,
   RunnerJobTargetWait
 } from './electron';
+import type { AiRunTalk } from './aiRuns';
 import type { IcePair } from './iceLink';
 import type { JobStatus } from './jobs';
 import type { Post } from './posts';
@@ -457,6 +458,14 @@ export interface ServerToClientEvents {
   // approval, or one was answered, or a window ended (server
   // helpers/mcpApprovals.ts). Contentless: refetch mcpApprovals.pending.
   mcpApprovalsChanged: () => void;
+  // One of this person's server AI jobs started or ended, or a paid AI call
+  // was recorded (server helpers/aiRuns.ts). Contentless: refetch
+  // aiRuns.recent.
+  'ai-run': () => void;
+  // One AI job called another (a session message, read or start, across
+  // runners or from an outside assistant): the AI sidebar draws a dot
+  // between the two rows. Ids and the tool only (domains/aiRuns.ts).
+  'ai-run-talk': (talk: AiRunTalk) => void;
   verificationSessionChanged: () => void;
   verificationQueueChanged: () => void;
   // One server job's row, when a run starts or ends or it is paused

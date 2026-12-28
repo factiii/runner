@@ -193,7 +193,7 @@ const TART_SCRIPT = {
 // Extras the owner adds one at a time from the Environment list: a board runs
 // without them. Redis carries live agent status in terminals (agentState.ts);
 // OrbStack runs containers, for a repo whose dev stack is a compose file;
-// ffmpeg serves a preview's video work.
+// ffmpeg serves a preview's video work; yt-dlp fetches YouTube transcripts.
 // Tailscale, the way in when Factiii is down, is only looked for: installing
 // it needs root and a tailnet sign-in, which belong to Factiii Desktop, not to
 // an npm package (npm pulled 0.28.0 and 0.33.0 as malware; see CHANGELOG).
@@ -226,7 +226,12 @@ const EXTRA_TOOLS: Tool[] = [
       dnf: 'ffmpeg-free',
       pacman: 'ffmpeg'
     }
-  }
+  },
+  // yt-dlp for free YouTube transcripts kept on the runner (apps/runner
+  // youtubeTranscript.ts, which looks in Homebrew's bin and ~/.local/bin
+  // past the PATH). Every manager packages it as yt-dlp; a distro's copy
+  // can lag YouTube's changes, Homebrew's keeps up.
+  { bin: 'yt-dlp' }
 ];
 
 // Not harness dependencies: a space initializes without them, and the secrets

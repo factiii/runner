@@ -9,14 +9,35 @@ import { frpcExposeScript, frpcUnexposeScript } from './scripts';
 
 // frps on the runner Mac, reached through the Cloudflare Tunnel
 // "factiii-previews" (card 60e0d5d8, docs/server/frp-auth.md): the control
-// connection is a WebSocket over TLS to frp.factiii.org:443, which Cloudflare
-// terminates and cloudflared hands to frps's bind port, so the home router
-// forwards no port. Previews are https://<name>.factiii.org: not under
-// factiii.com, so a preview never receives a visitor's Factiii sign-in
-// cookie. (Before: raw TCP to dev.factiii.com:7443 and *.dev.factiii.com.)
+// connection is a WebSocket to frp.factiii.org, which cloudflared hands to
+// frps's bind port, so the home router forwards no port. Since 2026-12-25 the
+// TLS is frp's own, inside the WebSocket, verified against FRPS_CERT_PEM, so
+// Cloudflare carries only ciphertext (docs/server/frp-auth.md "Inner TLS").
+// frpc's `wss` cannot do that: its one TLS layer is the WebSocket's, which
+// Cloudflare ends. So the WebSocket itself is plain, on port 80 (before: wss
+// on 443). Previews are https://<name>.factiii.org: not under factiii.com, so
+// a preview never receives a visitor's Factiii sign-in cookie. (Before that:
+// raw TCP to a forwarded home port, closed 2026-12-25.)
 const FRP_SERVER_ADDR = 'frp.factiii.org';
-const FRP_SERVER_PORT = 443;
-const FRP_PROTOCOL = 'wss';
+const FRP_SERVER_PORT = 80;
+const FRP_PROTOCOL = 'websocket';
+/** frps's self-signed certificate (~/factiii-dev-tunnel/tls/frps.crt on the
+ *  runner Mac, valid to 2046), the only one frpc's inner TLS accepts. Public;
+ *  a new one means a runner release before frps switches to it. */
+export const FRPS_CERT_PEM = [
+  '-----BEGIN CERTIFICATE-----',
+  'MIIBgzCCASqgAwIBAgIUCwf9hfJyWatdNNywXJFIbMtQbSkwCgYIKoZIzj0EAwIw',
+  'GjEYMBYGA1UEAwwPZnJwLmZhY3RpaWkub3JnMB4XDTI2MTIyNTIwNDU1NFoXDTQ2',
+  'MTIyMDIwNDU1NFowGjEYMBYGA1UEAwwPZnJwLmZhY3RpaWkub3JnMFkwEwYHKoZI',
+  'zj0CAQYIKoZIzj0DAQcDQgAE0y+c4R9k8GmR95A4ihs8jqfht+92NDBpWUabI+VO',
+  'J4l0pI/gUg5/zBSwIHFf5ngI07WwqxYU8rwC2+qsIQLuU6NOMEwwHQYDVR0OBBYE',
+  'FJvVmdF+7RJuUJrCzM1z/19Lx5ypMA8GA1UdEwEB/wQFMAMBAf8wGgYDVR0RBBMw',
+  'EYIPZnJwLmZhY3RpaWkub3JnMAoGCCqGSM49BAMCA0cAMEQCIAdfANO3xAmBPNyb',
+  'CJEtm4xUrRvoSx8jKJ6HMGg++zC6AiAQhmHgsmJiNqS1oV6vd3hya14FylgQKnzn',
+  'Gmul9CbkpQ==',
+  '-----END CERTIFICATE-----',
+  ''
+].join('\n');
 const FRP_DOMAIN_SUFFIX = 'factiii.org';
 /** Hex characters of the task id's hash in a preview's host. The frps is
  *  shared by every runner, so the tag keeps two `app` tunnels apart; 6 hex is
@@ -39,6 +60,7 @@ function frpcPaths(target: ExecTarget) {
     expose: `${bin}/factiii-expose`,
     unexpose: `${bin}/factiii-unexpose`,
     envFile: `${root}/.factiii-frp-env`,
+    certFile: `${root}/.factiii-frps.crt`,
     runDir: `${root}/.frpc`
   };
 }
@@ -113,13 +135,15 @@ export const EXPOSE_SKILL_MD = [
 /** The env file's lines. No credential: frps wants the runner's access
  *  token, and `factiii-expose` asks the runner for it when it opens a tunnel
  *  (scripts.ts). Writing this file also removes the token an earlier runner
- *  version put in it. */
-export function frpcEnvLines(taskId: string): string[] {
+ *  version put in it. `certFile` is where FRPS_CERT_PEM is written: frpc's
+ *  inner TLS trusts only it. */
+export function frpcEnvLines(taskId: string, certFile: string): string[] {
   return [
     `FACTIII_FRP_SERVER=${FRP_SERVER_ADDR}`,
     `FACTIII_FRP_PORT=${FRP_SERVER_PORT}`,
     `FACTIII_FRP_PROTOCOL=${FRP_PROTOCOL}`,
     `FACTIII_FRP_DOMAIN=${FRP_DOMAIN_SUFFIX}`,
+    `FACTIII_FRP_CERT=${certFile}`,
     `FACTIII_TASK_ID=${taskId}`,
     `FACTIII_FRP_TAG=${previewTag(taskId)}`
   ];
@@ -139,7 +163,7 @@ export async function installFrpcHarness(params: {
   // opened (scripts.ts frpcDownload), so a session that never shares a port
   // never has it.
 
-  const envLines = frpcEnvLines(taskId);
+  const envLines = frpcEnvLines(taskId, p.certFile);
 
   const scriptPaths = {
     envFile: p.envFile,
@@ -151,6 +175,7 @@ export async function installFrpcHarness(params: {
   await target.writeFile(p.expose, frpcExposeScript(scriptPaths));
   await target.writeFile(p.unexpose, frpcUnexposeScript(scriptPaths));
   await target.sh(`chmod +x '${p.expose}' '${p.unexpose}'`);
+  await target.writeFile(p.certFile, FRPS_CERT_PEM);
   await target.writeFile(p.envFile, envLines.join('\n') + '\n');
 
   // The plugin ships the skill now (see EXPOSE_SKILL_MD), so the copy older

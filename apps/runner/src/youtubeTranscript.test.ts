@@ -21,14 +21,14 @@ const fakeYtDlp = (files: Record<string, unknown>) => {
 
 const json3 = {
   events: [
-    { tStartMs: 0, segs: [{ utf8: 'hello ' }, { utf8: 'world' }] },
+    { tStartMs: 0, segs: [{ utf8: 'hello\n' }, { utf8: 'world' }] },
     { tStartMs: 65_000, segs: [{ utf8: '\n' }] },
     { tStartMs: 3_725_000, segs: [{ utf8: 'late' }] }
   ]
 };
 
 describe('YouTube transcript on the runner', () => {
-  it('formats json3 as timestamped lines', () => {
+  it('formats json3 as timestamped lines, one per caption', () => {
     assert.equal(transcriptText(json3), '0:00 hello world\n1:02:05 late');
   });
 
@@ -46,6 +46,8 @@ describe('YouTube transcript on the runner', () => {
     assert.equal(fs.statSync(saved.path).mode & 0o777, 0o600);
     assert.ok(!yt.calls[0].includes('--proxy'));
     assert.ok(!yt.calls[0].some((a) => a.includes('bgutil')));
+    // Not `en.*`: that pulls every machine translation and YouTube answers 429.
+    assert.equal(yt.calls[0][yt.calls[0].indexOf('--sub-langs') + 1], 'en,en-orig,en-US,en-GB');
 
     await saveYoutubeTranscript('abcdefghijk', deps);
     assert.equal(yt.calls.length, 1);

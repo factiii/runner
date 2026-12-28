@@ -7,12 +7,13 @@ import {
   type OpsIdentity,
   PROD_OPS
 } from '@shared/all/helpers/board-agent-core/ops-identity';
+import { TOOLS_DIR_ENV } from '@shared/all/helpers/board-agent-core/host-env';
 import { launchdLabel, SECOND_RUNNER_REFUSAL } from '@shared/all/helpers/board-agent-core/runner-dir';
 import type { Command } from 'commander';
 
 import { listConfiguredSlugs } from '../agent-adapter';
 import { CONFIG_DIR, safeSlug } from '../paths';
-import { appServeProgram, registerOpsDesktopCommands } from './cliDesktop';
+import { appServeProgram, appToolsDir, registerOpsDesktopCommands } from './cliDesktop';
 import { runOpsServe } from './serve';
 import {
   MACHINE_SERVERS,
@@ -116,6 +117,9 @@ export function registerOpsCommands(program: Command): void {
         console.error(`ops serve runs as ${id?.user ?? PROD_OPS.user} only (the LaunchDaemon starts it).`);
         process.exit(1);
       }
+      // The secrets store finds the app's age (host-env.ts toolDirs).
+      const tools = appToolsDir(process.argv[1]);
+      if (tools && !process.env[TOOLS_DIR_ENV]) process.env[TOOLS_DIR_ENV] = tools;
       const served = await runOpsServe({ opsHome: opts.home, runDir: opts.run });
       const stop = () => void served.close().then(() => process.exit(0));
       process.on('SIGTERM', stop);
