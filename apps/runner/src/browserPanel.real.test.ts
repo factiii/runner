@@ -143,6 +143,10 @@ describe('browser panel against a real headless Chromium', { skip }, () => {
         `--user-data-dir=${path.join(tmp, 'profile')}`,
         '--no-first-run',
         '--no-default-browser-check',
+        // Without it Chrome reads its "Safe Storage" key from the login
+        // keychain at start, and blocks there (before opening the debugging
+        // port) whenever the keychain will not answer a process with no UI.
+        '--use-mock-keychain',
         '--window-size=800,600',
         PAGE
       ],

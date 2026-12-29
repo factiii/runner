@@ -3940,6 +3940,10 @@ export type BoardAgentActionMap = {
     payload: { name: string; approved?: boolean; comment?: string };
     result: ScratchpadReview;
   };
+  /** The names of the text items (.md, .html with its tags stripped, .txt,
+   *  .json, .csv, .log, …) whose first SCRATCHPAD_SEARCH_BYTES hold `query`,
+   *  case ignored. Never images or video. The panel matches names itself. */
+  scratchpadSearch: { payload: { query: string }; result: string[] };
 
   // ── Vault backups: the owner's phone vault, held by the runner ──
   //

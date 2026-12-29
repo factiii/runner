@@ -57,12 +57,18 @@ describe('connect picks its server', () => {
   });
 
   it('lets an explicit --server win', async () => {
-    fromEnv.hits.length = 0;
-    await runCli(
-      ['connect', '--server', fromFlag.url, '--name', 'test', '--json'],
-      { HOME: home, FACTIII_API_URL: fromEnv.url }
-    );
-    assert.ok(fromFlag.hits.length > 0);
-    assert.equal(fromEnv.hits.length, 0);
+    // Its own env stub: a request the first test's CLI left in flight can
+    // land on fromEnv after that CLI exits (seen under a loaded full run).
+    const unused = await stub();
+    try {
+      await runCli(
+        ['connect', '--server', fromFlag.url, '--name', 'test', '--json'],
+        { HOME: home, FACTIII_API_URL: unused.url }
+      );
+      assert.ok(fromFlag.hits.length > 0);
+      assert.equal(unused.hits.length, 0);
+    } finally {
+      unused.server.close();
+    }
   });
 });

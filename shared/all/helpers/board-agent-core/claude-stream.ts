@@ -310,7 +310,11 @@ function processLine(
   if (e.type === RoleEnum.Result) {
     if (e.is_error) {
       state.isError = true;
-      const errorText = e.result || 'Claude encountered an error';
+      // A run that failed to start (a --resume of a conversation with no
+      // transcript) says why in `errors`, not `result`: the chat matches that
+      // text to start a new conversation (chatCli.ts noConversation).
+      const errorText =
+        e.result || e.errors?.join('\n') || 'Claude encountered an error';
       state.fullText = errorText;
       cb.onLog?.({ type: 'error', content: errorText });
       return;

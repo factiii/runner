@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.10.0] - 2026-12-29
+
+### Added
+- **Scratchpad search** (.specs/scratchpad.md "Search"). `scratchpadSearch` (`query`) answers the names of the text items (`.md`, `.html` with its tags stripped, `.txt`, `.json`, `.csv`, `.log`, `.url`) whose first 200 KB hold the query, case ignored; images, video and symlinks are never read. Announced as `scratchpadSearch`. Client coupling: the web and phone panels' search box (shown past 5 items) asks for it only from a runner that announces it, and match names only against an older runner, so the web can ship first.
+
+### Fixed
+- **A session switched to Chat before its first message no longer fails with "No conversation found"** (.specs/card-sessions.md "Session chat"). The terminal's Claude had a session id with no transcript yet; the chat's `--resume` of it failed with the reason in the result's `errors`, which the stream parser dropped ("Claude encountered an error"), so the start-a-new-conversation retry never ran and the terminal reopened on the empty id. The reason is now the turn's error text, and the chat starts a new conversation with the same message.
+
 ## [1.9.0] - 2026-12-28
 
 ### Added

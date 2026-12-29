@@ -113,6 +113,9 @@ export const RUNNER_FEATURES = [
   /** `scratchpadReview` and `review` on scratchpadList items: an Approved
    *  tick and a comment per item (.specs/scratchpad.md "Reviews"). */
   'scratchpadReviews',
+  /** `scratchpadSearch`: the text items whose contents hold a query, for
+   *  the panel's search box (.specs/scratchpad.md "Search"). */
+  'scratchpadSearch',
   /** More than one repo on a board (.specs/multi-repo-boards.md): `repoAdd`,
    *  `repoRemove`, `repos` on getConfig, and `repo` on cardExecute,
    *  cardRemoteBranches, repoDefaults and start_session. */
@@ -216,6 +219,7 @@ export const ACTION_FEATURE: Partial<Record<BoardAgentAction, RunnerFeature>> =
     runnerMigrateServers: 'runnerMigrate',
     scratchpadDeleteFolder: 'scratchpadFolders',
     scratchpadReview: 'scratchpadReviews',
+    scratchpadSearch: 'scratchpadSearch',
     repoAdd: 'multiRepo',
     repoRemove: 'multiRepo',
     readinessSet: 'readinessToggle'

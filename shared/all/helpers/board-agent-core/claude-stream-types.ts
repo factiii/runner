@@ -36,6 +36,9 @@ export interface ClaudeTypes {
   duration_api_ms?: number;
   num_turns?: number;
   result?: string;
+  /** Why a run failed before it got going (`is_error` with no `result`),
+   *  e.g. "No conversation found with session ID: …" for a bad --resume. */
+  errors?: string[];
   stop_reason?: string;
   total_cost_usd?: number;
   modelUsage?: ModelUsage;

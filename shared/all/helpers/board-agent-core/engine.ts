@@ -3377,6 +3377,9 @@ export class BoardAgentEngine {
   ) {
     return this.scratchpad.removeFolder(p.folder);
   }
+  scratchpadSearch(p: BoardAgentActionMap['scratchpadSearch']['payload']) {
+    return this.scratchpad.search(p.query);
+  }
   async scratchpadReview(
     p: BoardAgentActionMap['scratchpadReview']['payload'],
     ctx: ActionContext
@@ -5147,6 +5150,10 @@ export class BoardAgentEngine {
           payload as BoardAgentActionMap['scratchpadDeleteFolder']['payload']
         );
         return undefined as BoardAgentActionMap[A]['result'];
+      case 'scratchpadSearch':
+        return (await this.scratchpadSearch(
+          payload as BoardAgentActionMap['scratchpadSearch']['payload']
+        )) as BoardAgentActionMap[A]['result'];
       case 'simulatorList':
         return (await this.simulatorList()) as BoardAgentActionMap[A]['result'];
       case 'simulatorStatus':

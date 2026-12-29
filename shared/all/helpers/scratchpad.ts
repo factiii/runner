@@ -39,6 +39,13 @@ export const SCRATCHPAD_REVIEWS_FILE = '.reviews.json';
 /** A comment is a line or two of feedback, not a document. */
 export const SCRATCHPAD_MAX_COMMENT = 2000;
 
+/** How much of each text item a search reads: enough for any page an agent
+ *  writes, bounded for the log it dumped. */
+export const SCRATCHPAD_SEARCH_BYTES = 200 * 1024;
+
+/** A search is a word or two typed in a box. */
+export const SCRATCHPAD_MAX_QUERY = 200;
+
 /** An agent's question to the user is a file in `ask/` (.specs/scratchpad.md
  *  "Questions"): the panel gives it an answer form, and each answer goes to
  *  the session that asked. */

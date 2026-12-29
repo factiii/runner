@@ -13,7 +13,9 @@ import {
   SCRATCHPAD_MAX_COMMENT,
   SCRATCHPAD_MAX_DEPTH,
   SCRATCHPAD_MAX_ITEMS,
+  SCRATCHPAD_MAX_QUERY,
   SCRATCHPAD_REVIEWS_FILE,
+  SCRATCHPAD_SEARCH_BYTES,
   scratchpadFolder,
   scratchpadKind
 } from '../scratchpad';
@@ -248,6 +250,40 @@ export class ScratchpadStore {
     else delete reviews[name];
     await this.writeReviews(reviews);
     return next;
+  }
+
+  /**
+   * Names of the text items whose first SCRATCHPAD_SEARCH_BYTES hold `query`,
+   * case ignored; HTML is searched with its tags stripped. A plain substring
+   * over the same walk `list` does, no index: a scratchpad is a few hundred
+   * files at most. Images, video and anything else not text are never read.
+   */
+  async search(query: string): Promise<string[]> {
+    if (
+      typeof query !== 'string' ||
+      query.length > SCRATCHPAD_MAX_QUERY ||
+      /[\n\r]/.test(query)
+    ) {
+      throw new Error('Invalid scratchpad search.');
+    }
+    const q = query.trim();
+    if (!q) return [];
+    const out = await this.target().run([
+      'sh',
+      '-c',
+      `mkdir -p ${shEscape(this.dir())} && cd ${shEscape(this.dir())} &&
+        q=${shEscape(q)}
+        find . -mindepth 1 -maxdepth ${SCRATCHPAD_MAX_DEPTH} -name '.*' -prune -o -type f -print |
+        while IFS= read -r f; do
+          case "$f" in
+            *.html|*.htm|*.HTML|*.HTM) strip='s/<[^>]*>//g' ;;
+            *.md|*.markdown|*.txt|*.json|*.csv|*.log|*.url|*.MD|*.TXT|*.JSON|*.CSV|*.LOG) strip='' ;;
+            *) continue ;;
+          esac
+          head -c ${SCRATCHPAD_SEARCH_BYTES} "$f" | sed "$strip" | grep -qiF -- "$q" && echo "\${f#./}"
+        done; true`
+    ]);
+    return out.split('\n').filter(isSafeScratchpadPath);
   }
 
   /**
