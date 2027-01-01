@@ -8,6 +8,10 @@
 //   idle; `busy` while it works or waits on a permission;
 // - the CLI open in a tab that has reported nothing: pasted in only when it
 //   has taken no prompt yet (below); else `unreported`;
+// - the CLI idle in a tab where the person is mid-line: `typing`, since a
+//   paste and Enter would send their half-typed line with the message. It
+//   goes in once they send or clear the line, or leave it alone for
+//   TYPING_LAPSE_MS (terminal-ai/typing.ts);
 // - neither: a chat turn, as the chat's own Send.
 //
 // A message for one tab's agent (several can share a session) goes by that
@@ -62,6 +66,8 @@ export type InboxDeliveryDeps<P extends { paneId: string }> = {
   /** What the agent in that pane last reported, for a message to one tab's
    *  agent. Null: no agent there any more. */
   agent: (postId: string, paneId: string) => { state?: AgentState } | null;
+  /** The person has typed in that pane's tab since their last Enter. */
+  typing: (postId: string, paneId: string) => Promise<boolean>;
   /** Into the CLI in that pane, as its next prompt. */
   paste: (postId: string, paneId: string, text: string) => Promise<void>;
   /** A chat turn, or queued behind the one running. */
@@ -95,6 +101,7 @@ export class InboxDeliverer<P extends { paneId: string }> {
       if (!agent) return 'gone';
       if (agent.state === 'working' || agent.state === 'blocked') return 'busy';
       if (agent.state !== 'idle') return 'unreported';
+      if (await this.deps.typing(postId, paneId)) return 'typing';
       await this.deps.paste(postId, paneId, text);
       return 'delivered';
     }
@@ -116,6 +123,7 @@ export class InboxDeliverer<P extends { paneId: string }> {
       ) {
         return 'unreported';
       }
+      if (await this.deps.typing(postId, pane.paneId)) return 'typing';
       this.unreported.delete(postId);
       await this.deps.paste(postId, pane.paneId, text);
       return 'delivered';

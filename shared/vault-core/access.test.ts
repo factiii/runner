@@ -61,10 +61,34 @@ describe('vault access', () => {
     // Read only.
     assert.equal(vaultActionAllowed('reader', 'vaultFiles'), true);
     assert.equal(vaultActionAllowed('reader', 'vaultDownload'), true);
+    assert.equal(vaultActionAllowed('reader', 'vaultTranscriptCues'), true);
     assert.equal(vaultActionAllowed('reader', 'vaultUploadStart'), false);
     assert.equal(vaultActionAllowed('reader', 'vaultDelete'), false);
     assert.equal(vaultActionAllowed('reader', 'vaultShareSet'), false);
     assert.equal(vaultActionAllowed('reader', 'vaultStatus'), false);
+  });
+
+  it('lets a member of a board the runner is on read Runner, and only read', () => {
+    const onBoard = { role: 'member' as const, spaceSlugs: [], userId: '9', name: 'Sam', boardIds: [7] };
+    assert.equal(vaultRole(onBoard, new Set()), 'board');
+    assert.equal(vaultRole({ ...onBoard, boardIds: [] }, new Set()), null);
+    assert.equal(vaultRole(onBoard, new Set(), 'vault'), null, 'the Vault is never shared');
+    for (const action of ['vaultFiles', 'vaultSearch', 'vaultDownload', 'vaultRead'] as const) {
+      assert.equal(vaultActionAllowed('board', action), true);
+    }
+    for (const action of [
+      'vaultUploadStart',
+      'vaultDelete',
+      'vaultStatus',
+      'vaultAsk',
+      'vaultShareSet',
+      'vaultFactiiiShares',
+      'vaultPublicSet'
+    ] as const) {
+      assert.equal(vaultActionAllowed('board', action), false);
+    }
+    assert.equal(vaultActionAllowed('member', 'vaultFactiiiShares'), false);
+    assert.equal(vaultActionAllowed('member', 'vaultPublicSet'), false);
   });
 
   it('keeps who is in to the owner', () => {

@@ -97,6 +97,36 @@ export const RUNNER_FEATURES = [
    *  (.specs/screen-recording.md → Make a video), followed with
    *  `recordingCopyStatus`. */
   'recordingCompose',
+  /** `muted` and `volume` on a `recordingCompose` clip: the clip's sound in
+   *  the new video (.specs/screen-recording.md → Make a video). */
+  'recordingComposeSound',
+  /** `verticalMode` on `recordingCompose` and `crop` on a clip: a vertical
+   *  video zoomed to fill its frame (.specs/screen-recording.md → Make a
+   *  video). */
+  'recordingComposeFill',
+  /** `shape` on `recordingCompose`: the new video's ratio, wide, tall,
+   *  square or any other, in place of `vertical` (.specs/screen-recording.md
+   *  → Make a video). */
+  'recordingComposeShape',
+  /** `transition` on a `recordingCompose` clip: a fade, slide, wipe or zoom
+   *  into the next clip (.specs/screen-recording.md → Make a video). */
+  'recordingComposeTransitions',
+  /** `audio` and `duck` on `recordingCompose`: sounds mixed under the
+   *  clips (.specs/screen-recording.md → Make a video). */
+  'recordingComposeAudio',
+  /** `overlays` on `recordingCompose`: videos and images drawn over the
+   *  clips (.specs/screen-recording.md → Make a video, "Overlays"). */
+  'recordingComposeOverlays',
+  /** `marks` on `recordingCompose`: text and built-in stickers drawn on
+   *  the video (.specs/screen-recording.md → Make a video). */
+  'recordingComposeMarks',
+  /** `vaultTranscript`: an added video's or audio file's words, heard on
+   *  the device, stored with it (.specs/runner-vault.md "Speech"). */
+  'vaultTranscript',
+  /** `vaultTranscriptCues`: a stored video's timed lines, heard by the
+   *  runner (or sent with `vaultTranscript`), for captions without the
+   *  browser hearing the file (.specs/runner-vault.md "Speech"). */
+  'vaultTranscriptCues',
   /** `runner:ai-prompt`: the server asks the owner's own AI for a feature it
    *  starts itself (a private post's auto-tag, .specs/auto-tag.md). */
   'serverAiPrompt',
@@ -130,7 +160,11 @@ export const RUNNER_FEATURES = [
   'readinessToggle',
   /** `storeSealed`: store calls sealed between the device and the store
    *  service in the person's account (.specs/ai-account.md "Store channel"). */
-  'storeChannel'
+  'storeChannel',
+  /** The unattended secrets tier: `unattendedState`, `unattendedSet`,
+   *  `secretTierSet`, `unattendedJobAllow`, `unattendedJobRevoke`
+   *  (.specs/runner-secrets-unattended.md). */
+  'unattendedTier'
 ] as const;
 export type RunnerFeature = (typeof RUNNER_FEATURES)[number];
 
@@ -201,6 +235,8 @@ export const ACTION_FEATURE: Partial<Record<BoardAgentAction, RunnerFeature>> =
     recordingCopy: 'recordingCopy',
     recordingCopyStatus: 'recordingCopy',
     recordingCompose: 'recordingCompose',
+    vaultTranscript: 'vaultTranscript',
+    vaultTranscriptCues: 'vaultTranscriptCues',
     vaultSnapshots: 'vaultSnapshots',
     vaultSnapshotSettings: 'vaultSnapshots',
     vaultSnapshotRun: 'vaultSnapshots',

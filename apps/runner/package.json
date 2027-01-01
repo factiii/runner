@@ -1,6 +1,6 @@
 {
   "name": "@factiii/runner",
-  "version": "1.10.0",
+  "version": "1.11.0",
   "description": "Factiii Runner: run Claude Code, Codex or Grok Build on a computer you own and steer it from the Factiii web and phone apps.",
   "license": "MIT",
   "homepage": "https://factiii.com/features/runners",
@@ -40,6 +40,8 @@
     "native/",
     "plugin/",
     "embedder/",
+    "transcriber/",
+    "fonts/",
     "vendor/tmux-resurrect/",
     "README.md",
     "DISCLOSURE",

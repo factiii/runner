@@ -12,6 +12,7 @@ import {
   freshPath,
   TOOLS_DIR_ENV
 } from '@shared/all/helpers/board-agent-core/host-env';
+import { tierDir } from '@shared/all/helpers/board-agent-core/host-secrets';
 import {
   RUNNER_BETA_NOTE,
   runnerPlatformSupport
@@ -37,6 +38,7 @@ import type { PartService } from './partsManager';
 import { CONFIG_DIR } from './paths';
 import { storeStatus } from './secureStore';
 import { embedderState } from './vault/embedder';
+import { transcriberState } from './vault/transcriberInstall';
 import { engineInstalled, vaultPaths } from './vault/engine';
 import {
   type Guide,
@@ -281,6 +283,25 @@ export async function confirm(
   return answer === 'y' || answer === 'yes';
 }
 
+/** The boards under `runnerDir` whose unattended tier's switch file says on
+ *  (secrets-unattended.ts). A file that does not read is not on. */
+export function boardsWithTierOn(runnerDir: string): string[] {
+  let boards: string[];
+  try {
+    boards = fs.readdirSync(runnerDir);
+  } catch {
+    return [];
+  }
+  return boards.filter((board) => {
+    try {
+      const file = path.join(tierDir(path.join(runnerDir, board)), 'unattended.json');
+      return (JSON.parse(fs.readFileSync(file, 'utf-8')) as { on?: unknown }).on === true;
+    } catch {
+      return false;
+    }
+  });
+}
+
 export function doctorHost(target: ReturnType<typeof hostTarget>): DoctorHost {
   return {
     platform: process.platform,
@@ -290,6 +311,7 @@ export function doctorHost(target: ReturnType<typeof hostTarget>): DoctorHost {
     tools: () => planTools(target),
     vaultEngine: () => engineInstalled(vaultPaths(CONFIG_DIR).engine),
     vaultEmbedder: () => embedderState(CONFIG_DIR),
+    vaultTranscriber: () => transcriberState(CONFIG_DIR),
     localAiModel: () => modelCheck(localAiMachine(target).model),
     health: () => machineHealth(run),
     dirWritable(dir) {
@@ -320,6 +342,7 @@ export function doctorHost(target: ReturnType<typeof hostTarget>): DoctorHost {
     },
     keychain: storeStatus,
     paired: configExists,
+    unattendedBoards: () => boardsWithTierOn(CONFIG_DIR),
     run,
     async service() {
       const spec = serviceSpec();

@@ -10,14 +10,18 @@ import type {
   RunnerVaultFile
 } from '@shared/all/domains/electron';
 import type { VouchedScope } from '@shared/all/helpers/board-agent-core/runner-access';
+import { CAPTION_FONT } from '@shared/all/domains/captionFont';
 import type { TranscriptSegment } from '@shared/all/domains/mediaTranscript';
 import {
   COMPOSE_MAX_SECONDS,
   COMPOSE_TOO_LONG,
   captionCues,
-  captionsSrt,
+  captionsAss,
   clipSeconds,
+  type ClipTransition,
   composeArgs,
+  composeSize,
+  composeTimeline,
   RUNNER_NO_CAPTIONS
 } from '@shared/all/domains/recordingCompose';
 import type { TrimRange } from '@shared/all/domains/trimPlan';
@@ -44,6 +48,7 @@ import {
   trimRecordingFile,
   trimWorkspace
 } from './recordingTrim';
+import { findSource } from './embedderInstall';
 import { DISK_HEADROOM_BYTES, diskFreeBytes, type RecordingWords, type RunnerVault } from './service';
 
 // A long recording edited where its file already is, never through the
@@ -72,7 +77,15 @@ type Copy = ReturnType<typeof recordingCopySchema.parse>;
 type Compose = ReturnType<typeof recordingComposeSchema.parse>;
 type Source = { store: RunnerStoreName; uploadId: string } | { url: string };
 type Opened = { size: number; name: string; contentType: string; ticket: string | null; source: Source };
-type ComposeClip = Opened & { trim: TrimRange | null; captions: TranscriptSegment[] | null };
+/** The folder of the caption font this runner ships (fonts/), so captions
+ *  are the letters Factiii's server draws; undefined if it is missing, and
+ *  libass picks a font of the machine's. */
+const captionFontsDir = (): string | undefined => {
+  const font = findSource(CAPTION_FONT.file, __dirname, 'fonts');
+  return font ? path.dirname(font) : undefined;
+};
+
+type ComposeClip = Opened & { trim: TrimRange | null; captions: TranscriptSegment[] | null; muted?: boolean; volume?: number; crop?: number; transition?: ClipTransition };
 
 export type RecordingJobsOptions = {
   /** A store, opened (made, for the owner's first file in Runner).
@@ -122,15 +135,21 @@ export class RecordingJobs {
     const compose = recordingComposeSchema.parse(payload);
     const tools = (this.options.ffmpeg ?? findFfmpeg)();
     if (!tools) throw new Error(RUNNER_NO_FFMPEG);
-    if (compose.captions && !(await drawsCaptions(tools, this.options.runTool))) throw new Error(RUNNER_NO_CAPTIONS);
+    // Text and stickers are drawn as captions are.
+    if ((compose.captions || compose.marks?.length) && !(await drawsCaptions(tools, this.options.runTool))) throw new Error(RUNNER_NO_CAPTIONS);
     const clips: ComposeClip[] = [];
-    for (const clip of compose.clips) clips.push({ ...(await this.opened(clip.from, scope)), trim: clip.trim ?? null, captions: clip.captions ?? null });
+    for (const clip of compose.clips) clips.push({ ...(await this.opened(clip.from, scope)), trim: clip.trim ?? null, captions: clip.captions ?? null, muted: clip.muted, volume: clip.volume, crop: clip.crop, transition: clip.transition });
+    // The audio row's files, read as the clips are.
+    const sounds: Opened[] = [];
+    for (const sound of compose.audio ?? []) sounds.push(await this.opened(sound.from, scope));
+    // The overlays' files too; they are read after the sounds.
+    for (const overlay of compose.overlays ?? []) sounds.push(await this.opened(overlay.from, scope));
     this.options.store(compose.to.store);
-    const bytes = clips.reduce((sum, clip) => sum + clip.size, 0);
+    const bytes = [...clips, ...sounds].reduce((sum, clip) => sum + clip.size, 0);
     this.checkDisk(bytes * 3);
-    const vault = compose.to.store === 'vault' || compose.clips.some((clip) => 'store' in clip.from && clip.from.store === 'vault');
+    const vault = compose.to.store === 'vault' || [...compose.clips, ...(compose.audio ?? []), ...(compose.overlays ?? [])].some((clip) => 'store' in clip.from && clip.from.store === 'vault');
     return this.track('Making a video from recordings', vault, (progress, signal) =>
-      this.runCompose(compose, clips, bytes, tools, scope, progress, signal)
+      this.runCompose(compose, clips, sounds, bytes, tools, scope, progress, signal)
     );
   }
 
@@ -236,6 +255,7 @@ export class RecordingJobs {
   private async runCompose(
     compose: Compose,
     clips: ComposeClip[],
+    sounds: Opened[],
     bytes: number,
     tools: FfmpegTools,
     scope: VouchedScope,
@@ -253,15 +273,35 @@ export class RecordingJobs {
         if ('url' in clip.source) await this.download(clip.source.url, file, clip.size, reading, signal);
         else await this.readStored(clip.source.store, clip.ticket!, file, clip.size, scope, reading, signal);
         read += clip.size;
-        inputs.push({ file, info: await probeClip(file, tools, this.options.runTool), trim: clip.trim });
+        inputs.push({ file, info: await probeClip(file, tools, this.options.runTool), trim: clip.trim, muted: clip.muted, volume: clip.volume, crop: clip.crop, transition: clip.transition });
       }
-      const seconds = inputs.reduce((sum, input) => sum + clipSeconds(input.info, input.trim), 0);
+      const audio = [];
+      const overlays = [];
+      const mixed = compose.audio?.length ?? 0;
+      for (const [i, sound] of sounds.entries()) {
+        const file = path.join(path.dirname(work.source), `sound-${i}.mp4`);
+        const reading = (done: number) => progress(((read + done) / bytes) * 0.4);
+        if ('url' in sound.source) await this.download(sound.source.url, file, sound.size, reading, signal);
+        else await this.readStored(sound.source.store, sound.ticket!, file, sound.size, scope, reading, signal);
+        read += sound.size;
+        // Past the audio row's files: an overlay, a video or a still image.
+        if (i >= mixed) {
+          const { from: _from, ...placed } = compose.overlays![i - mixed];
+          overlays.push({ ...placed, file, info: await probeClip(file, tools, this.options.runTool, placed.image ? 'image' : false) });
+          continue;
+        }
+        const { from: _from, ...placed } = compose.audio![i];
+        audio.push({ ...placed, file, durationSec: (await probeClip(file, tools, this.options.runTool, true)).durationSec });
+      }
+      // The clips' kept time, less what their transitions overlap.
+      const seconds = composeTimeline(inputs.map((input) => clipSeconds(input.info, input.trim)), inputs.map((input) => input.transition)).totalSec;
       if (seconds > COMPOSE_MAX_SECONDS) throw new Error(COMPOSE_TOO_LONG);
-      const cues = compose.captions ? captionCues(inputs.map((input, i) => ({ ...input, segments: clips[i].captions }))) : [];
-      const srtFile = cues.length ? path.join(path.dirname(work.source), 'captions.srt') : null;
-      if (srtFile) fs.writeFileSync(srtFile, captionsSrt(cues), { mode: 0o600 });
+      const cues = compose.captions ? captionCues(inputs.map((input, i) => ({ ...input, segments: clips[i].captions })), compose.captionLines) : [];
+      const marks = compose.marks ?? [];
+      const captionsFile = cues.length || marks.length ? path.join(path.dirname(work.source), 'captions.ass') : null;
+      if (captionsFile) fs.writeFileSync(captionsFile, captionsAss(cues, composeSize(inputs[0].info, compose.vertical, compose.shape), marks, seconds), { mode: 0o600 });
       signal.throwIfAborted();
-      await composeFile(composeArgs({ inputs, output: work.output, vertical: compose.vertical, srtFile }), seconds, tools, this.options.runTool);
+      await composeFile(composeArgs({ inputs, output: work.output, vertical: compose.vertical, shape: compose.shape, fill: compose.verticalMode === 'fill', captionsFile, fontsDir: captionFontsDir(), audio, duck: compose.duck, overlays }), seconds, tools, this.options.runTool);
       progress(0.7);
       const size = fs.statSync(work.output).size;
       const target = compose.to.store;

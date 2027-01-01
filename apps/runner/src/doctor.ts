@@ -85,6 +85,7 @@ export type DoctorHost = {
   vaultEngine(): boolean;
   /** The Vault's embedder (vault/embedderInstall.ts). */
   vaultEmbedder(): 'ready' | 'missing' | 'unsupported';
+  vaultTranscriber(): 'ready' | 'missing' | 'unsupported';
   /** The Local AI model that fits this machine, and whether it is pulled
    *  (localAiModel.ts). */
   localAiModel(): ReturnType<typeof modelCheck>;
@@ -104,6 +105,10 @@ export type DoctorHost = {
   run(bin: string, args: string[]): Promise<{ code: number; output: string }>;
   /** Null where no service can be installed (a dev checkout). */
   service(): Promise<ServiceStatus | null>;
+  /** The boards whose unattended secrets tier is on, as far as this user
+   *  can read (with the ops user on the tier is in its home, and this is
+   *  empty). Absent = none. */
+  unattendedBoards?(): string[];
 };
 
 const MIN_NODE_MAJOR = 20;
@@ -334,6 +339,28 @@ export function buildChecks(host: DoctorHost): {
       }
     },
     {
+      id: 'vault-transcriber',
+      title: 'Vault speech model',
+      feature: 'the Vault',
+      required: false,
+      async check() {
+        const state = host.vaultTranscriber();
+        if (state === 'ready') return met('whisper base on this machine’s CPU');
+        if (state === 'unsupported') {
+          return { state: 'unknown', detail: 'Needs a Mac with Apple silicon, or Linux.' };
+        }
+        return {
+          state: 'unmet',
+          detail: 'Not installed.',
+          fix: {
+            kind: 'install',
+            tool: 'vault-transcriber',
+            command: 'Python 3.12 (uv), faster-whisper and the whisper base model, into the runner’s folder'
+          }
+        };
+      }
+    },
+    {
       id: 'disk-space',
       title: 'Free disk space',
       feature: 'adds, model pulls and vault uploads',
@@ -551,6 +578,45 @@ export function buildChecks(host: DoctorHost): {
       }
     );
   }
+
+  // The unattended tier's key is a plain file (.specs/runner-secrets-
+  // unattended.md "Layout"): only disk encryption keeps a stolen disk from
+  // giving those secrets away.
+  checks.push({
+    id: 'tier-disk',
+    title: 'Unattended secrets on an encrypted disk',
+    feature: 'the unattended secrets tier',
+    required: false,
+    async check() {
+      const boards = host.unattendedBoards?.() ?? [];
+      if (boards.length === 0) return met('No board has an unattended tier on.');
+      const tier = `The unattended tier of ${boards.join(', ')} keeps its key in a file on this disk.`;
+      if (!mac) {
+        return {
+          state: 'unknown',
+          detail: `${tier} The runner does not read disk encryption here.`
+        };
+      }
+      const res = await host.run('fdesetup', ['status']);
+      if (res.code !== 0) {
+        return { state: 'unknown', detail: `${tier} fdesetup gave no answer.` };
+      }
+      return res.output.includes('FileVault is On')
+        ? met('FileVault is on.')
+        : {
+            state: 'unmet',
+            detail: `${tier} FileVault is off, so a stolen disk gives those secrets away.`,
+            fix: {
+              kind: 'command',
+              note: [
+                'Turn FileVault on in System Settings > Privacy & Security.',
+                'It turns automatic login off: after a restart someone logs in before the runner starts.'
+              ],
+              commands: []
+            }
+          };
+    }
+  });
 
   return {
     checks,

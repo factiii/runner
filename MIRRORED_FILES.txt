@@ -11,6 +11,8 @@ apps/runner/embedder/onnx_backend.py
 apps/runner/embedder/overrides-onnx.txt
 apps/runner/embedder/requirements-onnx.txt
 apps/runner/embedder/serve.py
+apps/runner/fonts/DejaVuSans-Bold.ttf
+apps/runner/fonts/LICENSE_DEJAVU
 apps/runner/native/calfree.m
 apps/runner/native/calfree.plist
 apps/runner/native/h264encoder.h
@@ -258,6 +260,7 @@ apps/runner/src/vault/askMcp.ts
 apps/runner/src/vault/askTools.test.ts
 apps/runner/src/vault/askTools.ts
 apps/runner/src/vault/audit.ts
+apps/runner/src/vault/boardSharing.test.ts
 apps/runner/src/vault/categorize.test.ts
 apps/runner/src/vault/categorize.ts
 apps/runner/src/vault/categorizeEngine.ts
@@ -282,6 +285,9 @@ apps/runner/src/vault/findingsJob.ts
 apps/runner/src/vault/folderChanges.test.ts
 apps/runner/src/vault/folderChanges.ts
 apps/runner/src/vault/folders.test.ts
+apps/runner/src/vault/hearing.test.ts
+apps/runner/src/vault/hearing.ts
+apps/runner/src/vault/hearingMigrations.ts
 apps/runner/src/vault/ingest.test.ts
 apps/runner/src/vault/ingest.ts
 apps/runner/src/vault/migrations.generated.ts
@@ -291,6 +297,8 @@ apps/runner/src/vault/modelTest/run.ts
 apps/runner/src/vault/oneDrive.test.ts
 apps/runner/src/vault/oneDrive.ts
 apps/runner/src/vault/oneDriveMigrations.ts
+apps/runner/src/vault/postThreads.test.ts
+apps/runner/src/vault/postThreads.ts
 apps/runner/src/vault/posts.test.ts
 apps/runner/src/vault/posts.ts
 apps/runner/src/vault/privateTags.test.ts
@@ -301,6 +309,8 @@ apps/runner/src/vault/recordingTrim.ts
 apps/runner/src/vault/recordings.test.ts
 apps/runner/src/vault/runnerCloudKey.test.ts
 apps/runner/src/vault/runnerCloudKey.ts
+apps/runner/src/vault/runnerFactiiis.test.ts
+apps/runner/src/vault/runnerFactiiis.ts
 apps/runner/src/vault/schemaGenCli.ts
 apps/runner/src/vault/sealedDb.test.ts
 apps/runner/src/vault/search.test.ts
@@ -310,13 +320,19 @@ apps/runner/src/vault/storeMerge.ts
 apps/runner/src/vault/stores.test.ts
 apps/runner/src/vault/tagFeed.test.ts
 apps/runner/src/vault/tagFeed.ts
+apps/runner/src/vault/transcriber.ts
+apps/runner/src/vault/transcriberInstall.test.ts
+apps/runner/src/vault/transcriberInstall.ts
 apps/runner/src/vault/vaultSeal.test.ts
 apps/runner/src/vault/vaultSnapshots.test.ts
 apps/runner/src/vault/vaultSnapshots.ts
+apps/runner/src/vault/words.ts
 apps/runner/src/video-fanout.test.ts
 apps/runner/src/video-fanout.ts
 apps/runner/src/youtubeTranscript.test.ts
 apps/runner/src/youtubeTranscript.ts
+apps/runner/transcriber/requirements.txt
+apps/runner/transcriber/transcribe.py
 apps/runner/tsconfig.json
 apps/runner/vendor/tmux-resurrect/COMMIT
 apps/runner/vendor/tmux-resurrect/LICENSE.md
@@ -342,6 +358,7 @@ services/embedder/text_tokenizer.py
 shared/all/domains/aiRuns.ts
 shared/all/domains/apps.ts
 shared/all/domains/autoTopUp.ts
+shared/all/domains/captionFont.ts
 shared/all/domains/desktopStaging.ts
 shared/all/domains/electron.ts
 shared/all/domains/factiiis.ts
@@ -353,7 +370,9 @@ shared/all/domains/oakbox.ts
 shared/all/domains/passwordCode.ts
 shared/all/domains/products.ts
 shared/all/domains/recordingCompose.ts
+shared/all/domains/recordingOverlays.ts
 shared/all/domains/recordingStore.ts
+shared/all/domains/recordingText.ts
 shared/all/domains/reservedUsernames.ts
 shared/all/domains/runnerActivity.ts
 shared/all/domains/runnerAutoUpdate.ts
@@ -440,12 +459,15 @@ shared/all/helpers/board-agent-core/secrets-gate.ts
 shared/all/helpers/board-agent-core/secrets-inbox.ts
 shared/all/helpers/board-agent-core/secrets-permission.ts
 shared/all/helpers/board-agent-core/secrets-run.ts
+shared/all/helpers/board-agent-core/secrets-tier.ts
+shared/all/helpers/board-agent-core/secrets-unattended.ts
 shared/all/helpers/board-agent-core/secrets-window.ts
 shared/all/helpers/board-agent-core/session-card-tools.ts
 shared/all/helpers/board-agent-core/session-files.ts
 shared/all/helpers/board-agent-core/session-hypervisor.ts
 shared/all/helpers/board-agent-core/session-inbox.ts
 shared/all/helpers/board-agent-core/session.ts
+shared/all/helpers/board-agent-core/signin-watch.ts
 shared/all/helpers/board-agent-core/simulator-store.ts
 shared/all/helpers/board-agent-core/skill-format.ts
 shared/all/helpers/board-agent-core/space-core.ts
@@ -520,6 +542,7 @@ shared/all/helpers/terminal-ai/processes.ts
 shared/all/helpers/terminal-ai/tabNames.ts
 shared/all/helpers/terminal-ai/terminal-mode.ts
 shared/all/helpers/terminal-ai/terminal.ts
+shared/all/helpers/terminal-ai/typing.ts
 shared/all/helpers/terminal-ai/watcher.ts
 shared/all/helpers/terminalDrop.ts
 shared/all/helpers/tones.ts
@@ -541,6 +564,8 @@ shared/all/validators/codexNotice.ts
 shared/all/validators/e2ee.ts
 shared/all/validators/embed.ts
 shared/all/validators/engagementVault.ts
+shared/all/validators/errorLog.ts
+shared/all/validators/factiiiShare.ts
 shared/all/validators/mcpApprovals.ts
 shared/all/validators/mcpConnections.ts
 shared/all/validators/oakboxBackend.ts
@@ -553,6 +578,7 @@ shared/all/validators/runnerGit.ts
 shared/all/validators/runnerJobs.ts
 shared/all/validators/runnerParts.ts
 shared/all/validators/runnerVault.ts
+shared/all/validators/search.ts
 shared/all/validators/secureChat.ts
 shared/all/validators/securityWatch.ts
 shared/all/validators/sessionRelay.ts
@@ -572,6 +598,8 @@ shared/vault-core/like.ts
 shared/vault-core/noNetwork.test.ts
 shared/vault-core/objectStore.test.ts
 shared/vault-core/objectStore.ts
+shared/vault-core/postAccess.test.ts
+shared/vault-core/postAccess.ts
 shared/vault-core/runnerCloudSeal.test.ts
 shared/vault-core/runnerCloudSeal.ts
 shared/vault-core/schemaGen.ts

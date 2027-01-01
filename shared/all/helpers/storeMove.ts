@@ -58,6 +58,11 @@ export const CLOUD_LEAVES_NOTE =
 export const VAULT_STAYS_NOTE =
   'A Vault item never goes to Factiii. Move it to Runner first if you want it there.';
 
+/** Under the buttons on a Runner item: what the Vault closes. Its replies,
+ *  votes and reposts move with it between the runner's two stores. */
+export const RUNNER_TO_VAULT_NOTE =
+  'In the Vault only you can read it: anyone it is shared with loses it and its replies.';
+
 /** Under the buttons where nothing can be moved. */
 export const MOVE_NOT_YOURS = 'Only the person who added it can move it.';
 export const MOVE_PUBLISHED =

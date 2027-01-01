@@ -35,8 +35,10 @@ export const utc = (column: string) => `to_char(${column}, 'YYYY-MM-DD"T"HH24:MI
 
 const NOTE_COLUMNS = `p."uuid"::text AS "id", p."title", p."content" AS "body", ${utc('p."createdAt"')} AS "at"`;
 
-/** A note: the caller's PRIVATE top-level post with no file behind it. */
+/** A note: the caller's PRIVATE top-level post with no file behind it, and
+ *  not a repost of one (postThreads.ts). */
 const IS_NOTE = `p."userId" = $1 AND p."status" = 'PRIVATE' AND p."parentPostId" IS NULL
+  AND p."repostId" IS NULL
   AND NOT EXISTS (SELECT 1 FROM "_postUploads" pu WHERE pu."A" = p."id")`;
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -94,7 +96,7 @@ export class VaultPosts {
     // body), not text read off it; a file it could not open stays that way.
     const read = postId !== null && upload.transcriptSource !== null;
     const [rows, tags] = await Promise.all([
-      read ? this.rows(postId) : Promise.resolve(null),
+      read ? this.rows(postId, upload.transcriptSource === 'SPEECH') : Promise.resolve(null),
       postId === null ? Promise.resolve([]) : this.tags(postId)
     ]);
     return {
@@ -111,7 +113,7 @@ export class VaultPosts {
 
   /** The text's first RUNNER_FILE_TEXT_CHARS, read only as far as that: a
    *  long file's rows past it never leave the database. */
-  private async rows(postId: number): Promise<{ text: string; chars: number; pieces: number }> {
+  private async rows(postId: number, heard: boolean): Promise<{ text: string; chars: number; pieces: number }> {
     const rows = await this.db.query<{ text: string; chars: number; pieces: number }>(
       `SELECT x."text", x."chars", x."pieces" FROM (
          SELECT pc."text", pc."seq",
@@ -124,8 +126,12 @@ export class VaultPosts {
         ORDER BY x."seq" ASC`,
       [postId, RUNNER_FILE_TEXT_CHARS]
     );
+    // A heard file's first row is its path and its words are the rows after
+    // (words.ts): the path stands on a line of its own, not run into them.
+    const text =
+      heard && rows.length > 1 ? `${rows[0].text}\n${joinRows(rows.slice(1))}` : joinRows(rows);
     return {
-      text: joinRows(rows).slice(0, RUNNER_FILE_TEXT_CHARS),
+      text: text.slice(0, RUNNER_FILE_TEXT_CHARS),
       chars: rows[0]?.chars ?? 0,
       pieces: rows[0]?.pieces ?? 0
     };

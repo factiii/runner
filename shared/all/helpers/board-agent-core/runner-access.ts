@@ -103,6 +103,23 @@ export function parseRunnerVaultMembers(raw: unknown): string[] {
   ];
 }
 
+/** Board ids off the wire: whole positive numbers, anything else dropped. */
+export function parseBoardIds(raw: unknown): number[] {
+  if (!Array.isArray(raw)) return [];
+  return [
+    ...new Set(
+      raw.filter(
+        (id): id is number => Number.isSafeInteger(id) && (id as number) > 0
+      )
+    )
+  ];
+}
+
+/** The boards a runner says it is on and shares something with, off
+ *  `runner:access-state` (`boards`). A runner from before sends none. */
+export const parseRunnerBoards = (raw: unknown): number[] =>
+  isRecord(raw) ? parseBoardIds(raw.boards) : [];
+
 /** The level the owner gave `userId` on `spaceSlug`. None when the board or
  *  the user is not listed, and for a user with no id. */
 export function grantedLevel(
@@ -291,6 +308,16 @@ export const OWNER_ONLY_ACTIONS: ReadonlySet<BoardAgentAction> =
     'runnerMigrateServers',
     'opsRemoveOldCopy',
     'secretsChangePassword',
+    // The unattended tier (.specs/runner-secrets-unattended.md): what is
+    // in it and which jobs run on it with nobody there is the owner's
+    // alone. The three that give something carry the board password and
+    // never ride the relay (RELAY_REFUSED_ACTIONS, relaySecretsRefusal); the
+    // read and the revoke carry names only, and the relay may carry them.
+    'unattendedState',
+    'unattendedSet',
+    'secretTierSet',
+    'unattendedJobAllow',
+    'unattendedJobRevoke',
     'secretsExportBackup',
     'secretsOpenBackup',
     'secretsImportBackupPlan',
@@ -312,6 +339,11 @@ export const OWNER_ONLY_ACTIONS: ReadonlySet<BoardAgentAction> =
     // Who is let into Runner is the owner's to choose; the Vault is
     // never shared (shared/vault-core/access.ts).
     'vaultShareSet',
+    // What a board member reads in Runner is the owner's to choose too: the
+    // factiiis they shared and the files they made public
+    // (shared/vault-core/postAccess.ts).
+    'vaultFactiiiShares',
+    'vaultPublicSet',
     // Oakbox > Account > Backend's models (LOCAL_AI_ACTIONS): answered before
     // any board, owner only there too.
     'localAiList',
@@ -393,12 +425,24 @@ export const STORE_ACTIONS: ReadonlySet<BoardAgentAction> =
     'vaultStatus',
     'vaultFiles',
     'vaultSearch',
+    // A post in a store and its thread: its words. For whoever may read the
+    // post (shared/vault-core/postAccess.ts).
+    'vaultPost',
+    // The factiiis made on the runner: their names. The owner's to change;
+    // a reader is told the ones on files they read.
+    'vaultFactiii',
     'vaultUploadStart',
     'vaultWrite',
+    // An added file's words, heard on the device: never on the relay.
+    'vaultTranscript',
+    // A file's timed lines: read as the file is.
+    'vaultTranscriptCues',
     'vaultDownload',
     'vaultRead',
     'vaultDelete',
     'vaultShareSet',
+    'vaultFactiiiShares',
+    'vaultPublicSet',
     // Oakbox Ask with the runner's own model reads the Vault, so it is a
     // Vault action: members per access.ts, never on the relay.
     'vaultAskModels',
@@ -574,6 +618,12 @@ export type VouchedScope =
       /** The owner's profile board is public, and the runner reported the
        *  public as let into Runner: read only (vault-core/access.ts). */
       vaultPublic?: boolean;
+      /** The boards the server found both them and the owner on, of the ones
+       *  the runner said it is on. The runner keeps only the ones it is on
+       *  itself; one is enough to read what the owner made public or shared
+       *  in Runner (shared/vault-core/postAccess.ts), and nothing else: no
+       *  level comes from it. */
+      boardIds?: number[];
       /** The server found them in a secure chat with the owner, whose Vault
        *  address names this runner: mail delivery only (MAIL_ACTIONS). */
       mail?: boolean;
@@ -606,6 +656,7 @@ export function parseVouchedScope(raw: unknown): VouchedScope | null {
     name,
     vault: scope.vault === true,
     vaultPublic: scope.vaultPublic === true,
+    boardIds: parseBoardIds(scope.boardIds),
     mail: scope.mail === true,
     // Only ever narrows a mail link: alone it opens nothing.
     mailRetract: scope.mail === true && scope.mailRetract === true
@@ -710,6 +761,8 @@ export const RELAY_REFUSED_ACTIONS: ReadonlySet<BoardAgentAction> =
     'setupAuthorize',
     'opsRemoveOldCopy',
     'secretsChangePassword',
+    'secretTierSet',
+    'unattendedJobAllow',
     'secretsExportBackup',
     'secretsOpenBackup',
     'secretsImportBackupPlan',
@@ -765,6 +818,11 @@ export function relaySecretsRefusal(
     (action === 'secretsAuthAnswer' || action === 'secretsInboxAnswer') &&
     nonEmptyString(p['password'])
   ) {
+    return RELAY_SECRETS_REFUSAL;
+  }
+  // Turning the unattended tier on takes the password; off takes none and
+  // only takes access away, so it may pass.
+  if (action === 'unattendedSet' && p['on'] !== false) {
     return RELAY_SECRETS_REFUSAL;
   }
   if (action === 'setConfig' && nonEmptyString(p['githubToken'])) {

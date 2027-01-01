@@ -19,6 +19,7 @@ import {
   SESSION_ID_RE
 } from './chatPane';
 import { tmuxName } from './terminal';
+import { nobodyTyping, personTyping } from './typing';
 
 /** A chat message is a prompt, not a document. */
 export const CHAT_SEND_MAX = 20_000;
@@ -147,7 +148,10 @@ export async function typeInPane(
  *  paste (so a newline in it is a newline, not Enter), then Enter. Only for a
  *  CLI its hooks report idle (session-inbox.ts): never typed over a turn or a
  *  permission prompt. Nothing at the prompt is cleared first, unlike
- *  typeInPane: a line the person was typing stays, ahead of the message. */
+ *  typeInPane: a line the person was typing would stay, ahead of the message,
+ *  and be sent with it, so the inbox holds the message while they are
+ *  mid-line (personTypingIn below) and this only meets a line left alone for
+ *  TYPING_LAPSE_MS. */
 export async function pasteIntoAgent(
   target: ExecTarget,
   pane: string,
@@ -165,6 +169,20 @@ export async function pasteIntoAgent(
   await target.sh(
     `${tmux} copy-mode -q -t ${pane} && ${tmux} paste-buffer -p -d -b ${buffer} -t ${pane} && sleep 0.2 && ${tmux} send-keys -t ${pane} Enter`
   );
+}
+
+/** The person is mid-line in the tab that holds `pane` (typing.ts): keys go
+ *  to a tab's tmux session, so the pane is looked up there. False when the
+ *  pane cannot be found. */
+export async function personTypingIn(
+  target: ExecTarget,
+  pane: string
+): Promise<boolean> {
+  if (nobodyTyping()) return false;
+  const session = await target
+    .sh(`${tmuxCli(target)} display-message -p -t ${pane} '#{session_name}'`)
+    .catch(() => '');
+  return personTyping(session.trim());
 }
 
 /** Close the Claude open in a tab, so the chat can carry its conversation on:

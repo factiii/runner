@@ -5,6 +5,7 @@ import type {
   BoardAgentAction,
   BoardAgentActionMap,
   RunnerCategorizeStatus,
+  RunnerPostThread,
   RunnerStoreName,
   RunnerVaultFile,
   RunnerVaultIngest,
@@ -24,14 +25,20 @@ import {
   vaultCategorizeStartSchema,
   vaultDeleteSchema,
   vaultDownloadSchema,
+  vaultTranscriptCuesSchema,
   vaultFilePostSchema,
   vaultFilesSchema,
   vaultNoteDeleteSchema,
+  vaultFactiiiSchema,
   vaultNotesSchema,
+  vaultPostSchema,
   vaultReadSchema,
   vaultRenameSchema,
   vaultSearchSchema,
   vaultShareSetSchema,
+  vaultFactiiiSharesSchema,
+  vaultPublicSetSchema,
+  vaultTranscriptSchema,
   vaultUploadStartSchema,
   vaultWriteSchema
 } from '@shared/all/validators';
@@ -49,19 +56,25 @@ import {
   vaultRole
 } from '@shared/vault-core/access';
 import { containsPattern, likeEscape } from '@shared/vault-core/like';
+import { readablePostSql } from '@shared/vault-core/postAccess';
 import { VaultChats } from './askChats';
 import { type AuditEntry, VaultAudit } from './audit';
 import { FolderChanges } from './folderChanges';
 import { VaultAskTools } from './askTools';
+import type { TranscriptSegment } from '@shared/all/domains/mediaTranscript';
 import type { VaultCategorize } from './categorize';
 import type { VaultDb } from './db';
 import type { Embedder } from './embedder';
 import { type FindingsRun, VaultEngagement } from './engagement';
 import type { FetchTagChanges, TagFeedSync } from './tagFeed';
 import type { PrivateTagModel } from './privateTags';
+import type { VaultHearing } from './hearing';
 import type { VaultIngest } from './ingest';
 import type { FsObjectStore } from '@shared/vault-core/objectStore';
-import { VaultPosts } from './posts';
+import { utc, VaultPosts } from './posts';
+import { type PostReader, type ThreadDump, VaultPostThreads } from './postThreads';
+import { RunnerFactiiis } from './runnerFactiiis';
+import { type FileWords, storeWords, wordRows } from './words';
 import { type FfmpegTools, findFfmpeg, type RunTool, trimRecordingFile, trimWorkspace } from './recordingTrim';
 import type { JobHandle, StartJob } from '../activity/registry';
 import type { RunnerOneDrive } from './oneDrive';
@@ -135,6 +148,8 @@ export type RunnerVaultOptions = {
   /** OneDrive folders synced into this store (oneDrive.ts). Runner's
    *  only: the Vault's files never leave the runner. */
   oneDrive?: RunnerOneDrive;
+  /** The store's own hearing: a file's timed lines (hearing.ts `cues`). */
+  hearing?: Pick<VaultHearing, 'cues'>;
 };
 
 /** Room left on the disk after a file, so a save never fills it. */
@@ -153,7 +168,7 @@ type PendingRecording = {
 };
 
 /** A recording's words as its file's rows (chunkPages' pieces). */
-export type RecordingWords = { text: string; page: number | null }[];
+export type RecordingWords = FileWords;
 
 /** The bytes free under `dir` (or its nearest folder that exists). */
 export function diskFreeBytes(dir: string): number | null {
@@ -170,6 +185,9 @@ export function diskFreeBytes(dir: string): number | null {
   }
 }
 
+/** Someone else asked to change the runner's own factiiis. */
+export const FACTIII_OWNER_ONLY = 'Only the owner of this runner changes its factiiis.';
+
 /** The owner asked to let someone into the Vault. */
 export const VAULT_SHARE_REFUSED =
   'Your Vault is never shared. Let people into Runner instead.';
@@ -183,25 +201,48 @@ export type VaultCaller = {
   members: Set<string>;
   readers: number[];
   caller: string;
+  /** A board member (role `board`): of `readers`' files they read only what
+   *  the rule lets them (vault-core/postAccess.ts). Absent: every file. */
+  viewer?: BoardViewer;
   /** A folder chat's scope (.specs/runner-chat-files.md "Folder scope"):
    *  every read for it is of the files under this folder only, and of no
    *  note. Absent: the whole store. */
   folder?: string | null;
 };
 
+/** A board member reading Runner: who, and the boards that let them in. */
+type BoardViewer = { userId: number; spaceIds: number[] };
+
+/** SQL: the upload `u` is a file `viewer` may read (public here, or carrying
+ *  a factiii shared with them); nothing for the owner and the people let in,
+ *  who read every file. */
+const readableBy = (viewer: BoardViewer | undefined): string =>
+  viewer
+    ? `AND EXISTS (
+         SELECT 1 FROM "_postUploads" vpu JOIN "Post" vp ON vp."id" = vpu."A"
+          WHERE vpu."B" = u."id" AND vp."parentPostId" IS NULL
+            AND ${readablePostSql('vp', viewer.userId, viewer.spaceIds)})`
+    : '';
+
 type UploadRow = {
   id: string;
   name: string | null;
   key: string;
   userId: number;
-  createdAt: Date;
+  /** ISO, UTC (posts.ts `utc`). */
+  createdAt: string;
   ingestStatus: RunnerVaultFile['ingestStatus'] | null;
   uploadSource: string;
   sha256: string | null;
+  isPublic: boolean;
 };
 
-const UPLOAD_COLUMNS =
-  'u."id", u."name", u."key", u."userId", u."createdAt", u."ingestStatus", u."uploadSource", u."sha256"';
+// The time is read as UTC text, never as the driver's Date: a time with no
+// zone is parsed in the machine's zone, which listed a file added in Chicago
+// six hours in the future.
+const UPLOAD_COLUMNS = `u."id", u."name", u."key", u."userId", ${utc('u."createdAt"')} AS "createdAt", u."ingestStatus", u."uploadSource", u."sha256",
+  EXISTS (SELECT 1 FROM "_postUploads" xpu JOIN "Post" xp ON xp."id" = xpu."A"
+           WHERE xpu."B" = u."id" AND xp."status" = 'PUBLISHED') AS "isPublic"`;
 
 /** The LIKE pattern of the names under `folder` (its subfolders too), or
  *  null for the whole store. */
@@ -223,6 +264,7 @@ export class RunnerVault {
   private members: Promise<Set<string>> | null = null;
   private chatStore: VaultChats | null = null;
   private postStore: VaultPosts | null = null;
+  private threadStore: VaultPostThreads | null = null;
   private engagementStore: VaultEngagement | null = null;
   private toolStore: VaultAskTools | null = null;
   private auditStore: VaultAudit | null = null;
@@ -296,6 +338,62 @@ export class RunnerVault {
   /** A file's page and the kept notes (posts.ts). */
   private get posts(): VaultPosts {
     return (this.postStore ??= new VaultPosts(this.db));
+  }
+
+  /** A file's post and the thread under it (postThreads.ts). */
+  private get threads(): VaultPostThreads {
+    return (this.threadStore ??= new VaultPostThreads(this.db));
+  }
+
+  /** What people wrote on a file's post, read here and put on its copy in
+   *  the other store by Move to… (daemonVault.ts). */
+  threadDump(uploadId: string): Promise<ThreadDump> {
+    return this.threads.dump(uploadId);
+  }
+
+  threadRestore(uploadId: string, dump: ThreadDump): Promise<void> {
+    return this.threads.restore(uploadId, dump);
+  }
+
+  /** The thread `postId` is in, with the file its top post is of. Someone's
+   *  own repost of a file they no longer read comes with no file: nothing
+   *  of it (name, tags, type) leaves, as its download is refused. */
+  private async thread(
+    postId: string,
+    who: PostReader,
+    caller: string
+  ): Promise<RunnerPostThread> {
+    const { topId, readsFile, post, replies } = await this.threads.thread(postId, who);
+    const files = readsFile ? await this.filesOfPosts([topId], caller) : null;
+    return { post, file: files?.get(topId) ?? null, replies };
+  }
+
+  /** The file each post is of, by the post's row id, as a list gives a
+   *  file (its tags and its own post). A repost answers with the file it
+   *  reposts. */
+  private async filesOfPosts(postIds: number[], caller: string): Promise<Map<number, RunnerVaultFile>> {
+    const rows = await this.db.query<UploadRow & { postId: number }>(
+      `SELECT ${UPLOAD_COLUMNS}, p."id" AS "postId"
+         FROM "Post" p
+         JOIN "_postUploads" pu ON pu."A" = COALESCE(p."repostId", p."id")
+         JOIN "Upload" u ON u."id" = pu."B"
+        WHERE p."id" = ANY($1::int[])`,
+      [postIds]
+    );
+    const ids = rows.map((row) => row.id);
+    const [tags, posts] = await Promise.all([
+      this.tagsOf(ids),
+      this.threads.ofUploads(ids, Number(caller))
+    ]);
+    const files = new Map<number, RunnerVaultFile>();
+    for (const row of rows) {
+      files.set(row.postId, {
+        ...(await this.toFile(row, caller)),
+        factiiiIds: tags.get(row.id) ?? [],
+        ...(posts.has(row.id) && { post: posts.get(row.id) })
+      });
+    }
+    return files;
   }
 
   /** The owner's viewing data from their devices (engagement.ts). */
@@ -394,8 +492,15 @@ export class RunnerVault {
       members,
       // A reader of a public board reads the owner's files, not the ones
       // members added for each other.
-      readers: role === 'reader' ? vaultReaders(this.ownerId, new Set()) : vaultReaders(this.ownerId, members),
-      caller: scope.role === 'owner' ? this.ownerId : scope.userId
+      // A board member too, and of those only what the rule lets them.
+      readers:
+        role === 'reader' || role === 'board'
+          ? vaultReaders(this.ownerId, new Set())
+          : vaultReaders(this.ownerId, members),
+      caller: scope.role === 'owner' ? this.ownerId : scope.userId,
+      ...(role === 'board' && scope.role === 'member'
+        ? { viewer: { userId: Number(scope.userId), spaceIds: scope.boardIds ?? [] } }
+        : {})
     };
   }
 
@@ -405,16 +510,16 @@ export class RunnerVault {
     payload: unknown,
     scope: VouchedScope
   ): Promise<unknown> {
-    const { role, members, readers, caller } = await this.enter(scope);
+    const { role, members, readers, caller, viewer } = await this.enter(scope);
     if (!vaultActionAllowed(role, action)) throw new Error(vaultOwnerOnly(action));
     switch (action) {
       case 'vaultStatus':
         // A reader never gets here (vault-core/access.ts READER_ACTIONS).
         return this.status(role === 'owner' ? 'owner' : 'member', readers, members);
       case 'vaultFiles':
-        return this.files(vaultFilesSchema.parse(payload ?? {}), readers, caller, true);
+        return this.files(vaultFilesSchema.parse(payload ?? {}), readers, caller, true, null, viewer);
       case 'vaultSearch':
-        return this.search(vaultSearchSchema.parse(payload), readers, caller);
+        return this.search(vaultSearchSchema.parse(payload), readers, caller, viewer);
       case 'vaultUploadStart': {
         // The cloud's ontology lock: no new file while a run sorts them.
         if (this.categorizer?.running()) throw new Error(CATEGORIZE_RUNNING);
@@ -440,9 +545,29 @@ export class RunnerVault {
       }
       case 'vaultWrite':
         return this.write(vaultWriteSchema.parse(payload), caller);
+      case 'vaultTranscript': {
+        const { uploadId, transcript, cues } = vaultTranscriptSchema.parse(payload);
+        return {
+          added: await this.addTranscript(uploadId, transcript, caller, cues)
+        } satisfies BoardAgentActionMap['vaultTranscript']['result'];
+      }
+      // A file's timed lines, of a file the caller may download.
+      case 'vaultTranscriptCues': {
+        const { uploadId } = vaultTranscriptCuesSchema.parse(payload);
+        const [row] = await this.db.query<{ id: string }>(
+          `SELECT u."id" FROM "Upload" u
+            WHERE u."id" = $1 AND u."userId" = ANY($2::int[]) ${readableBy(viewer)}`,
+          [uploadId, readers]
+        );
+        if (!row) throw new Error(NOT_HERE);
+        return ((await this.options.hearing?.cues(uploadId)) ?? {
+          state: 'none',
+          cues: []
+        }) satisfies BoardAgentActionMap['vaultTranscriptCues']['result'];
+      }
       // Its ticket is redeemed with `vaultRead`.
       case 'vaultDownload':
-        return this.download(vaultDownloadSchema.parse(payload).uploadId, readers);
+        return this.download(vaultDownloadSchema.parse(payload).uploadId, readers, viewer);
       case 'vaultRead': {
         const { ticket, offset, length } = vaultReadSchema.parse(payload);
         // A synced OneDrive file is read from Microsoft a range at a time.
@@ -468,6 +593,13 @@ export class RunnerVault {
         return this.share(memberId, shared);
       }
       // The owner's alone (vault-core/access.ts).
+      case 'vaultFactiiiShares':
+        return this.setFactiiiShares(vaultFactiiiSharesSchema.parse(payload));
+      case 'vaultPublicSet': {
+        const { uploadIds, isPublic } = vaultPublicSetSchema.parse(payload);
+        return this.setPublic(uploadIds, isPublic);
+      }
+      // The owner's alone (vault-core/access.ts).
       case 'vaultOneDrive':
         if (!this.options.oneDrive) throw new Error(RUNNER_ONEDRIVE_NO_VAULT);
         return this.options.oneDrive.handle(payload);
@@ -483,6 +615,53 @@ export class RunnerVault {
       }
       case 'vaultCategorizeCancel':
         return this.categorizeView(await this.categorize().cancel(Number(caller)));
+      // The runner's own factiiis (runnerFactiiis.ts): the owner's to make,
+      // change and tag with; anyone else reads the ones on files they read.
+      case 'vaultFactiii': {
+        const call = vaultFactiiiSchema.parse(payload);
+        const factiiis = new RunnerFactiiis(this.db, Number(this.ownerId));
+        if (call.op !== 'list') {
+          if (role !== 'owner') throw new Error(FACTIII_OWNER_ONLY);
+          return { factiiis: await factiiis.handle(call), published: await factiiis.published() };
+        }
+        // Which were published is the owner's to know.
+        return role === 'owner'
+          ? { factiiis: await factiiis.list(), published: await factiiis.published() }
+          : {
+              factiiis: await factiiis.list({
+                sql: `AND u."userId" = ANY($1::int[]) ${readableBy(viewer)}`,
+                params: [readers]
+              }),
+              published: []
+            };
+      }
+      // For whoever reads the post (postThreads.ts).
+      case 'vaultPost': {
+        const call = vaultPostSchema.parse(payload);
+        const who: PostReader = { userId: Number(caller), readers, viewer };
+        if (call.op === 'vote') return this.threads.vote(call.postId, call.type, who);
+        if (call.op === 'reposts') {
+          const reposts = await this.threads.reposts(who);
+          const files = await this.filesOfPosts(reposts.map((one) => one.ofId), caller);
+          return {
+            reposts: reposts.flatMap(({ post, ofId }) => {
+              const file = files.get(ofId);
+              return file ? [{ post, file }] : [];
+            })
+          };
+        }
+        if (call.op === 'repost') {
+          await this.threads.repost(call.postId, call.content, who);
+          return this.thread(call.postId, who, caller);
+        }
+        if (call.op === 'delete') {
+          await this.threads.remove(call.postId, who, role === 'owner');
+          return { deleted: true };
+        }
+        if (call.op === 'edit') await this.threads.edit(call.postId, call.content, who);
+        if (call.op === 'reply') await this.threads.reply(call.postId, call.content, who);
+        return this.thread(call.postId, who, caller);
+      }
       // The owner's too (vault-core/access.ts).
       case 'vaultFilePost': {
         const { uploadId } = vaultFilePostSchema.parse(payload);
@@ -528,9 +707,9 @@ export class RunnerVault {
     input: { query?: string; limit?: number; factiiiId?: number; folder?: string },
     cursor: FilesCursor | null
   ): Promise<BoardAgentActionMap['vaultFiles']['result']> {
-    const { role, readers, caller } = await this.enter(scope);
+    const { role, readers, caller, viewer } = await this.enter(scope);
     if (!vaultActionAllowed(role, 'vaultFiles')) throw new Error(vaultOwnerOnly('vaultFiles'));
-    return this.files(input, readers, caller, true, cursor);
+    return this.files(input, readers, caller, true, cursor, viewer);
   }
 
   /** The account that added this file, or null when it is not here: Move
@@ -600,12 +779,13 @@ export class RunnerVault {
       name: row.name ?? row.key,
       size: head?.size ?? 0,
       contentType: head?.contentType ?? 'application/octet-stream',
-      createdAt: new Date(row.createdAt).toISOString(),
+      createdAt: row.createdAt,
       ingestStatus: row.ingestStatus ?? 'PENDING',
       mine: String(row.userId) === caller,
       addedBy: String(row.userId) === caller ? null : String(row.userId),
       store: this.storeName,
       ...(synced ? { oneDrive: true as const } : {}),
+      ...(row.isPublic ? { isPublic: true as const } : {}),
       // Duplicates across stores are found by it in the app
       // (.specs/oakbox-stores.md "Copies in two places").
       ...(row.sha256 ? { sha256: row.sha256 } : {})
@@ -620,7 +800,8 @@ export class RunnerVault {
      *  do not read them. */
     withTags = false,
     /** Start after this row of another store (`listFor`). */
-    cursor: FilesCursor | null = null
+    cursor: FilesCursor | null = null,
+    viewer?: BoardViewer
   ): Promise<BoardAgentActionMap['vaultFiles']['result']> {
     const limit = input.limit ?? PAGE;
     const query = input.query?.trim() ?? '';
@@ -638,7 +819,7 @@ export class RunnerVault {
                    JOIN "Post" p ON p."id" = pu."A"
                    JOIN "PostContent" pc ON pc."postId" = p."id"
                   WHERE pu."B" = u."id" AND p."parentPostId" IS NULL
-                    AND p."status" = 'PRIVATE' AND pc."text" ILIKE $2))
+                    AND p."status" IN ('PRIVATE', 'PUBLISHED') AND pc."text" ILIKE $2))
           AND ($3::text IS NULL OR (u."createdAt", u."id") <
                (SELECT b."createdAt", b."id" FROM "Upload" b WHERE b."id" = $3))
           AND ($5::int IS NULL OR EXISTS (
@@ -647,6 +828,7 @@ export class RunnerVault {
                   WHERE pu."B" = u."id" AND c."factiiiId" = $5))
           AND ($6::text IS NULL OR (u."createdAt", u."id") < ($6::timestamp(3), $7::text))
           AND ($8::text IS NULL OR u."name" LIKE $8)
+          ${readableBy(viewer)}
         ORDER BY u."createdAt" DESC, u."id" DESC
         LIMIT $4`,
       [
@@ -661,12 +843,16 @@ export class RunnerVault {
       ]
     );
     const page = rows.slice(0, limit);
-    const tags = withTags ? await this.tagsOf(page.map((row) => row.id)) : null;
+    const ids = page.map((row) => row.id);
+    const tags = withTags ? await this.tagsOf(ids) : null;
+    // A list for a person's screen carries each file's post, for its card.
+    const posts = withTags ? await this.threads.ofUploads(ids, Number(caller)) : null;
     return {
       files: await Promise.all(
         page.map(async (row) => ({
           ...(await this.toFile(row, caller)),
-          ...(tags && { factiiiIds: tags.get(row.id) ?? [] })
+          ...(tags && { factiiiIds: tags.get(row.id) ?? [] }),
+          ...(posts?.has(row.id) && { post: posts.get(row.id) })
         }))
       ),
       more: rows.length > limit
@@ -699,11 +885,12 @@ export class RunnerVault {
   private async search(
     input: { query: string; limit?: number; folder?: string | null },
     readers: number[],
-    caller: string
+    caller: string,
+    viewer?: BoardViewer
   ): Promise<BoardAgentActionMap['vaultSearch']['result']> {
     const limit = input.limit ?? PAGE;
     const folder = input.folder ?? null;
-    const words = await this.words(input.query, limit, readers, caller, folder);
+    const words = await this.words(input.query, limit, readers, caller, folder, viewer);
     if (words.length > 0) {
       return { hits: words.map((file) => ({ ...file, distance: null })), mode: 'words' };
     }
@@ -723,9 +910,10 @@ export class RunnerVault {
          JOIN "PostContent" pc ON pc."postId" = p."id"
          JOIN "SearchVector" sv ON sv."postContentId" = pc."id"
         WHERE u."userId" = ANY($1::int[])
-          AND p."parentPostId" IS NULL AND p."status" = 'PRIVATE'
+          AND p."parentPostId" IS NULL AND p."status" IN ('PRIVATE', 'PUBLISHED')
           AND ($4::text IS NULL OR u."name" LIKE $4)
           AND ${notKeep('u."name"')}
+          ${readableBy(viewer)}
         GROUP BY u."id"
         ORDER BY "distance" ASC, u."id" ASC
         LIMIT $3`,
@@ -753,9 +941,10 @@ export class RunnerVault {
     limit: number,
     readers: number[],
     caller: string,
-    folder: string | null = null
+    folder: string | null = null,
+    viewer?: BoardViewer
   ): Promise<RunnerVaultFile[]> {
-    const listed = await this.files({ query, limit, folder }, readers, caller);
+    const listed = await this.files({ query, limit, folder }, readers, caller, false, null, viewer);
     const files = listed.files.filter((file) => !file.name.endsWith(`/${FOLDER_KEEP_FILE}`));
     const trimmed = query.trim();
     if (folder || trimmed.length < VAULT_SEARCH_MIN_CHARS || files.length >= limit) return files;
@@ -928,7 +1117,7 @@ export class RunnerVault {
       // Upload, Post, its content rows and the link, together.
       await this.db.batch([
         ...this.fileRows(id, key, name, caller, head.contentType, sha256),
-        ...this.wordRows(id, words)
+        ...wordRows(id, words)
       ]);
     } catch (err) {
       await this.store.delete(key);
@@ -944,26 +1133,6 @@ export class RunnerVault {
     return { received, file: await this.toFile(row, caller) };
   }
 
-  /** A recording's words as its file's rows after its path, and the file
-   *  marked as heard. Nothing with no words. */
-  private wordRows(id: string, words: RecordingWords) {
-    if (words.length === 0) return [];
-    return [
-      {
-        sql: `INSERT INTO "PostContent" ("postId", "seq", "text", "page")
-              SELECT pu."A", t.seq, t.text, t.page
-                FROM "_postUploads" pu,
-                     unnest($2::int[], $3::text[], $4::int[]) AS t(seq, text, page)
-               WHERE pu."B" = $1`,
-        params: [id, words.map((_, i) => i + 2), words.map((w) => w.text), words.map((w) => w.page)]
-      },
-      {
-        sql: `UPDATE "Upload" SET "transcriptSource" = 'SPEECH' WHERE "id" = $1`,
-        params: [id]
-      }
-    ];
-  }
-
   /** A recording's words (its rows after its path), for its copy
    *  (recordingJobs.ts). */
   async recordingWords(uploadId: string): Promise<RecordingWords> {
@@ -977,14 +1146,27 @@ export class RunnerVault {
   }
 
   /** Words for a file stored with none (a recording's copy). */
-  async addRecordingWords(uploadId: string, words: RecordingWords): Promise<void> {
+  async addRecordingWords(uploadId: string, words: RecordingWords, cues?: TranscriptSegment[]): Promise<void> {
     if (words.length === 0) return;
-    // Read again: the ingest may have embedded the file before its words.
-    await this.db.batch([
-      ...this.wordRows(uploadId, words),
-      { sql: `UPDATE "Upload" SET "ingestStatus" = 'PENDING' WHERE "id" = $1`, params: [uploadId] }
-    ]);
+    await storeWords(this.db, uploadId, words, false, cues);
     this.ingest?.kick();
+  }
+
+  /** An added file's words, heard on the device that sent it and following
+   *  it (.specs/runner-vault.md "Speech"): the caller's own file, and only
+   *  one that has no rows past its path yet. */
+  private async addTranscript(uploadId: string, transcript: string, caller: string, cues?: TranscriptSegment[]): Promise<boolean> {
+    const [file] = await this.db.query<{ heard: boolean }>(
+      `SELECT EXISTS (
+                SELECT 1 FROM "PostContent" pc JOIN "_postUploads" pu ON pu."A" = pc."postId"
+                 WHERE pu."B" = u."id" AND pc."seq" > 1
+              ) AS "heard"
+         FROM "Upload" u WHERE u."id" = $1 AND u."userId" = $2`,
+      [uploadId, Number(caller)]
+    );
+    if (!file || file.heard) return false;
+    await this.addRecordingWords(uploadId, chunkPages([{ text: transcript }]), cues);
+    return true;
   }
 
   /** A new file's rows: its Upload, its Post with the path as its text, and
@@ -1078,10 +1260,12 @@ export class RunnerVault {
 
   private async download(
     uploadId: string,
-    readers: number[]
+    readers: number[],
+    viewer?: BoardViewer
   ): Promise<BoardAgentActionMap['vaultDownload']['result']> {
     const [row] = await this.db.query<UploadRow>(
-      `SELECT ${UPLOAD_COLUMNS} FROM "Upload" u WHERE u."id" = $1 AND u."userId" = ANY($2::int[])`,
+      `SELECT ${UPLOAD_COLUMNS} FROM "Upload" u
+        WHERE u."id" = $1 AND u."userId" = ANY($2::int[]) ${readableBy(viewer)}`,
       [uploadId, readers]
     );
     if (row?.uploadSource === 'ONEDRIVE') {
@@ -1182,5 +1366,81 @@ export class RunnerVault {
     const members = await this.memberIds();
     this.onMembers([...members]);
     return this.status('owner', vaultReaders(this.ownerId, members), members);
+  }
+
+  /** The factiiis the owner shared with a person or a board
+   *  (.specs/factiiis.md → Sharing): the whole list, replacing the one kept.
+   *  Runner only; the Vault is never shared. With `prune` (the server's
+   *  copy of the list, daemon.ts `runner:factiii-shares`) nothing is added:
+   *  only what is kept here and not in the list goes. */
+  private async setFactiiiShares({
+    shares,
+    prune
+  }: BoardAgentActionMap['vaultFactiiiShares']['payload']): Promise<
+    BoardAgentActionMap['vaultFactiiiShares']['result']
+  > {
+    if (this.storeName === 'vault') throw new Error(VAULT_SHARE_REFUSED);
+    const owner = Number(this.ownerId);
+    if (prune) {
+      const gone = await this.db.query(
+        `DELETE FROM "FactiiiShare" fs
+          WHERE fs."ownerId" = $1 AND NOT EXISTS (
+            SELECT 1 FROM json_to_recordset($2::json) AS s("factiiiId" int, "userId" int, "spaceId" int)
+             WHERE s."factiiiId" = fs."factiiiId"
+               AND s."userId" IS NOT DISTINCT FROM fs."userId"
+               AND s."spaceId" IS NOT DISTINCT FROM fs."spaceId")
+          RETURNING fs."id"`,
+        [owner, JSON.stringify(shares)]
+      );
+      if (gone.length > 0) this.onMembers([...(await this.memberIds())]);
+      return { shares: shares.length };
+    }
+    await this.db.batch([
+      { sql: 'DELETE FROM "FactiiiShare" WHERE "ownerId" = $1', params: [owner] },
+      ...shares.map((share) => ({
+        sql: `INSERT INTO "FactiiiShare" ("factiiiId", "ownerId", "userId", "spaceId")
+              VALUES ($1, $2, $3, $4) ON CONFLICT DO NOTHING`,
+        params: [share.factiiiId, owner, share.userId, share.spaceId]
+      }))
+    ]);
+    this.onMembers([...(await this.memberIds())]);
+    return { shares: shares.length };
+  }
+
+  /** Make the owner's files public on this runner (read by everyone let
+   *  onto it), or private again. Runner only. */
+  private async setPublic(
+    uploadIds: string[],
+    isPublic: boolean
+  ): Promise<BoardAgentActionMap['vaultPublicSet']['result']> {
+    if (this.storeName === 'vault') throw new Error(VAULT_SHARE_REFUSED);
+    const rows = await this.db.query<{ id: number }>(
+      `UPDATE "Post" SET "status" = $3::"PostStatus"
+        WHERE "userId" = $2 AND "parentPostId" IS NULL AND "status" = $4::"PostStatus"
+          AND "id" IN (SELECT pu."A" FROM "_postUploads" pu WHERE pu."B" = ANY($1::text[]))
+        RETURNING "id"`,
+      [
+        uploadIds,
+        Number(this.ownerId),
+        isPublic ? 'PUBLISHED' : 'PRIVATE',
+        isPublic ? 'PRIVATE' : 'PUBLISHED'
+      ]
+    );
+    this.onMembers([...(await this.memberIds())]);
+    return { changed: rows.length };
+  }
+
+  /** Whether the owner shares anything here with the boards this runner is
+   *  on: a factiii share, or a public file. Until then the runner names no
+   *  board to the server, and no board member is sent here. */
+  async sharesWithBoards(): Promise<boolean> {
+    if (this.storeName === 'vault') return false;
+    const [row] = await this.db.query<{ shared: boolean }>(
+      `SELECT EXISTS (SELECT 1 FROM "FactiiiShare" WHERE "ownerId" = $1)
+           OR EXISTS (SELECT 1 FROM "Post" p WHERE p."userId" = $1 AND p."status" = 'PUBLISHED'
+                        AND EXISTS (SELECT 1 FROM "_postUploads" pu WHERE pu."A" = p."id")) AS "shared"`,
+      [Number(this.ownerId)]
+    );
+    return row?.shared === true;
   }
 }

@@ -36,6 +36,7 @@ import { CONFIG_DIR } from './paths';
 import { ollamaModelsOnDisk } from './vault/askEngines';
 import { installEmbedder, removeEmbedder, runStep } from './vault/embedderInstall';
 import { installEngine, removeEngine, vaultPaths } from './vault/engine';
+import { installTranscriber, removeTranscriber } from './vault/transcriberInstall';
 
 // The real machine behind PartsManager: the doctor's own probes and fixes,
 // the ledger of tools `parts add` installed, the Local AI service and its
@@ -110,6 +111,8 @@ function partsMachine(server?: ServerRead): PartsMachine {
         await installEngine(vaultPaths(CONFIG_DIR).engine, onLine);
       } else if (result.fix?.kind === 'install' && result.fix.tool === 'vault-embedder') {
         await installEmbedder({ run: runStep, runnerDir: CONFIG_DIR }, onLine);
+      } else if (result.fix?.kind === 'install' && result.fix.tool === 'vault-transcriber') {
+        await installTranscriber({ run: runStep, runnerDir: CONFIG_DIR }, onLine);
       } else if (result.fix?.kind === 'install' && result.fix.tool === 'local-ai-model') {
         await pullModel(localAi.model, onLine);
       } else if (result.fix?.kind === 'install') {
@@ -123,6 +126,9 @@ function partsMachine(server?: ServerRead): PartsMachine {
       else if (bin === 'vault-embedder') {
         removeEmbedder(CONFIG_DIR);
         onLine('Removed the vault’s search models. The vectors already made stay with the files.');
+      } else if (bin === 'vault-transcriber') {
+        removeTranscriber(CONFIG_DIR);
+        onLine('Removed the vault’s speech model. The words already heard stay with the files.');
       } else if (bin === 'local-ai-model') await removeModels(localAi.model, onLine);
       else await uninstallTool(target, bin, onLine);
     },

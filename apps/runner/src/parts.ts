@@ -186,6 +186,23 @@ export const PARTS: PartDef[] = [
     platforms: ['darwin', 'linux'],
     needs: ['vault-storage'],
     moduleOnly: true
+  },
+  {
+    id: 'vault-transcripts',
+    title: 'Vault transcripts',
+    description:
+      'Hears your vault’s videos and audio on this machine, however long, so you can search them by what was said. Free; nothing leaves this machine.',
+    requires: ['vault-transcriber'],
+    // Measured on a Mac: Python 3.12 (66 MB), faster-whisper and its
+    // packages (188 MB), the whisper base model (141 MB).
+    diskMb: 400,
+    // Only while a file is heard (vault/transcriber.ts): about 900 MB
+    // measured, the model and five minutes of sound.
+    memoryMb: 900,
+    // The machines Vault search runs on (vault/transcriberInstall.ts).
+    platforms: ['darwin', 'linux'],
+    needs: ['vault-storage'],
+    moduleOnly: true
   }
 ];
 
@@ -220,7 +237,7 @@ export const MODULES: ModuleDef[] = [
     title: 'Runner and Vault for Oakbox',
     description:
       'Your files, kept and searched on this machine, never in Factiii.',
-    parts: ['vault-storage', 'vault-search']
+    parts: ['vault-storage', 'vault-search', 'vault-transcripts']
   },
   {
     id: 'local-ai',
@@ -236,7 +253,7 @@ export const KEEP_TOOLS: ReadonlySet<string> = new Set(['node', 'git', 'script']
 
 /** What a second runner may remove: these live in its own folder. Every other
  *  tool (and Ollama's models) is the machine's, in use by the main runner. */
-const OWN_FOLDER_TOOLS: ReadonlySet<string> = new Set(['vault-engine', 'vault-embedder']);
+const OWN_FOLDER_TOOLS: ReadonlySet<string> = new Set(['vault-engine', 'vault-embedder', 'vault-transcriber']);
 
 /** The parts this platform can have. On Windows the tools only exist inside
  *  WSL, where the runner is installed again, so only the connector is here. */

@@ -5,6 +5,8 @@ import path from 'node:path';
 import { ASK_CHAT_MIGRATIONS } from './askChats';
 import type { DbLoad, DbReply, DbRequest, Statement } from './dbProtocol';
 import { ENGAGEMENT_MIGRATIONS } from './engagement';
+import { HEARING_MIGRATIONS } from './hearingMigrations';
+import { FACTIII_MIGRATIONS } from './runnerFactiiis';
 import { ONEDRIVE_MIGRATIONS } from './oneDriveMigrations';
 import { VAULT_MIGRATIONS } from './migrations.generated';
 
@@ -192,7 +194,9 @@ export async function migrate(db: VaultDb): Promise<string[]> {
     ...VAULT_MIGRATIONS,
     ...ASK_CHAT_MIGRATIONS,
     ...ENGAGEMENT_MIGRATIONS,
-    ...ONEDRIVE_MIGRATIONS
+    ...ONEDRIVE_MIGRATIONS,
+    ...HEARING_MIGRATIONS,
+    ...FACTIII_MIGRATIONS
   ]) {
     if (done.has(migration.id)) continue;
     await db.batch([

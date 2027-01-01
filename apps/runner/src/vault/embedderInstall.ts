@@ -25,19 +25,24 @@ export const EMBEDDER_VERSION = 2;
 /** The Linux machines the ONNX build was proven on. */
 const LINUX_ARCHES = new Set(['arm64', 'x64']);
 const PYTHON = '3.12';
+/** The torch the conversions were proven on. Pinned on a Mac too: torch
+ *  2.16 has no `torch.jit.trace`, which convert_text.py calls. */
+const TORCH = ['torch==2.14.1', 'torchvision==0.29.1'];
+/** Pinned too: open_clip 4's text encoder exports an `alias` node that
+ *  coremltools 9 cannot convert (convert_clip.py). */
+const OPEN_CLIP = 'open_clip_torch==3.3.0';
 /** What setup.sh adds for the conversion only (never imported to serve). */
-const BUILD_PACKAGES = ['torch', 'torchvision', 'open_clip_torch', 'transformers==4.46.3'];
+const BUILD_PACKAGES = [...TORCH, OPEN_CLIP, 'transformers==4.46.3'];
 /** Linux: torch from its CPU index (PyPI's x64 wheel pulls in CUDA, about
  *  3 GB), then the rest from PyPI with that torch kept. The pins are the
  *  ones the parity was proven on. */
 const TORCH_CPU = [
   '--index-url',
   'https://download.pytorch.org/whl/cpu',
-  'torch==2.14.1',
-  'torchvision==0.29.1'
+  ...TORCH
 ];
 const ONNX_BUILD_PACKAGES = [
-  'open_clip_torch',
+  OPEN_CLIP,
   'transformers==4.46.3',
   'onnx',
   'onnxscript',
@@ -124,10 +129,10 @@ export function embedderInstalled(
 /** Where each source file is: beside the built cli.js once packed
  *  (`pnpm bundle:embedder`), else in the checkout. Exported for the tests,
  *  as are onPath and conversionDone. */
-export function findSource(name: string, from: string = __dirname): string | null {
+export function findSource(name: string, from: string = __dirname, folder = 'embedder'): string | null {
   const dirs = [
-    path.join(from, '..', 'embedder'),
-    path.join(from, '..', '..', 'embedder'),
+    path.join(from, '..', folder),
+    path.join(from, '..', '..', folder),
     path.join(from, '..', '..', '..', 'services', 'embedder'),
     path.join(from, '..', '..', '..', '..', 'services', 'embedder')
   ];

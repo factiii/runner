@@ -6,11 +6,15 @@
 // vault.prisma from this, and Prisma writes the SQL from vault.prisma.
 
 /** Files (Post + PostContent), uploads, vectors, synced folders and the
- *  share table: the card's "files, uploads, vectors, permissions". Then a
+ *  share tables (who is let in, and the factiiis shared with a person or a
+ *  board): the card's "files, uploads, vectors, permissions". Then a
  *  file's categories, as the cloud keeps them: a tag per category
  *  (PostFactiiiCount, its PostFactiii) and the place or date it read
  *  (SpaceTime). The categories themselves (Factiii) stay on Factiii: a tag
- *  keeps the factiii's id as a plain column. */
+ *  keeps the factiii's id as a plain column. Then a post's votes (Vote), one
+ *  a person a post, as the server keeps them (.specs/posts.md "Posts on a
+ *  runner"). Then the factiiis made on the runner itself (Factiii), which
+ *  never leave it unless their owner publishes them. */
 const VAULT_MODELS = [
   'Upload',
   'Post',
@@ -19,10 +23,21 @@ const VAULT_MODELS = [
   'MediaVector',
   'VaultFolder',
   'VaultShare',
+  'FactiiiShare',
   'PostFactiiiCount',
   'PostFactiii',
-  'SpaceTime'
+  'SpaceTime',
+  'Vote',
+  'Factiii'
 ] as const;
+
+/** Vault models kept with no relation in or out: every relation to one, and
+ *  every relation it has, is dropped and the id columns stay plain. Factiii
+ *  is one: a runner's own factiiis are rows here, but a tag or a share on a
+ *  runner mostly names a factiii that lives on Factiii's server and is no
+ *  row here, so a foreign key would refuse it
+ *  (.specs/factiiis.md "Factiiis on a runner"). */
+const UNLINKED_MODELS: ReadonlySet<string> = new Set(['Factiii']);
 
 type Block = { kind: 'model' | 'enum'; name: string; lines: string[] };
 
@@ -85,8 +100,9 @@ function attributeFields(line: string): string[] {
     .filter(Boolean);
 }
 
-/** One model with every relation to a model outside `keep` taken out, and
- *  the comment block written right above each dropped field with it. */
+/** One model with every relation to a model outside `keep` taken out (and
+ *  every relation to or from an unlinked model), and the comment block
+ *  written right above each dropped field with it. */
 function pruneModel(
   block: Block,
   keep: ReadonlySet<string>,
@@ -102,7 +118,13 @@ function pruneModel(
       continue;
     }
     const field = fieldOf(line);
-    if (field && modelNames.has(field.type) && !keep.has(field.type)) {
+    if (
+      field &&
+      modelNames.has(field.type) &&
+      (!keep.has(field.type) ||
+        UNLINKED_MODELS.has(field.type) ||
+        UNLINKED_MODELS.has(block.name))
+    ) {
       dropped.add(field.name);
       comments = [];
       continue;
@@ -110,10 +132,13 @@ function pruneModel(
     if (trimmed.startsWith('@@')) {
       const names = attributeFields(trimmed);
       // A trigram index needs pg_trgm, which the vault's PGlite does not load
-      // (only vector): its migration would fail on every runner.
+      // (only vector): its migration would fail on every runner. The server's
+      // hand-written HNSW indexes are declared there by name only; cut here
+      // one would come out as a b-tree on the vector column.
       if (
         names.some((name) => dropped.has(name)) ||
-        trimmed.includes('gin_trgm_ops')
+        trimmed.includes('gin_trgm_ops') ||
+        trimmed.includes('_hnsw_idx')
       ) {
         comments = [];
         continue;
@@ -123,6 +148,8 @@ function pruneModel(
     comments = [];
   }
   out.push(...comments);
+  // A dropped last attribute leaves the blank line that set it apart.
+  while (out.length > 0 && out[out.length - 1].trim() === '') out.pop();
   return out;
 }
 

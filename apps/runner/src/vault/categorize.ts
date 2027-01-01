@@ -448,7 +448,9 @@ export class VaultCategorize {
         ? [...tags, { id: aiResearchId, data: null, number: null, place: null, when: null }]
         : tags;
     await this.db.batch([
-      { sql: 'DELETE FROM "PostFactiiiCount" WHERE "postId" = $1', params: [file.postId] },
+      // The owner's own runner-only tags (ids below zero, runnerFactiiis.ts)
+      // are theirs: a run replaces only the tags it gave.
+      { sql: 'DELETE FROM "PostFactiiiCount" WHERE "postId" = $1 AND "factiiiId" > 0', params: [file.postId] },
       ...all.map((tag) => ({
         sql: `WITH c AS (
                 INSERT INTO "PostFactiiiCount" ("factiiiId", "postId")

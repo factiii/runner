@@ -44,8 +44,9 @@ export type ProviderInfo = {
    *  runs through the same code as claude; codex has its own. */
   dialect: 'claude' | 'codex';
   /** How to ask the CLI whether it is signed in. `field` names a boolean in
-   *  its JSON output; without it, exiting 0 is the answer. */
-  status: { command: string; field?: string };
+   *  its JSON output; without it, exiting 0 is the answer. `expiresField`
+   *  names the ISO time the sign-in ends, where the CLI says. */
+  status: { command: string; field?: string; expiresField?: string };
   /** How to sign the CLI out. The CLI owns where the credentials live, so it
    *  is the only thing that can reliably clear them. */
   logoutCommand: string;
@@ -57,7 +58,12 @@ export const PROVIDERS: Record<AgentProvider, ProviderInfo> = {
     vendor: 'Anthropic',
     bin: 'claude',
     dialect: 'claude',
-    status: { command: 'claude auth status --json', field: 'loggedIn' },
+    // `loginExpiresAt` checked against claude 2.1.358.
+    status: {
+      command: 'claude auth status --json',
+      field: 'loggedIn',
+      expiresField: 'loginExpiresAt'
+    },
     logoutCommand: 'claude auth logout'
   },
   codex: {
@@ -65,7 +71,7 @@ export const PROVIDERS: Record<AgentProvider, ProviderInfo> = {
     vendor: 'OpenAI',
     bin: 'codex',
     dialect: 'codex',
-    // Prints "Not logged in" and exits 1; no JSON mode.
+    // Prints "Not logged in" and exits 1; no JSON mode, and no end date.
     status: { command: 'codex login status' },
     logoutCommand: 'codex logout'
   },

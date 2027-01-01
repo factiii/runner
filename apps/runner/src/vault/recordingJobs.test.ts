@@ -299,6 +299,109 @@ describe('a long recording edited on the runner', () => {
     assert.equal(await bytesOf('runner', second.id), 'TWO');
   });
 
+  it('makes a video with a transition and a sound under it, each file read as a clip is', async () => {
+    const first = await save('runner', Buffer.from('ONE'));
+    const music = await save('runner', Buffer.from('SONG'));
+    const asked: string[][] = [];
+    const tools: RunTool = async (file, args) => {
+      asked.push(args);
+      if (args.includes('json'))
+        return JSON.stringify({
+          streams: [{ codec_type: 'video', width: 1280, height: 720 }, { codec_type: 'audio' }],
+          format: { duration: '4' }
+        });
+      return fakeTools(file, args, 0);
+    };
+    const recordings = jobsWith({ runTool: tools });
+    const { jobId } = await recordings.compose(
+      {
+        clips: [
+          { from: { store: 'runner', uploadId: first.id }, transition: { type: 'fade', durationSec: 1 } },
+          { from: { store: 'runner', uploadId: first.id } }
+        ],
+        audio: [{ from: { store: 'runner', uploadId: music.id }, startSec: 1, volume: 0.5, fadeOutSec: 2 }],
+        duck: 0.5,
+        to: { store: 'runner' },
+        name: 'with-music.mp4',
+        vertical: false,
+        captions: false
+      },
+      OWNER
+    );
+    const done = await finished(recordings, jobId);
+    assert.equal(done.status, 'done', done.error ?? '');
+    const encode = asked.find((args) => args.includes('-filter_complex'))!;
+    assert.equal(encode.filter((arg) => arg === '-i').length, 3);
+    const filters = encode[encode.indexOf('-filter_complex') + 1];
+    assert.match(filters, /xfade=transition=fade:duration=1:offset=3\[vc\]/);
+    // 4 + 4 − 1 = 7 s of video: the 4 s sound from 1 s ends at 5.
+    assert.ok(filters.includes("[ac]volume=0.5:enable='between(t,1,5)'[ad]"), filters);
+    assert.ok(filters.includes('[2:a]atrim=start=0:end=4,asetpts=PTS-STARTPTS,volume=0.5,afade=t=out:st=2:d=2,'), filters);
+    assert.equal(await bytesOf('runner', music.id), 'SONG');
+    await assert.rejects(
+      recordings.compose(
+        {
+          clips: [{ from: { store: 'runner', uploadId: first.id }, transition: { type: 'spin', durationSec: 1 } }],
+          to: { store: 'runner' },
+          name: 'x.mp4',
+          vertical: false,
+          captions: false
+        },
+        OWNER
+      )
+    );
+  });
+
+  it('makes a video with overlays: a video and an image read as a clip is, drawn in their boxes, the video’s sound mixed in', async () => {
+    const first = await save('runner', Buffer.from('ONE'));
+    const camera = await save('runner', Buffer.from('CAM'));
+    const picture = await save('runner', Buffer.from('PIC'));
+    const asked: string[][] = [];
+    const tools: RunTool = async (file, args) => {
+      asked.push(args);
+      if (args.includes('json'))
+        return JSON.stringify({
+          streams: [{ codec_type: 'video', width: 1280, height: 720 }, { codec_type: 'audio' }],
+          // The third file probed is the image: it has no length.
+          format: asked.filter((a) => a.includes('json')).length === 3 ? {} : { duration: '4' }
+        });
+      return fakeTools(file, args, 0);
+    };
+    const recordings = jobsWith({ runTool: tools });
+    const compose = {
+      clips: [{ from: { store: 'runner', uploadId: first.id } }],
+      overlays: [
+        { from: { store: 'runner', uploadId: camera.id }, startSec: 1, x: 0.05, y: 0.6, w: 0.25, shape: 'circle', border: true },
+        { from: { store: 'runner', uploadId: picture.id }, image: true, startSec: 0, lengthSec: 2, x: 0.5, y: 0, w: 0.5 }
+      ],
+      to: { store: 'runner' },
+      name: 'with-overlays.mp4',
+      vertical: false,
+      captions: false
+    };
+    const { jobId } = await recordings.compose(compose, OWNER);
+    const done = await finished(recordings, jobId);
+    assert.equal(done.status, 'done', done.error ?? '');
+    const encode = asked.find((args) => args.includes('-filter_complex'))!;
+    assert.equal(encode.filter((arg) => arg === '-i').length, 3);
+    assert.ok(encode.join(' ').includes('-loop 1 -framerate 30 -t 4 -i'), encode.join(' '));
+    const filters = encode[encode.indexOf('-filter_complex') + 1];
+    assert.ok(filters.includes("crop='min(iw\\,ih)':'min(iw\\,ih)',scale=320:320,"), filters);
+    assert.ok(filters.includes("[o0r0][p0]overlay=x=64:y=432:eof_action=pass:enable='between(t,1,4)'[o0p0]"), filters);
+    assert.ok(filters.includes("[o0p0][p1]overlay=x=640:y=0:eof_action=pass:enable='between(t,0,2)'[o1p1]"), filters);
+    assert.ok(filters.includes('[1:a]atrim=start=0:end=3,'), filters);
+    assert.equal(encode[encode.indexOf('-map') + 1], '[o1p1]');
+    assert.equal(await bytesOf('runner', camera.id), 'CAM');
+    // A box outside the frame, a shape that is not one, too many.
+    const bad = (overlay: object) =>
+      assert.rejects(recordings.compose({ ...compose, overlays: [{ ...compose.overlays[0], ...overlay }] }, OWNER));
+    await bad({ x: 1.2 });
+    await bad({ w: 0.01 });
+    await bad({ shape: 'star' });
+    await bad({ fadeInSec: 2 });
+    await assert.rejects(recordings.compose({ ...compose, overlays: Array.from({ length: 7 }, () => compose.overlays[0]) }, OWNER));
+  });
+
   it('refuses captions an ffmpeg cannot draw', async () => {
     const file = await save('runner', Buffer.from('ONE'));
     const compose = {
@@ -310,6 +413,12 @@ describe('a long recording edited on the runner', () => {
     };
     await assert.rejects(jobsWith().compose(compose, OWNER), (err: Error) => err.message === RUNNER_NO_CAPTIONS);
     await assert.rejects(jobsWith().compose(compose, MEMBER), /owner/);
+    // Text and stickers are drawn the same way; a bad one is not a request.
+    const mark = { startSec: 0, lengthSec: 2, x: 0.1, y: 0.1, size: 0.06, color: '#ffffff', text: 'Hello' };
+    const marked = (marks: object[]) => jobsWith().compose({ ...compose, captions: false, marks }, OWNER);
+    await assert.rejects(marked([mark]), (err: Error) => err.message === RUNNER_NO_CAPTIONS);
+    await assert.rejects(marked([{ ...mark, sticker: 'star' }]), (err: Error) => err.message !== RUNNER_NO_CAPTIONS);
+    await assert.rejects(marked(Array.from({ length: 13 }, () => mark)), (err: Error) => err.message !== RUNNER_NO_CAPTIONS);
   });
 
   it('answers a job it does not know (a restart since) as failed', () => {

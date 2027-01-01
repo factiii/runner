@@ -156,6 +156,7 @@ model Post {
   // Counter writes (viewCount, voteCount, trendingRank) therefore go through raw
   // SQL in helpers/counterWrites.ts, which the Prisma client does not stamp.
   updatedAt            DateTime           @default(now()) @updatedAt
+  votes                Vote[]
   uploads              Upload[]           @relation("postUploads")
   parentPost           Post?              @relation("reply", fields: [parentPostId], references: [id], onDelete: Cascade)
   parentPostId         Int?
@@ -319,6 +320,21 @@ model VaultShare {
   @@index([memberId, status])
 }
 
+model FactiiiShare {
+  id        Int      @id @default(autoincrement())
+  factiiiId Int
+  ownerId   Int
+  userId    Int?
+  spaceId   Int?
+  createdAt DateTime @default(now())
+
+  @@unique([factiiiId, ownerId, userId])
+  @@unique([factiiiId, ownerId, spaceId])
+  @@index([userId])
+  @@index([spaceId])
+  @@index([ownerId])
+}
+
 model PostFactiiiCount {
   id           Int           @id @default(autoincrement())
   count        Int           @default(1) // Count of how many times this factiii has been attached to this post
@@ -384,6 +400,95 @@ model SpaceTime {
   postFactiiiId    Int
 
   @@index([postFactiiiId])
+}
+
+model Vote {
+  post      Post     @relation(fields: [postId], references: [id], onDelete: Cascade)
+  postId    Int
+  userId    Int
+  type      VoteType
+  createdAt DateTime @default(now()) @updatedAt
+
+  @@id([postId, userId])
+  @@index([userId])
+}
+
+model Factiii {
+  id                   Int                    @id @default(autoincrement())
+  count                Int                    @default(0)
+  data                 String?
+  createdAt            DateTime               @default(now())
+  // Was missing @updatedAt, so it never auto-bumped — the sitemap <lastmod>
+  // only reflected creation. @updatedAt is client-side (no DDL/migration), it
+  // just makes Prisma stamp the column on writes (e.g. new tagged posts).
+  updatedAt            DateTime               @default(now()) @updatedAt
+  status               FactiiiStatus          @default(APPROVED) //PostFactiiiCount and UserFactiiiCount depends on factiii being approved
+  // The DELETED lifecycle (.specs/deletion.md → Factiii DELETED and the scrub), as on
+  // Post. When a DELETED factiii is due to be scrubbed; every delete path sets
+  // it, and it is the end of the restore window. A space delete gives its
+  // factiiis the space's value, which is how admin.restoreSpace finds them.
+  deletionScheduledAt  DateTime?
+  deletedById          Int?
+  // The status the delete replaced, which a restore puts back: a PENDING
+  // factiii must not come back APPROVED past review.
+  statusBeforeDelete   FactiiiStatus?
+  // Set by the scrub: name, slug, description, data, images, rules, pins and
+  // reply config are gone, and nothing may restore the row.
+  scrubbedAt           DateTime?
+  types                FactiiiType[]          @default([])
+  requirements         FactiiiRequirement[]   @default([])
+  slug                 String
+  name                 String
+  description          String?
+  // Who may tag posts with this factiii, read from SpaceMember.roles
+  // (.specs/factiiis.md → Who can tag). ANYONE = no check.
+  tagScope             FactiiiTagScope        @default(ANYONE)
+  // Bumped by every factiiis.update, the version an edit form sends back as
+  // `expectedVersion` (.specs/factiiis.md → Edit conflicts). Not updatedAt:
+  // tagging and reordering lists move that.
+  version              Int                    @default(0)
+  // When `description` last changed (factiiis.update). `updatedAt` cannot say:
+  // it moves on every write. On a ROOT the description is the rule the vault
+  // tagger applies, so a file categorized before this is offered a rescan
+  // (helpers/vaultRetag.ts → countStale). Null = not edited since the column.
+  ruleUpdatedAt        DateTime?
+  avatarId             String?
+  bannerId             String?
+  userId               Int // owner of this topic
+  addedById            Int?
+  // On the waiting list (.specs/factiiis.md → Approval) since this time; null once approved or rejected, and for a
+  // factiii that never asked.
+  approvalRequestedAt  DateTime?
+  approvalSpaceId      Int?
+  spaceId              Int?
+  productId            Int?                   @unique
+
+  groupId Int?
+
+
+
+
+
+  // Position for board layout ordering (like Trello lists)
+  pos Float?
+
+
+
+
+  // Direct relation for POSTFACTIII_REQUIRED
+  // requiredFactiii    Factiii?  @relation("factiiiRequirements", fields: [requiredFactiiiId], references: [id])
+  // requiredFactiiiId  Int?
+  // requiredByFactiiis Factiii[] @relation("factiiiRequirements")
+
+  @@unique([spaceId, userId, slug, requirements])
+  @@unique([spaceId, slug, requirements])
+  @@index([status])
+  @@index([deletionScheduledAt])
+  @@index([name, spaceId]) // Composite index for NSFW filter optimization
+  @@index([groupId]) // Index for group lookups
+  @@index([spaceId, pos]) // Index for board layout ordering
+  @@index([approvalRequestedAt])
+  @@index([approvalSpaceId])
 }
 
 enum UploadType {
@@ -465,10 +570,67 @@ enum PostStatus {
   PROFILE //An account's bio, held as a post so it takes awards (User.bioPostId); never listed in a feed
 }
 
+enum VoteType {
+  UPVOTE
+  DOWNVOTE
+}
+
 enum PostFactiiiStatus {
   PENDING // If people want to use pending this acts like a QUEUE
   APPROVED // Factiii is APPROVED to display
   REJECTED // Factiii is REJECTED and will not display to anyone besides the user who submitted it and the moderators
   RETIRED // Factiii is RETIRED and will only display if RETIRED is requested
   DELETED // PostFactiii is soft deleted
+}
+
+enum FactiiiTagScope {
+  ANYONE
+  MEMBERS
+  BOARD_TEAM
+  MODERATORS
+  OWNERS
+}
+
+enum FactiiiStatus {
+  PENDING // If people want to use pending this acts like a QUEUE
+  APPROVED // Factiii is APPROVED to display
+  REJECTED // Factiii is REJECTED and will not display to anyone besides the user who submitted it and the moderators
+  RETIRED // Factiii is RETIRED and will only display if RETIRED is requested
+  DELETED // Factiii is soft deleted (e.g. when parent space is deleted)
+}
+
+enum FactiiiRequirement {
+  MEDIA_REQUIRED //Post has to have media
+  CONTENT_REQUIRED //Post has to have content
+  HUMAN_SOURCE //source that is a single human
+  GOVERNMENT_SOURCE //source that is a government
+  ENTERPRISE_SOURCE //source that is a company or any other enterprise
+  ANONYMOUS_SOURCE //source that is anonymous
+  WIKI //locks content of post to 120 characters
+  DATA_REQUIRED //PostFactiii content has to have information
+  LOCATION_REQUIRED //PostFactiii has to have location
+  TIME_REQUIRED //PostFactiii has to have time
+  NO_POST_DUPLICATES //PostFactiii can be cited once on a post
+  INTEGER_REQUIRED //This will require a number in PostFactiii.number
+  CAMERA //This one auto opens the camera and saves the picture it takes
+  DEVICE_LOCATION //PostFactiii has to have location
+  DISAPPEARING_DATA // this will keep the post visible until another user adds data to it/
+  POST_REFERENCE_REQUIRED //Requires a link to another post as evidence/reference
+  SOURCE_REQUIRED //Requires a source to be attached to the post
+  POSTFACTIII_MODERATION_REQUIRED //PostFactiii attachments require moderation approval
+  APPROXIMATE_LOCATION //Randomizes location by ~0.5 miles when tagged
+  MEDIA_MATCH //Groups this media with other structurally-similar posts (e.g. the same meme) and makes them searchable; allows no other requirements
+  LIST //Renders this factiii as a list/column on a board space
+  ROOT //Runs against every uploaded file: the factiii's description IS the skill the analyzer applies, and its other requirements decide what the tag carries
+  VIDEO_REQUIRED //Post has to have a video: a still cannot show something changing over time
+  REVIEW //A star review: REVIEW_STARS (1-5) in PostFactiii.number, optional text in data; verified humans only, one per user (editable); the post shows the average
+  // POSTFACTIII_REQUIRED //Requires specific factiii to be present on the post
+}
+
+enum FactiiiType {
+  PRIVATE //Hides factiiis from everyone but user/space that made it
+  PREMIUM //user requires premium to view
+  PAID //user requires payment to access
+  INVITE //can not see without invite
+  TEAM //a board list read by its space's board team only (.specs/spaces.md, Board team)
 }

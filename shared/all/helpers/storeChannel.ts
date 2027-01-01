@@ -19,6 +19,11 @@ export const STORE_TICKET_TTL_MS = 2 * 60_000;
 /** The service no longer has the session (idle, or it restarted): nothing
  *  was opened, so the device gets a new ticket and sends again. */
 export const STORE_CHANNEL_GONE = 'The store channel ended. Open a new one.';
+/** The service did not take the ticket (expired on the way, another key or
+ *  owner): nothing was opened. The device asks Factiii for a new one once;
+ *  an app never shows this text. */
+export const STORE_TICKET_REFUSED =
+  'The store channel ticket is not valid (Factiii issues one per session, for two minutes).';
 
 /** Device → runner → service. `ticket` rides along until the first answer. */
 export type StoreSealedFrame = { sid: string; n: number; box: string; ticket?: string };

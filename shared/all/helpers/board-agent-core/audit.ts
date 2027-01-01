@@ -90,6 +90,7 @@ export class AuditLog {
       durationMs: record.durationMs ?? null,
       unlockedBy: record.unlockedBy ?? null,
       ...(record.detail ? { detail: record.detail } : {}),
+      ...(record.unattended ? { unattended: true as const } : {}),
       prev
     };
     const line = JSON.stringify(entry);

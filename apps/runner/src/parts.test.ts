@@ -54,6 +54,7 @@ describe('the parts registry', () => {
       tools: async () => [],
       vaultEngine: () => false,
       vaultEmbedder: () => 'missing',
+      vaultTranscriber: () => 'missing',
       localAiModel: async () => ({ state: 'missing', model: 'llama3.1:8b', detail: '' }),
       health: async () => ({
         level: 'ok',
@@ -411,7 +412,7 @@ describe('modules', () => {
       [
         ['bare', ['connector']],
         ['coding', ['terminals', 'claude', 'codex', 'grok', 'secrets', 'simulator']],
-        ['private-vault', ['vault-storage', 'vault-search']],
+        ['private-vault', ['vault-storage', 'vault-search', 'vault-transcripts']],
         ['local-ai', ['local-ai', 'local-ai-model']]
       ]
     );

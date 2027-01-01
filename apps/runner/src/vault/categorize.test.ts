@@ -312,6 +312,12 @@ describe('a run on the Vault', () => {
       `SELECT t."number" FROM "PostFactiii" t JOIN "PostFactiiiCount" c ON c."id" = t."postFactiiiCountId" WHERE c."factiiiId" = 30`
     );
     assert.equal(amount.number, 80);
+    // Stamped in UTC whatever the machine's zone (dbChild.ts): read as UTC,
+    // the stamp is now, not hours off.
+    const [stamp] = await db.query<{ at: string }>(
+      `SELECT to_char("ontologyAt", 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS "at" FROM "Upload" WHERE "ontologyAt" IS NOT NULL LIMIT 1`
+    );
+    assert.ok(Math.abs(Date.now() - new Date(stamp.at).getTime()) < 60_000);
 
     const powered = (await vault.handle('vaultFiles', { factiiiId: 11 }, OWNER)) as {
       files: RunnerVaultFile[];

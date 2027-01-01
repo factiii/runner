@@ -46,7 +46,13 @@ const OPS_STORE_ROUTES = {
   secretsImportBackupApply: 'backup-import',
   secretFileEnvKeys: 'file-env-keys',
   secretFileEnvSet: 'file-env-set',
-  secretFileEnvUnset: 'file-env-unset'
+  secretFileEnvUnset: 'file-env-unset',
+  // The unattended tier lives with the store (secrets-unattended.ts).
+  unattendedState: 'tier-state',
+  unattendedSet: 'tier-switch',
+  secretTierSet: 'tier-move',
+  unattendedJobAllow: 'tier-allow',
+  unattendedJobRevoke: 'tier-revoke'
 } as const satisfies Partial<Record<keyof BoardAgentActionMap, OpsStoreOp>>;
 
 type RoutedAction = keyof typeof OPS_STORE_ROUTES;
@@ -106,8 +112,9 @@ export async function runOpsStoreAction<A extends RoutedAction>(
   const actor = { by: { userId: String(ctx.actor.userId), name: ctx.actor.name }, via: ctx.via };
   const op = OPS_STORE_ROUTES[action];
   const fields = (payload ?? {}) as Record<string, unknown>;
-  // The two that take no actor: a status read, and a description.
-  const body = op === 'store-status' || op === 'store-set-meta' ? fields : { ...fields, ...actor };
+  // The ones that take no actor: the status reads, and a description.
+  const body =
+    op === 'store-status' || op === 'store-set-meta' || op === 'tier-state' ? fields : { ...fields, ...actor };
   // A board made after setup: the ops half takes it on its first store op,
   // with an empty store, and the op is sent again. One whose secrets are
   // still in this user's store is not taken (an empty one would hide them):
@@ -125,6 +132,9 @@ export async function runOpsStoreAction<A extends RoutedAction>(
   type Result = BoardAgentActionMap[A]['result'];
 
   switch (action) {
+    case 'unattendedState':
+      // Names, switches and dates, as the ops half's own tier wrote them.
+      return (await send({})) as unknown as Result;
     case 'deploySecretsStatus': {
       const answer = await send({});
       return { initialized: answer.initialized === true } as Result;
@@ -165,7 +175,7 @@ export async function runOpsStoreAction<A extends RoutedAction>(
       return { success: true, removed: Number(answer.removed ?? 0), keys: envKeys(answer.keys) } as Result;
     }
     default: {
-      // The writes: set, remove, files, init, describe, password.
+      // The writes: set, remove, files, init, describe, password, the tier.
       const answer = await send(body);
       return { success: answer.success !== false } as Result;
     }

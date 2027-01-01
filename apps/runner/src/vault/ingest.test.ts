@@ -155,6 +155,32 @@ describe('vault ingest', () => {
     });
   });
 
+  it('keeps an added video’s words when they follow it: its rows, embedded, marked SPEECH', async () => {
+    const file = await add('Events/talk.mp4', 'MP4', 'video/mp4');
+    await ingest.settled();
+    assert.equal((await upload(file.id)).transcriptSource, null);
+    const said = { uploadId: file.id, transcript: 'the keynote starts at nine' };
+    assert.deepEqual(await vault.handle('vaultTranscript', said, OWNER), { added: true });
+    await ingest.settled();
+    assert.deepEqual(
+      (await rowsOf(file.id)).map((r) => [r.seq, r.text, r.vectors]),
+      [
+        [1, 'Events/talk.mp4', 1],
+        [2, 'the keynote starts at nine', 1]
+      ]
+    );
+    assert.deepEqual(await upload(file.id), {
+      ingestStatus: 'EMBEDDED',
+      ingestError: null,
+      transcriptSource: 'SPEECH'
+    });
+    const found = (await vault.handle('vaultFiles', { query: 'keynote' }, OWNER)) as { files: RunnerVaultFile[] };
+    assert.ok(found.files.some((f) => f.id === file.id));
+    // Heard once, and only by whoever added it.
+    assert.deepEqual(await vault.handle('vaultTranscript', said, OWNER), { added: false });
+    assert.equal((await rowsOf(file.id)).length, 2);
+  });
+
   it('reads a PDF through the embedder, page numbers kept', async () => {
     embedder.pdfPages = [
       { text: 'first page', source: 'OCR' },

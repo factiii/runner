@@ -9,6 +9,8 @@ import { execLogin, killTree } from './host-env';
 import {
   readSecretFileWithIdentity,
   secretsForIdentity,
+  storedSecretFiles,
+  type TierStore,
   unwrapIdentity
 } from './host-secrets';
 import { isFailedPasswordAttempt } from './password-throttle';
@@ -67,10 +69,30 @@ export function containedCwd(cwd: string, spaceDir: string): string | null {
 }
 
 /** A run's result, plus who opened the window it ran in (null = it was
- *  answered on its own, or denied). */
+ *  answered on its own, or denied). `unattended`: it ran on the board's
+ *  unattended tier, with no prompt and no window. */
 export type AuthorizedRunResult =
   | { denied: true }
-  | { code: number; output: string; unlockedBy: string | null };
+  | {
+      code: number;
+      output: string;
+      unlockedBy: string | null;
+      unattended?: true;
+    };
+
+/** The board's unattended tier as one run uses it (secrets-unattended.ts). */
+export type RunTier = {
+  /** For a job: the tier's store when this call runs unattended now, else
+   *  null and the call is gated as ever. Absent for a free command, which
+   *  never rides the tier. */
+  unattended?: () => Promise<TierStore | null>;
+  /** The tier's store, for a gated run that names a tier secret (it gets
+   *  both stores' values). Null with no tier. */
+  store: () => Promise<TierStore | null>;
+  /** A password holder answered this board's gate: a pause by Lock now
+   *  ends. */
+  answered: (by: WindowActor, via: AuditVia) => Promise<void>;
+};
 
 /** Where an action came from, for the audit log. */
 export type AuditVia = 'api' | 'data-channel' | 'owner-terminal';
@@ -193,6 +215,8 @@ export async function authorizeAndRun(opts: {
   gate: SecretsGate;
   /** The space's unlock window. Read only when `job` is set. */
   window?: UnlockWindow;
+  /** The board's unattended tier. Absent = the board has none. */
+  tier?: RunTier;
   /** The job this spawn runs, when it is one. Only a job can ride a window. */
   job?: string;
   /** The space's session windows, for a free command. With `sessionToken`,
@@ -270,9 +294,14 @@ export async function authorizeAndRun(opts: {
   const windowScope = { keys: scope, files };
   const covered = sessionWindows?.cover(sessionToken, windowScope) ?? null;
   const lockGeneration = sessionWindows?.generation() ?? 0;
-  let identity: string | null = covered?.identity ?? null;
+  // A job the owner allowed on the unattended tier needs nobody and reads no
+  // window: it gets the tier's store, opened with the tier's own key, and
+  // nothing of the gated one (.specs/runner-secrets-unattended.md).
+  const tierRun = forJob ? ((await opts.tier?.unattended?.()) ?? null) : null;
+  let identity: string | null =
+    tierRun?.identity ?? covered?.identity ?? null;
   let unlockedBy: string | null = covered?.by.name ?? null;
-  if (forJob) {
+  if (forJob && !tierRun) {
     identity = opts.window?.identity() ?? null;
     unlockedBy = identity ? (opts.window?.holder()?.name ?? null) : null;
   }
@@ -373,6 +402,10 @@ export async function authorizeAndRun(opts: {
       continue;
     }
     approvedBy = auth.by ?? null;
+    await opts.tier?.answered(
+      auth.by ?? sessionActor,
+      auth.via ?? 'data-channel'
+    );
     const minutes = unlockMinutes(auth.unlockFor, forJob);
     if (!forJob) {
       // A free command's duration opens a window for this session and these
@@ -425,14 +458,27 @@ export async function authorizeAndRun(opts: {
 
   opts.signal?.removeEventListener('abort', onAbort);
   if (opts.signal?.aborted) return { denied: true };
-  const store = await secretsForIdentity(opts.spaceDir, identity);
+  // A gated run that names a tier secret gets both stores; an unattended
+  // one gets the tier's alone, and not the GitHub connection's token either.
+  const gatedStore: TierStore = { identity, storeDir: opts.spaceDir };
+  const tierStore = tierRun ?? ((await opts.tier?.store()) ?? null);
+  const githubToken = tierRun ? undefined : opts.githubToken;
+  const store = {
+    ...(tierStore
+      ? await secretsForIdentity(tierStore.storeDir, tierStore.identity)
+      : {}),
+    ...(tierRun ? {} : await secretsForIdentity(opts.spaceDir, identity))
+  };
+  const tierFiles = new Set(
+    tierStore && files.length ? await storedSecretFiles(tierStore.storeDir) : []
+  );
 
   const injected: Record<string, string> = {};
   const missing: string[] = [];
   for (const key of scope) {
     if (key in store) injected[key] = store[key];
-    else if (GITHUB_TOKEN_KEYS.has(key) && opts.githubToken) {
-      injected[key] = opts.githubToken;
+    else if (GITHUB_TOKEN_KEYS.has(key) && githubToken) {
+      injected[key] = githubToken;
     } else missing.push(key);
   }
   // Say it rather than let the command fail on an empty variable: an unset key
@@ -447,7 +493,7 @@ export async function authorizeAndRun(opts: {
   const secrets = Object.values(store).flatMap(redactionValues);
   // The connection's token too: it is not in the store, and a command that
   // was handed it can print it like any other.
-  if (opts.githubToken) secrets.push(...redactionValues(opts.githubToken));
+  if (githubToken) secrets.push(...redactionValues(githubToken));
 
   // File secrets: decrypted into a private temp dir for this spawn only.
   let tempDir: string | null = null;
@@ -457,9 +503,11 @@ export async function authorizeAndRun(opts: {
       tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'factiii-secrets-'));
       await fs.chmod(tempDir, 0o700);
       for (const name of files) {
+        const from =
+          tierStore && tierFiles.has(name) ? tierStore : gatedStore;
         const data = await readSecretFileWithIdentity(
-          opts.spaceDir,
-          identity,
+          from.storeDir,
+          from.identity,
           name
         );
         const file = path.join(tempDir, name);
@@ -531,7 +579,12 @@ export async function authorizeAndRun(opts: {
     }
     const output = redact(res.output);
     opts.sendLog?.({ type: 'tool', content: `$ ${command}\n${tail(output)}` });
-    return { code: res.code, output, unlockedBy };
+    return {
+      code: res.code,
+      output,
+      unlockedBy,
+      ...(tierRun ? { unattended: true as const } : {})
+    };
   } finally {
     if (tempDir) await wipeDir(tempDir);
   }

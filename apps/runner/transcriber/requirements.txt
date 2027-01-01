@@ -1,0 +1,5 @@
+# The Vault's transcriber (transcribe.py): whisper on CTranslate2, on the CPU.
+# PyAV carries its own FFmpeg libraries, so no ffmpeg is needed on the machine.
+faster-whisper==1.2.1
+ctranslate2==4.9.5
+av==19.1.0

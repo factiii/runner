@@ -1,5 +1,4 @@
 import { type ChildProcess } from 'child_process';
-import { z } from 'zod';
 
 import {
   ASK_IMAGE_MAX_BYTES,
@@ -14,6 +13,7 @@ import { pipeCodexStream } from './codex-stream';
 import type { ExecTarget } from './exec';
 import prompts from './prompts.json';
 import { type AgentProvider, PROVIDERS } from './providers';
+import { cliSigninWatch, signinState } from './signin-watch';
 import type { SpacePaths } from './spacePaths';
 
 /** Assert the space is signed in before an agent pass. One-click sign-in and
@@ -30,28 +30,13 @@ export async function assertAgentSignedIn(
   }
 }
 
-const statusSchema = z.record(z.string(), z.unknown());
-
 /** Whether the CLI is signed in here. Asks the CLI, since on macOS the token
- *  is in the keychain. The env var is explicit: `sh()` skips `agentEnv()`. */
+ *  is in the keychain (`signinState`, signin-watch.ts). */
 export async function isSignedIn(
   target: ExecTarget,
   provider: AgentProvider
 ): Promise<boolean> {
-  const { status } = PROVIDERS[provider];
-  try {
-    const out = await target.sh(status.command);
-    // No field means the command signals by exit code, and sh() already threw
-    // if it was non-zero.
-    if (!status.field) return true;
-    // Shell init can print ahead of the JSON; take the last object.
-    const parsed = statusSchema.safeParse(
-      JSON.parse(out.slice(out.indexOf('{'), out.lastIndexOf('}') + 1))
-    );
-    return parsed.success && parsed.data[status.field] === true;
-  } catch {
-    return false;
-  }
+  return (await signinState(target, provider)).signedIn;
 }
 
 /** Sign the provider CLI out of this space. */
@@ -465,16 +450,20 @@ export async function spawnAgent(
   const stream = codex
     ? pipeCodexStream(proc, opts.callbacks)
     : pipeClaudeStream(proc, opts.callbacks);
-  return {
+  const result = runAgentProc(
     proc,
-    result: runAgentProc(
-      proc,
-      stdin,
-      stream,
-      info.label,
-      `Failed to run ${info.label} (is the ${info.bin} CLI available?)`
-    )
-  };
+    stdin,
+    stream,
+    info.label,
+    `Failed to run ${info.label} (is the ${info.bin} CLI available?)`
+  );
+  // A run the account refused marks the CLI "sign in again" for the owner;
+  // one that worked clears it (signin-watch.ts).
+  result.then(
+    () => cliSigninWatch.ran(provider, null),
+    (err: Error) => cliSigninWatch.ran(provider, err.message)
+  );
+  return { proc, result };
 }
 
 /** One-shot agent run for the short text generations (commit message).

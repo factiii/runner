@@ -5,7 +5,33 @@ import {
   MAX_VAULT_FILE_BYTES,
   VAULT_SEARCH_MIN_CHARS
 } from '../domains/oakbox';
-import { COMPOSE_MAX_CLIPS } from '../domains/recordingCompose';
+import {
+  COMPOSE_MAX_AUDIO,
+  COMPOSE_MAX_CLIPS,
+  COMPOSE_MAX_FADE_SECONDS,
+  COMPOSE_MAX_SECONDS,
+  COMPOSE_MAX_VOLUME,
+  SHAPE_MAX_PART,
+  SHAPE_OUT_OF_RANGE,
+  shapeAllowed,
+  TRANSITION_SECONDS,
+  TRANSITIONS,
+  VERTICAL_MODES
+} from '../domains/recordingCompose';
+import {
+  COMPOSE_MAX_OVERLAYS,
+  OVERLAY_MAX_FADE_SECONDS,
+  OVERLAY_SHAPES,
+  OVERLAY_WIDTH
+} from '../domains/recordingOverlays';
+import {
+  COMPOSE_MAX_MARKS,
+  MARK_MAX_CHARS,
+  MARK_MAX_FADE_SECONDS,
+  MARK_SIZE,
+  STICKERS,
+  TEXT_ALIGNS
+} from '../domains/recordingText';
 import { AI_CLIS } from './aiSource';
 import {
   claudeAskSettingsSchema,
@@ -130,7 +156,12 @@ export const vaultFilesSchema = z.object({
   limit: z.number().int().min(1).max(MAX_PAGE).optional(),
   before: uploadId.optional(),
   // Only the files Categorize tagged with this category.
-  factiiiId: factiiiId.optional()
+  // One of Factiii's (above zero) or one made on the runner (below it).
+  factiiiId: z
+    .number()
+    .int()
+    .refine((id) => id !== 0)
+    .optional()
 });
 
 /** Oakbox's search on a runner: the cloud's file query cap and page size. */
@@ -150,6 +181,15 @@ const recordingTranscriptSchema = z
     message: 'A transcript is plain text.'
   });
 
+const shapePart = z.number().int().min(1).max(SHAPE_MAX_PART);
+/** A new video's shape, a ratio (.specs/screen-recording.md → Make a video):
+ *  two whole numbers, no wider than 4:1 and no taller than 1:4. Factiii's
+ *  server and the runner take the same and refuse anything else. Absent from
+ *  an app from before shapes, which sends `vertical` alone. */
+export const composeShapeSchema = z
+  .object({ w: shapePart, h: shapePart })
+  .refine(shapeAllowed, { message: SHAPE_OUT_OF_RANGE });
+
 // The timed words a new video's captions are drawn from, on the clip's own
 // file's timeline, heard on the device (.specs/screen-recording.md → Make a
 // video).
@@ -167,6 +207,68 @@ export const captionSegmentsSchema = z
     })
   )
   .max(20_000);
+
+/** What plays between a clip and the next: one of the curated transitions
+ *  and how long it runs (.specs/screen-recording.md → Make a video). */
+export const composeTransitionSchema = z.object({
+  type: z.enum(TRANSITIONS),
+  durationSec: z
+    .number()
+    .min(TRANSITION_SECONDS.min)
+    .max(TRANSITION_SECONDS.max)
+});
+
+/** A sound on the new video's audio row, but for where its file is: where
+ *  it starts in the new video, its loudness and its fades. */
+export const composeAudioFields = {
+  startSec: z.number().finite().min(0).max(COMPOSE_MAX_SECONDS),
+  muted: z.boolean().optional(),
+  volume: z.number().min(0).max(COMPOSE_MAX_VOLUME).optional(),
+  fadeInSec: z.number().min(0).max(COMPOSE_MAX_FADE_SECONDS).optional(),
+  fadeOutSec: z.number().min(0).max(COMPOSE_MAX_FADE_SECONDS).optional()
+};
+/** An overlay on the new video, but for where its file is
+ *  (domains/recordingOverlays.ts): when it shows, its box as parts of the
+ *  frame, its shape and look, and a video's own sound. `image`: a still
+ *  picture, shown for `lengthSec`. */
+export const composeOverlayFields = {
+  image: z.boolean().optional(),
+  startSec: z.number().finite().min(0).max(COMPOSE_MAX_SECONDS),
+  lengthSec: z.number().positive().max(COMPOSE_MAX_SECONDS).optional(),
+  x: z.number().min(0).max(1),
+  y: z.number().min(0).max(1),
+  w: z.number().min(OVERLAY_WIDTH.min).max(OVERLAY_WIDTH.max),
+  shape: z.enum(OVERLAY_SHAPES).optional(),
+  opacity: z.number().min(0).max(1).optional(),
+  border: z.boolean().optional(),
+  fadeInSec: z.number().min(0).max(OVERLAY_MAX_FADE_SECONDS).optional(),
+  fadeOutSec: z.number().min(0).max(OVERLAY_MAX_FADE_SECONDS).optional(),
+  muted: z.boolean().optional(),
+  volume: z.number().min(0).max(COMPOSE_MAX_VOLUME).optional()
+};
+/** A text or a sticker on the new video (domains/recordingText.ts): when
+ *  it shows, its corner and size as parts of the frame, its words or its
+ *  built-in shape, and its look. */
+export const composeMarkSchema = z.object({
+  startSec: z.number().finite().min(0).max(COMPOSE_MAX_SECONDS),
+  lengthSec: z.number().positive().max(COMPOSE_MAX_SECONDS),
+  x: z.number().min(0).max(1),
+  y: z.number().min(0).max(1),
+  size: z.number().min(MARK_SIZE.min).max(MARK_SIZE.max),
+  color: z.string().regex(/^#[0-9a-f]{6}$/i),
+  text: z.string().max(MARK_MAX_CHARS),
+  sticker: z.enum(STICKERS).optional(),
+  outline: z.boolean().optional(),
+  background: z.boolean().optional(),
+  align: z.enum(TEXT_ALIGNS).optional(),
+  fadeInSec: z.number().min(0).max(MARK_MAX_FADE_SECONDS).optional(),
+  fadeOutSec: z.number().min(0).max(MARK_MAX_FADE_SECONDS).optional()
+});
+export const composeMarksSchema = z
+  .array(composeMarkSchema)
+  .max(COMPOSE_MAX_MARKS);
+/** The clips' own loudness while a sound of the audio row plays. */
+export const composeDuckSchema = z.number().min(0).max(1);
 
 const recordingTrimSchema = z
   .object({
@@ -190,6 +292,18 @@ export const vaultUploadStartSchema = z.object({
     })
     .optional()
 });
+
+/** `vaultTranscript`: an added file's words, following it. */
+export const vaultTranscriptSchema = z.object({
+  uploadId,
+  transcript: recordingTranscriptSchema,
+  // The same words in the timed pieces they were heard in, when the device
+  // has them: kept for the file's captions.
+  cues: captionSegmentsSchema.optional()
+});
+
+/** `vaultTranscriptCues`: a stored file's timed lines. */
+export const vaultTranscriptCuesSchema = z.object({ uploadId });
 
 export const vaultWriteSchema = z.object({
   ticket,
@@ -280,15 +394,50 @@ export const recordingComposeSchema = z.object({
       z.object({
         from: recordingFromSchema,
         trim: recordingTrimSchema.optional(),
-        captions: captionSegmentsSchema.optional()
+        captions: captionSegmentsSchema.optional(),
+        muted: z.boolean().optional(),
+        volume: z.number().min(0).max(COMPOSE_MAX_VOLUME).optional(),
+        crop: z.number().min(0).max(1).optional(),
+        // Into the next clip; a cut when absent.
+        transition: composeTransitionSchema.optional()
       })
     )
     .min(1)
     .max(COMPOSE_MAX_CLIPS),
+  // The audio row: sounds mixed under the clips, each read as a clip is.
+  audio: z
+    .array(
+      z.object({
+        from: recordingFromSchema,
+        trim: recordingTrimSchema.optional(),
+        ...composeAudioFields
+      })
+    )
+    .max(COMPOSE_MAX_AUDIO)
+    .optional(),
+  duck: composeDuckSchema.optional(),
+  // The overlay layer: videos and images drawn over the clips, each read as
+  // a clip is; later in the list is on top.
+  overlays: z
+    .array(
+      z.object({
+        from: recordingFromSchema,
+        trim: recordingTrimSchema.optional(),
+        ...composeOverlayFields
+      })
+    )
+    .max(COMPOSE_MAX_OVERLAYS)
+    .optional(),
+  // Text and stickers, drawn over the overlays and under the captions.
+  marks: composeMarksSchema.optional(),
   to: z.object({ store: runnerStoreSchema }),
   name: vaultNameSchema,
   vertical: z.boolean(),
+  shape: composeShapeSchema.optional(),
+  verticalMode: z.enum(VERTICAL_MODES).optional(),
   captions: z.boolean(),
+  // The clips' captions are lines already: drawn as sent (captionCues).
+  captionLines: z.boolean().optional(),
   transcript: recordingTranscriptSchema.optional()
 });
 
@@ -480,6 +629,66 @@ export const vaultCategorizeStartSchema = z
     aiResearchId: factiiiId.nullable()
   })
   .refine((run) => run.engine !== 'ollama' || run.model, 'Pick a model.');
+
+/** The longest reply kept on a runner: ten content rows. */
+export const RUNNER_REPLY_MAX_CHARS = 9000;
+
+export const RUNNER_REPOST_MAX_CHARS = 900;
+
+/** A factiii made on a runner (vaultFactiii): its id is always below zero,
+ *  and the id Factiii gives it on publish always above. */
+const runnerFactiiiId = z.number().int().negative();
+export const vaultFactiiiSchema = z.discriminatedUnion('op', [
+  z.object({ op: z.literal('list') }),
+  z.object({
+    op: z.literal('save'),
+    id: runnerFactiiiId.optional(),
+    name: z.string().trim().min(1).max(100),
+    description: z.string().trim().max(1000).nullish()
+  }),
+  z.object({ op: z.literal('delete'), id: runnerFactiiiId }),
+  z.object({
+    op: z.literal('tag'),
+    id: runnerFactiiiId,
+    uploadId,
+    on: z.boolean()
+  }),
+  z.object({
+    op: z.literal('published'),
+    id: runnerFactiiiId,
+    serverId: z.number().int().positive()
+  })
+]);
+
+/** A post in a store (vaultPost): read its thread, reply, vote, repost. */
+const postId = z.string().uuid();
+export const vaultPostSchema = z.discriminatedUnion('op', [
+  z.object({ op: z.literal('thread'), postId }),
+  z.object({
+    op: z.literal('reply'),
+    postId,
+    content: z.string().trim().min(1).max(RUNNER_REPLY_MAX_CHARS)
+  }),
+  z.object({
+    op: z.literal('vote'),
+    postId,
+    type: z.enum(['UPVOTE', 'DOWNVOTE'])
+  }),
+  // A repost's words fit one content row, as on Factiii.
+  z.object({
+    op: z.literal('repost'),
+    postId,
+    content: z.string().trim().max(RUNNER_REPOST_MAX_CHARS)
+  }),
+  z.object({ op: z.literal('reposts') }),
+  // A reply's or a repost's own words, by whoever wrote it.
+  z.object({
+    op: z.literal('edit'),
+    postId,
+    content: z.string().trim().min(1).max(RUNNER_REPLY_MAX_CHARS)
+  }),
+  z.object({ op: z.literal('delete'), postId })
+]);
 
 /** One runner file's page (vaultFilePost). */
 export const vaultFilePostSchema = z.object({ uploadId });

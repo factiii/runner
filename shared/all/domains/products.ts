@@ -214,7 +214,7 @@ export const storePriceCents = (baseCents: number): number => {
 //
 // Lives in SystemCache (`nonPremiumMarginPercent`) so admin retunes it without
 // a deploy — this constant is only the fallback when the cache has no row.
-export const DEFAULT_NON_PREMIUM_MARGIN_PERCENT = 10;
+export const DEFAULT_NON_PREMIUM_MARGIN_PERCENT = 5;
 
 // A margin of 100% would double every charge and make the savings math divide
 // by zero, so the lever is clamped wherever it is read.

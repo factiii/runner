@@ -9,6 +9,8 @@ import type {
   RunnerAskChat,
   RunnerAskModels,
   RunnerAskState,
+  RunnerPostThread,
+  RunnerRepost,
   RunnerVaultFile,
   RunnerVaultStatus
 } from '@shared/all/domains/electron';
@@ -307,6 +309,43 @@ describe('a runner with both stores', () => {
       call('vaultMove', { uploadIds: [note.id], to: 'runner' }, STRANGER),
       /Only the owner/
     );
+  });
+
+  it('moves a file with what people wrote on it: replies, votes and reposts', async () => {
+    const added = await add('Work/talked-about.txt', 'talked about', 'runner');
+    const listed = async (id: string, store: 'runner' | 'vault') =>
+      (await call('vaultFiles', { store })).files.find((one) => one.id === id)!;
+    const file = await listed(added.id, 'runner');
+    assert.ok(file.post);
+    const post = (payload: object, store: 'runner' | 'vault' = 'runner') =>
+      call('vaultPost', { ...payload, store }) as Promise<RunnerPostThread>;
+    const first = await post({ op: 'reply', postId: file.post.id, content: 'First.' });
+    await post({ op: 'reply', postId: first.replies[0].id, content: 'Under it.' });
+    await call('vaultPost', { op: 'vote', postId: file.post.id, type: 'UPVOTE', store: 'runner' });
+    await call('vaultPost', { op: 'vote', postId: first.replies[0].id, type: 'DOWNVOTE', store: 'runner' });
+    await post({ op: 'repost', postId: file.post.id, content: 'Look.' });
+    const { moved, failed } = await call('vaultMove', { uploadIds: [file.id], to: 'vault' });
+    assert.deepEqual(failed, []);
+    const copy = await listed(moved[0]!.file.id, 'vault');
+    assert.ok(copy.post);
+    assert.deepEqual([copy.post.voteCount, copy.post.voted, copy.post.replies], [1, 'UPVOTE', 1]);
+    // Its post keeps its id, so a link made before the move finds it here.
+    assert.equal(copy.post.id, file.post.id);
+    await assert.rejects(post({ op: 'thread', postId: file.post.id }, 'runner'));
+    const thread = await post({ op: 'thread', postId: copy.post.id }, 'vault');
+    assert.deepEqual(
+      thread.replies.map((one) => [one.content, one.voteCount, one.parentId === copy.post!.id]),
+      [
+        ['First.', -1, true],
+        ['Under it.', 0, false]
+      ]
+    );
+    assert.equal(thread.replies[1].parentId, thread.replies[0].id);
+    assert.equal(thread.replies[0].createdAt, first.replies[0].createdAt, 'written when it was written');
+    const { reposts } = (await call('vaultPost', { op: 'reposts', store: 'vault' })) as { reposts: RunnerRepost[] };
+    assert.deepEqual(reposts.map((one) => [one.post.content, one.file.id]), [['Look.', copy.id]]);
+    // Nothing of it is left where it was.
+    assert.deepEqual(((await call('vaultPost', { op: 'reposts', store: 'runner' })) as { reposts: RunnerRepost[] }).reposts, []);
   });
 
   it('keeps out of Runner anyone the Vault keeps out', async () => {

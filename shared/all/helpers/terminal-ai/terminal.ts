@@ -34,6 +34,7 @@ import type { CardAIConfig } from '../board-agent-core/session';
 import { chunkWire } from '../wireChunk';
 import { TERMINAL_FP_OPTION, terminalDigest } from './digest';
 import { newAgentCommand, terminalInitScript } from './initScript';
+import { noteTerminalInput } from './typing';
 
 // One shell per (data channel, sessionId), streamed back only on the
 // originating channel - never broadcast to paired devices.
@@ -384,7 +385,12 @@ export class TerminalManager {
   }
 
   private stdin(sessionId: string, b64: string): void {
-    this.sessions.get(sessionId)?.write(Buffer.from(b64, 'base64'));
+    const session = this.sessions.get(sessionId);
+    if (!session) return;
+    const data = Buffer.from(b64, 'base64');
+    // An inbox message waits while the person is mid-line here (typing.ts).
+    noteTerminalInput(session.session, data.toString());
+    session.write(data);
   }
 
   private async resize(

@@ -64,6 +64,10 @@ CAPABILITIES THAT RESEMBLE MALWARE
    - The owner can keep deploy secrets in a local, encrypted store. They are
      handed to commands only through named jobs the owner defines, and each
      use is recorded in an audit log the owner can read.
+   - Off by default: the owner can turn on a second, separate store whose key
+     is a file on this machine (readable by the runner's user only), so that
+     jobs the owner picked run with no password. It refuses the secrets that
+     jobs marked dangerous use, and the owner turns it off at any time.
    - The runner reads environment variables it is configured with (for
      example FACTIII_* settings). It never reads `.env` files, SSH keys,
      browser data, wallets or other programs' credentials. A test in this
@@ -113,7 +117,9 @@ CAPABILITIES THAT RESEMBLE MALWARE
 
 9. Other downloads
    On request, the runner installs developer tools the owner asks for: the
-   AI agent CLIs, Python packages for the local embedder (embedder/), and
+   AI agent CLIs, Python packages for the local embedder (embedder/) and for
+   hearing the owner's own videos on this machine (transcriber/, with its
+   speech model), and
    Tart (a pinned release that the runner verifies is signed by Cirrus Labs
    before installing it).
 

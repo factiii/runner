@@ -55,6 +55,11 @@ async function main(): Promise<void> {
     extensions: { vector },
     ...(loaded ? { loadDataDir: new Blob([loaded as Uint8Array<ArrayBuffer>]) } : {})
   });
+  // Times are kept as the server's Prisma writes them: UTC with no zone
+  // (posts.ts `utc`). PGlite starts in the machine's zone, so every
+  // CURRENT_TIMESTAMP, written or as a column default, was local time read
+  // back as UTC: a file categorized in Chicago said so six hours early.
+  await db.exec("SET TIME ZONE 'UTC'");
 
   // One batch at a time, in the order sent: PGlite has one connection, and
   // a batch is one transaction on it.

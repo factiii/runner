@@ -10,6 +10,7 @@ import {
   readStoreTicket,
   sealStoreFrame,
   STORE_CHANNEL_GONE,
+  STORE_TICKET_REFUSED,
   type StoreSealedAnswer,
   type StoreSealedCall,
   type StoreSealedReply,
@@ -28,7 +29,7 @@ const IDLE_MS = 30 * 60_000;
 const SPKI = Buffer.from('302a300506032b656e032100', 'hex');
 const PKCS8 = Buffer.from('302e020100300506032b656e04220420', 'hex');
 
-export const BAD_TICKET = 'The store channel ticket is not valid (Factiii issues one per session, for two minutes).';
+export const BAD_TICKET = STORE_TICKET_REFUSED;
 export const REPLAYED = 'This store channel frame was already used.';
 export const NOT_OPENED =
   'Your store service could not read this request, so nothing was opened (it was changed on the way, or sealed to an old key). Reload to try again; if it keeps failing, open Runners in Factiii Desktop, which publishes the store key again.';
@@ -91,7 +92,11 @@ export function createStoreChannel(opts: {
     // A low-order key gives all zeros: no secret at all.
     if (shared.every((b) => b === 0)) throw new Error(BAD_TICKET);
     started.set(sid, t.exp);
-    const session = { ...storeSessionKeys(shared, channelKey, publicKey), seen: new Set<number>(), sent: 0, scope: t.scope, usedAt: now() };
+    // A board member's way in (vault-core/access.ts `board`) needs the
+    // runner's own word on which boards it is on, which a ticket does not
+    // carry: a store behind this channel does not open to them yet.
+    const scope: VouchedScope = t.scope.role === 'member' ? { ...t.scope, boardIds: [] } : t.scope;
+    const session = { ...storeSessionKeys(shared, channelKey, publicKey), seen: new Set<number>(), sent: 0, scope, usedAt: now() };
     sessions.set(sid, session);
     return session;
   };

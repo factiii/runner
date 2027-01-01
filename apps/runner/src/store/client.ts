@@ -172,6 +172,9 @@ export function remoteDaemonVault(opts: {
     },
     isMember: (userId) => known.has(userId),
     members: () => [...known],
+    // A store kept in the AI account does not open to board members yet:
+    // its service does not report what the owner shares.
+    sharesWithBoards: () => false,
     load: async () => {
       await connected();
     },

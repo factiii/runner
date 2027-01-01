@@ -20,6 +20,7 @@ const RUNNER_PART_IDS = [
   // Sent only inside `modules`: a shipped app looks up an icon per part id.
   'vault-storage',
   'vault-search',
+  'vault-transcripts',
   // The Local AI module's model, pulled into Ollama.
   'local-ai-model'
 ] as const;

@@ -7,6 +7,7 @@ import type {
 import type { RunnerPartId } from '../validators/runnerParts';
 import { isAgentProvider } from './board-agent-core/providers';
 import { RUNNER_UNKNOWN_ACTION_PREFIX } from './runnerAuthenticatorBackup';
+import { partError } from './runnerPartsCopy';
 import { storeErrorText } from './storeErrors';
 
 // Setting up a runner from Oakbox > Account > Backend (.specs/oakbox.md
@@ -112,6 +113,7 @@ function setupRow(
         ? part.manual
         : [`About ${diskSize(part.diskMb)} on disk.`];
   }
+  const failed = partError(part).replace(/\.$/, '');
   let added = part.installed && !stopped && !busy;
   // Added but not signed in: Sign in, not a check. Not known yet: neither.
   if (added && signedIn !== undefined && signedIn !== true) {
@@ -121,7 +123,12 @@ function setupRow(
   return {
     id: part.id,
     name: PART_NAMES[part.id] ?? part.title,
-    line: [...(stopped ? ['It isn’t running.'] : []), ...needs].join(' '),
+    line: [
+      ...(stopped ? ['It isn’t running.'] : []),
+      // The last try failed: its last line says why (partError).
+      ...(failed ? [`It couldn’t be added: ${failed}.`] : []),
+      ...needs
+    ].join(' '),
     state: added ? 'Added' : null,
     action,
     job: part.job

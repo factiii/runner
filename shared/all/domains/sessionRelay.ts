@@ -92,12 +92,14 @@ export type RelayMessageState = (typeof RELAY_MESSAGE_STATES)[number];
  *  turn is running, or a permission prompt is waiting on the person.
  *  `closed`: the session's terminal is not open (it is still starting, or in
  *  review). `unreported`: a CLI is open in a tab and has not said what it is
- *  doing, so nothing is typed into it. `approval`: it comes from a session
+ *  doing, so nothing is typed into it. `typing`: someone is mid-line at its
+ *  prompt, and a paste would send their line with the message. `approval`: it comes from a session
  *  another person holds, and waits for the person holding this one. */
 export const RELAY_MESSAGE_HOLDS = [
   'busy',
   'closed',
   'unreported',
+  'typing',
   'approval'
 ] as const;
 export type RelayMessageHold = (typeof RELAY_MESSAGE_HOLDS)[number];
@@ -119,6 +121,8 @@ export function messageHoldText(hold: RelayMessageHold | undefined): string {
       return 'its terminal is not open yet, and it reads it once that opens';
     case 'unreported':
       return 'the CLI open in its terminal has not reported what it is doing, so nothing is typed over it; it reads it once that CLI reports idle';
+    case 'typing':
+      return 'someone is typing in its terminal, and it reads it once they send or clear their line';
     default:
       return 'it is on a turn, and reads it when that ends';
   }

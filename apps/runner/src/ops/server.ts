@@ -312,6 +312,18 @@ const bodies = {
     value: z.string().max(1_000_000)
   }),
   'file-env-unset': z.object({ ...storeActor, password, name: z.string().max(200), key: z.string().max(200) }),
+  // The unattended tier, in the Secrets tab's own field names. On needs the
+  // password; off and a revoke take none.
+  'tier-switch': z.object({ ...storeActor, on: z.boolean(), password: password.optional() }),
+  'tier-move': z.object({
+    ...storeActor,
+    password,
+    name: z.string().max(200),
+    kind: z.enum(['env', 'file']).optional(),
+    tier: z.enum(['gated', 'unattended'])
+  }),
+  'tier-allow': z.object({ ...storeActor, password, job: z.string().max(200) }),
+  'tier-revoke': z.object({ ...storeActor, job: z.string().max(200) }),
   'job-call': z.object({
     job: z.string().max(200),
     params: z.record(z.string(), z.string()).default({}),
@@ -419,6 +431,31 @@ async function handle(
     case 'board-add':
       // Answered before the token check, in the connection handler.
       throw new Error('board-add is answered before a board is chosen.');
+    case 'tier-state':
+      // The ops user holds the store: no session can read the tier's files.
+      return { type: 'tier-state', ...(await board.tier.state(true)) };
+    case 'tier-switch': {
+      const b = body('tier-switch', request);
+      if (!b.on) await board.tier.disable(b);
+      else if (!b.password) throw new Error('This needs the board password.');
+      else await board.tier.enable(b.password, b);
+      return { type: 'tier', success: true };
+    }
+    case 'tier-move': {
+      const b = body('tier-move', request);
+      await board.tier.move({ name: b.name, kind: b.kind ?? 'env', to: b.tier }, b.password, b);
+      return { type: 'tier', success: true };
+    }
+    case 'tier-allow': {
+      const b = body('tier-allow', request);
+      await board.tier.allow(b.job, b.password, b);
+      return { type: 'tier', success: true };
+    }
+    case 'tier-revoke': {
+      const b = body('tier-revoke', request);
+      await board.tier.revoke(b.job, b);
+      return { type: 'tier', success: true };
+    }
     case 'store-status':
       return { type: 'store-status', initialized: (await board.store.status()).initialized };
     case 'store-init': {

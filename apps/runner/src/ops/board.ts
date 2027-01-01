@@ -37,6 +37,7 @@ import type { SecretsKeyInfo } from '@shared/all/helpers/board-agent-core/secret
 import { type SecretsAuthResult, SecretsGate } from '@shared/all/helpers/board-agent-core/secrets-gate';
 import { type InboxSubmit, SecretsInbox } from '@shared/all/helpers/board-agent-core/secrets-inbox';
 import { type AuditVia, authorizeAndRun } from '@shared/all/helpers/board-agent-core/secrets-run';
+import { UnattendedTier } from '@shared/all/helpers/board-agent-core/secrets-unattended';
 import { UnlockWindow, type WindowActor } from '@shared/all/helpers/board-agent-core/secrets-window';
 
 import { assertOpsPath, type OpsClone } from './opsClone';
@@ -111,6 +112,8 @@ export type OpsBoard = {
   auditRead: AuditLog['read'];
   /** The store-local actions (store.ts): writes and re-keys, names only. */
   store: OpsStore;
+  /** The board's unattended tier: owner actions and its state, names only. */
+  tier: UnattendedTier;
   /** The stream: a snapshot first, then every change. */
   subscribe(listener: (frame: StreamFrame) => void): () => void;
   snapshot(): StreamFrame[];
@@ -145,6 +148,16 @@ export function createOpsBoard(opts: {
   const window = new UnlockWindow();
   const audit = new AuditLog(spaceDir);
   const approvals = new OwnerApprovals();
+  // The board's unattended tier (.specs/runner-secrets-unattended.md): its
+  // store and key are in this ops home, where no session can read them.
+  const tier = new UnattendedTier({
+    spaceDir,
+    board: opts.slug,
+    audit,
+    loadJobs: () => clone.loadJobs(),
+    requiredKeys: async () =>
+      requiredVariableKeys((await clone.readOrigin(REQUIRED_VARIABLES_PATH)) ?? '').map((v) => v.key)
+  });
   const execute = opts.execute ?? authorizeAndRun;
   const listeners = new Set<(frame: StreamFrame) => void>();
   const meta = new Map<string, CallMeta>();
@@ -195,6 +208,7 @@ export function createOpsBoard(opts: {
         origin: `Job ${args.def.name} · ${args.caller.name}`,
         gate,
         window,
+        tier: tier.forJob(args.def, args.defs, args.caller, args.via),
         job: args.def.name,
         caller: args.caller,
         env: { ...args.env, WORKSPACE: cwd },
@@ -299,6 +313,8 @@ export function createOpsBoard(opts: {
           unlockedBy: holder?.name ?? null
         });
       }
+      // Lock now also stops the unattended tier (it writes its own line).
+      await tier.pause({ by, via });
       return { success: true };
     },
     approvals: () => approvals.pending(),
@@ -329,6 +345,7 @@ export function createOpsBoard(opts: {
         }));
     },
     auditRead: (query) => audit.read(query),
+    tier,
     store: createOpsStore({
       slug: opts.slug,
       opsHome: opts.opsHome,

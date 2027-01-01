@@ -522,6 +522,116 @@ describe('ops socket: no op returns a secret value', { skip: hasSecretsBins ? fa
   });
 });
 
+describe('ops socket: the unattended tier', { skip: hasSecretsBins ? false : 'sops/age not on PATH' }, () => {
+  const READ_ONLY = 'ro_live_TIER_TEST_VALUE_41c0';
+  const reader = job({
+    name: 'reader',
+    command: 'printf "tier=%s gated=%s\\n" "$AUDIT_TOKEN" "${OPS_TEST_KEY:-none}"',
+    keys: ['AUDIT_TOKEN'],
+    unattended: true
+  });
+  let h: Harness;
+  before(async () => {
+    const root = tmp('ops-tier-');
+    const opsHome = path.join(root, 'home', 'board');
+    const spaceDir = path.join(opsHome, 'boards', 'board');
+    fs.mkdirSync(spaceDir, { recursive: true });
+    await initSecrets(spaceKeyDir(spaceDir), PASSWORD);
+    await setSecret(spaceKeyDir(spaceDir), spaceDir, PASSWORD, 'OPS_TEST_KEY', SECRET);
+    await setSecret(spaceKeyDir(spaceDir), spaceDir, PASSWORD, 'AUDIT_TOKEN', READ_ONLY);
+    h = await harness({ boards: { board: { jobs: [] } } });
+    for (const b of h.boards.values()) b.destroy();
+    h.boards.set(
+      'board',
+      createOpsBoard({
+        slug: 'board',
+        opsHome,
+        spaceDir,
+        clone: fakeClone(opsHome, [
+          reader,
+          job({ name: 'deploy', keys: ['OPS_TEST_KEY'], target: 'factiii-server' })
+        ]),
+        githubToken: () => '',
+        targets: new JobTargets(),
+        uid: UID
+      })
+    );
+  });
+  after(async () => {
+    await h.server.close();
+    for (const b of h.boards.values()) b.destroy();
+  });
+
+  it('gives only with the board password, runs the allowed job with no prompt, and no answer holds a value or a key', async () => {
+    const c = h.client();
+    const seen: string[] = [];
+    const ask = async (op: Parameters<typeof c.call>[0], body: Record<string, unknown> = {}) => {
+      const frame = await c.call(op, body);
+      seen.push(JSON.stringify(frame));
+      return frame;
+    };
+    const by = { by: OWNER, via: 'data-channel' };
+    assert.equal((await ask('tier-state')).exists, false);
+
+    // Every giving op refuses a wrong or missing password.
+    await assert.rejects(c.call('tier-switch', { ...by, on: true }), /board password/);
+    await assert.rejects(c.call('tier-switch', { ...by, on: true, password: 'wrong-password' }), /Wrong password/);
+    await ask('tier-switch', { ...by, on: true, password: PASSWORD });
+    await assert.rejects(
+      c.call('tier-move', { ...by, name: 'AUDIT_TOKEN', tier: 'unattended', password: 'wrong-password' }),
+      /Wrong password/
+    );
+    await assert.rejects(c.call('tier-move', { ...by, name: 'AUDIT_TOKEN', tier: 'unattended' }), /Malformed/);
+    await assert.rejects(c.call('tier-allow', { ...by, job: 'reader', password: 'wrong-password' }), /Wrong password/);
+    await assert.rejects(c.call('tier-allow', { ...by, job: 'reader' }), /Malformed/);
+    // A secret a job with a target names never enters the tier.
+    await assert.rejects(
+      c.call('tier-move', { ...by, name: 'OPS_TEST_KEY', tier: 'unattended', password: PASSWORD }),
+      /used by deploy/
+    );
+
+    await ask('tier-move', { ...by, name: 'AUDIT_TOKEN', tier: 'unattended', password: PASSWORD });
+    await ask('tier-allow', { ...by, job: 'reader', password: PASSWORD });
+    const state = await ask('tier-state');
+    assert.equal(state.opsUser, true);
+    assert.deepEqual(state.keys, ['AUDIT_TOKEN']);
+    assert.deepEqual(
+      (state.jobs as { name: string; gatedBecause: string | null }[]).map((j) => [j.name, j.gatedBecause]),
+      [['reader', null]]
+    );
+
+    // A member's call runs with nobody answering: the gate never opens.
+    const { callId } = (await ask('job-call', { job: 'reader', caller: MEMBER, via: 'api', mayRunDangerous: false })) as {
+      callId: string;
+    };
+    await until(async () => (await c.call('job-status', { callId })).state === 'done', 'done');
+    assert.equal((await ask('gate-state')).pending, null);
+    const status = await ask('job-status', { callId });
+    assert.equal(JSON.stringify(status.chunks).includes('tier=[REDACTED] gated=none'), true);
+
+    // Lock now pauses it: the next call asks for the password.
+    await ask('gate-lock', by);
+    assert.equal((await ask('tier-state')).paused, true);
+    const second = (await c.call('job-call', { job: 'reader', caller: MEMBER, via: 'api', mayRunDangerous: false })) as {
+      callId: string;
+    };
+    await until(async () => (await c.call('gate-state')).pending !== null, 'prompt');
+    await c.call('job-cancel', { callId: second.callId, by: OWNER, via: 'data-channel', byOwner: true });
+
+    // Taking away needs no password.
+    await ask('tier-revoke', { ...by, job: 'reader' });
+    await ask('tier-switch', { ...by, on: false });
+    assert.equal((await ask('tier-state')).on, false);
+    await ask('audit-read', { limit: 100 });
+
+    const everything = seen.join('\n');
+    assert.equal(everything.includes(READ_ONLY), false, 'a tier value crossed the socket');
+    assert.equal(everything.includes(SECRET), false, 'a gated value crossed the socket');
+    assert.equal(everything.includes(PASSWORD), false, 'the password crossed back');
+    assert.equal(everything.includes('AGE-SECRET-KEY'), false, 'the tier key crossed the socket');
+  });
+});
+
 describe('engine with the ops user on', () => {
   it('routes jobs, approvals and the gate to the ops half, and has no local store', async () => {
     const h = await start({

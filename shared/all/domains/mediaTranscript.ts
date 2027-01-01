@@ -44,7 +44,8 @@ export type MediaTranscript = {
   durationSec: number;
   partial: boolean;
   // Timed pieces, when the engine reports them. Client-only: they let a trim
-  // keep the words of the kept part (transcriptForTrim) and are never sent.
+  // keep the words of the kept part (transcriptForTrim) and are sent only
+  // to a runner, for its file's captions (cuesForUpload).
   segments?: TranscriptSegment[];
 };
 
@@ -85,7 +86,7 @@ export class TranscribeError extends Error {
 // Video and audio a device can read the sound of: what the browser's
 // decodeAudioData and the OS recognizers open. mkv and avi are not here: no
 // browser decodes them.
-const MEDIA_EXTENSIONS = new Set([
+export const MEDIA_EXTENSIONS = new Set([
   'mp4',
   'm4v',
   'mov',
@@ -115,7 +116,7 @@ export const isTranscribableMedia = (
 const ANNOTATION = /\[[^\]]*\]|\([^)]*\)/g;
 // Every control character but tab and newline: the text is plain text, shown
 // and searched as such.
-// eslint-disable-next-line no-control-regex
+
 const CONTROL = /[\u0000-\u0008\u000B-\u001F\u007F]/g;
 
 /** The words of a transcript: annotations and control characters out,
@@ -189,6 +190,28 @@ export const recognizerSegments = (
       }
     ];
   });
+
+/** The most timed pieces sent with a file's words, and the most letters in
+ *  one (validators/runnerVault.ts `captionSegmentsSchema`). */
+const MAX_SENT_CUES = 20_000;
+export const MAX_CUE_CHARS = 300;
+
+/** A transcript's timed pieces as a runner takes them with the words
+ *  (`vaultTranscript`'s `cues`), for the file's captions. */
+export const cuesForUpload = (
+  segments: TranscriptSegment[] | undefined
+): TranscriptSegment[] =>
+  (segments ?? [])
+    .map((segment) => ({
+      startSec: Math.max(0, segment.startSec),
+      endSec: Math.max(0, segment.endSec),
+      text: cleanTranscriptText(segment.text).slice(0, MAX_CUE_CHARS).trim()
+    }))
+    .filter(
+      (cue) =>
+        cue.text && Number.isFinite(cue.startSec) && Number.isFinite(cue.endSec)
+    )
+    .slice(0, MAX_SENT_CUES);
 
 /** What goes over the wire: the text capped, segments left behind. */
 export const transcriptForUpload = (

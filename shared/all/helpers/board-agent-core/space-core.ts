@@ -64,7 +64,7 @@ import {
   storedSecretKeys
 } from './host-secrets';
 import { fileKeptBranchCard } from './kept-branch-card';
-import { loginCredentialsExist } from './login-exec';
+import { cliSigninWatch } from './signin-watch';
 import { DEV_RUNNER_WRAPPER, devRunnerDir } from './ops-identity';
 import { OPS_FREE_COMMAND_REFUSED } from './ops-link';
 import {
@@ -99,7 +99,11 @@ import {
   writeClaudeSecretsRules,
   writeCodexSecretsRules
 } from './secrets-permission';
-import { authorizeAndRun, containedCwd } from './secrets-run';
+import {
+  authorizeAndRun,
+  containedCwd,
+  type RunTier
+} from './secrets-run';
 import { SessionWindows, UnlockWindow } from './secrets-window';
 import type {
   AgentEventSink,
@@ -265,12 +269,11 @@ export class SpaceCore {
    *  so both mode engines and the core's own setup path can report. */
   readonly activity: ActivityTracker;
 
-  // Positive-only cache per provider: true sticks until sign-out, false is
-  // re-probed (an in-terminal login can flip it).
-  private loggedIn: Partial<Record<AgentProvider, boolean>> = {};
-
+  // The sign-in cache is the process's one watch (signin-watch.ts): true
+  // sticks for a few minutes, false is re-probed (an in-terminal login can
+  // flip it).
   setLoggedIn(provider: AgentProvider, value: boolean): void {
-    this.loggedIn[provider] = value;
+    cliSigninWatch.set(provider, value);
   }
 
   /** The runner's access token as it is right now. Private: nothing outside
@@ -389,6 +392,10 @@ export class SpaceCore {
   /** Set by the engine when this board's store lives with the ops user
    *  (.specs/ops-user.md): `list` answers from there and `run` is refused. */
   ops: { keyNames: () => Promise<SecretsKeyInfo[]> } | null = null;
+  /** The board's unattended tier for a free command, set by the engine
+   *  (secrets-unattended.ts forSession): a tier secret it names arrives
+   *  after its prompt, and its password answer ends a Lock now pause. */
+  sessionTier: (() => RunTier) | null = null;
 
   /** The session behind a bridge token, or a thrown refusal: only a live
    *  session this runner spawned may use the socket. */
@@ -662,6 +669,8 @@ export class SpaceCore {
             gate: this.gate,
             // Read only for jobs; a free command never rides it.
             window: this.window,
+            // Never unattended: a free command prompts as ever.
+            tier: this.sessionTier?.(),
             // A free command's own window: this session, these keys.
             sessionWindows: this.sessionWindows,
             sessionToken: token,
@@ -958,14 +967,9 @@ export class SpaceCore {
 
   /** The space's persisted creds for one provider, read from its state dir. */
   private async probeLoggedIn(provider: AgentProvider): Promise<boolean> {
-    if (this.loggedIn[provider]) return true;
     // The host's: sign-ins live on this host (the dev VM's sessions are
     // handed tokens, .specs/dev-vm.md), so a board's signed-in state is here.
-    this.loggedIn[provider] = await loginCredentialsExist(
-      provider,
-      this.hostTarget()
-    );
-    return this.loggedIn[provider] ?? false;
+    return cliSigninWatch.signedIn(this.hostTarget(), provider);
   }
 
   async getConfig(): Promise<{

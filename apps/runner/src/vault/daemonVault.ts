@@ -51,6 +51,8 @@ import type { StartJob } from '../activity/registry';
 import { type CategorizeEngines, VaultCategorize } from './categorize';
 import { lazyVaultDb, openVaultDb, type VaultDb } from './db';
 import type { Embedder } from './embedder';
+import { VaultHearing } from './hearing';
+import { type Transcriber, vaultTranscriber } from './transcriber';
 import type { FindingsJobOutcome } from './findingsJob';
 import type { FetchTagChanges } from './tagFeed';
 import {
@@ -225,6 +227,9 @@ export type DaemonVault = {
   handle(action: BoardAgentAction, payload: unknown, scope: VouchedScope, transport?: ChannelTransport): Promise<unknown>;
   isMember(userId: string): boolean;
   members(): string[];
+  /** The owner shared a factiii or made a file public in Runner, so the
+   *  members of the boards this runner is on may read those. */
+  sharesWithBoards(): boolean;
   /** Read the share table once at start, where the Vault is added. */
   load(): Promise<void>;
   /** The ingest's counts, for the owner's Remote connections. Null when the
@@ -266,6 +271,8 @@ export type DaemonVaultOptions = {
   /** A read-only OneDrive token, lent by Factiii (`onedriveEmbed.runnerToken`).
    *  Without it, Runner has no OneDrive. */
   fetchOneDriveToken?: () => Promise<RunnerOneDriveToken>;
+  /** For the tests: what hears the stores' videos (transcriber.ts). */
+  transcriber?: Transcriber;
 };
 
 /** The store a call with none named goes to: the owner's Vault, a
@@ -296,6 +303,7 @@ export function createDaemonVault(
   options: DaemonVaultOptions = {}
 ): DaemonVault {
   const paths = vaultPaths(runnerDir);
+  const transcriber = options.transcriber ?? vaultTranscriber(runnerDir);
   // From a runner where the Vault kept who is let in: its cache of that list,
   // read once to move it to Runner (`moveVaultShares`), then removed.
   const membersCache = path.join(paths.root, 'members.json');
@@ -306,6 +314,9 @@ export function createDaemonVault(
   const sharesMoved = path.join(paths.root, 'shares-moved');
   /** Who is let into Runner, as it last said. */
   let known = new Set<string>();
+  /** Runner holds a factiii share or a public file (service.ts
+   *  `sharesWithBoards`), as last read. */
+  let sharing = false;
   const slots: Record<RunnerStoreName, Slot> = {
     vault: { name: 'vault', paths: storePaths(runnerDir, 'vault'), vault: null, asker: null, db: null },
     runner: { name: 'runner', paths: storePaths(runnerDir, 'runner'), vault: null, asker: null, db: null }
@@ -636,7 +647,9 @@ export function createDaemonVault(
             })
           : undefined;
       slot.oneDrive = oneDrive;
-      const ingest = new VaultIngest(db, store, embedder, oneDrive ?? null);
+      // Heard on this machine once the transcripts part is added (hearing.ts).
+      const hearing = new VaultHearing(db, store, transcriber, () => ingest.kick());
+      const ingest = new VaultIngest(db, store, embedder, oneDrive ?? null, hearing);
       slot.vault = new RunnerVault(
         db,
         store,
@@ -646,6 +659,7 @@ export function createDaemonVault(
           if (name !== 'runner') return;
           known = new Set(members);
           onMembers(members);
+          void readSharing();
         },
         ingest,
         embedder,
@@ -655,6 +669,7 @@ export function createDaemonVault(
         // a recording's save shows in Activity.
         {
           storeName: name,
+          hearing,
           freeBytes: () => diskFreeBytes(slot.paths.objects),
           startJob: options.startJob,
           oneDrive
@@ -792,6 +807,15 @@ export function createDaemonVault(
     onMembers([...known]);
   };
 
+  /** Whether Runner shares anything with the boards, read again after each
+   *  change; the daemon reports once more when it moved. */
+  const readSharing = async (): Promise<void> => {
+    const next = exists('runner') && (await get('runner').sharesWithBoards().catch(() => false));
+    if (next === sharing) return;
+    sharing = next;
+    onMembers([...known]);
+  };
+
   /** The store a follow-up's chat is kept in. */
   const chatStore = async (chatId: string, scope: VouchedScope): Promise<RunnerStoreName> => {
     for (const name of present(scope)) {
@@ -865,7 +889,8 @@ export function createDaemonVault(
    * the owner's alone, and only the owner's own files: a member's in Runner
    * Factiii is refused before it is copied (its delete is its adder's). A file
    * that fails stays where it was, and a copy whose original was not
-   * deleted is taken back, so the file is never in both stores.
+   * deleted is taken back, so the file is never in both stores. What people
+   * wrote on the file (replies, votes, reposts) moves with it.
    */
   const move = async (payload: unknown, scope: VouchedScope) => {
     if (scope.role !== 'owner') throw new Error('Only the owner of this runner moves its files.');
@@ -911,6 +936,9 @@ export function createDaemonVault(
           if (end === whole.length) break;
         }
         if (!file) throw new Error('The copy did not land.');
+        // Its replies, votes and reposts go with it. In the Vault only the
+        // owner reads them, as they alone read the file.
+        await target.threadRestore(file.id, await source.threadDump(uploadId));
         const { deleted } = (await source.handle('vaultDelete', { uploadIds: [uploadId] }, scope)) as BoardAgentActionMap['vaultDelete']['result'];
         if (deleted !== 1) {
           const copy = file.id;
@@ -983,6 +1011,15 @@ export function createDaemonVault(
             } satisfies RunnerVaultStatus;
           });
         }
+        // What board members read is kept in Runner too, and made there
+        // only by the owner's first share.
+        case 'vaultFactiiiShares':
+        case 'vaultPublicSet':
+          if (scope.role !== 'owner') return named('runner', scope).handle(action, payload, scope);
+          if (!exists('runner') && action === 'vaultPublicSet') return { changed: 0 };
+          // Taking shares away (the server's copy of the list) makes no Runner.
+          if (!exists('runner') && (payload as { prune?: unknown } | null)?.prune === true) return { shares: 0 };
+          return get('runner').handle(action, payload, scope);
         case 'vaultUploadStart': {
           const target = asked ?? homeStore(scope);
           // Only to someone let in: anyone else gets the store's own refusal.
@@ -1001,7 +1038,10 @@ export function createDaemonVault(
         case 'vaultStatus':
           return asked ? named(asked, scope).handle(action, payload, scope) : status(scope);
         case 'vaultDownload':
+        case 'vaultTranscriptCues':
         case 'vaultFilePost':
+        case 'vaultPost':
+        case 'vaultFactiii':
           return asked
             ? named(asked, scope).handle(action, payload, scope)
             : firstWith(action, payload, scope, NOT_HERE);
@@ -1065,6 +1105,7 @@ export function createDaemonVault(
     },
     isMember: (userId) => known.has(userId),
     members: () => [...known],
+    sharesWithBoards: () => sharing,
     load: async () => {
       if (!ownerUserId || !engineInstalled(paths.engine)) return;
       // A Runner from before encryption is encrypted first.
@@ -1075,6 +1116,7 @@ export function createDaemonVault(
         console.error(`[vault] could not move who is let in to Runner: ${message(err)}`)
       );
       await readMembers();
+      await readSharing();
       // Files left PENDING when the runner last stopped, in either store; a
       // locked Vault's wait for its unlock.
       if (exists('runner')) get('runner').kickIngest();

@@ -48,6 +48,15 @@ export const OPS_OPS = [
   'file-env-keys',
   'file-env-set',
   'file-env-unset',
+  // The board's unattended tier (.specs/runner-secrets-unattended.md): its
+  // state by name, the switch, a secret moved in or out, a job allowed or
+  // revoked. Giving anything is checked by the board password here; no
+  // answer carries a value or the tier's key.
+  'tier-state',
+  'tier-switch',
+  'tier-move',
+  'tier-allow',
+  'tier-revoke',
   // A board made after setup, taken for its secrets on its first store op:
   // empty store, no repository, no jobs (serve.ts addBoard). The one op
   // checked by the peer alone, since the board has no token yet.

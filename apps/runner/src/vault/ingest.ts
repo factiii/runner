@@ -71,11 +71,14 @@ export class VaultIngest {
     private readonly db: VaultDb,
     private readonly store: VaultObjectStore,
     private readonly embedder: Embedder,
-    private readonly remote: RemoteFiles | null = null
+    private readonly remote: RemoteFiles | null = null,
+    /** The store's own hearing (hearing.ts), woken whenever this is. */
+    private readonly hearing: { kick(): void } | null = null
   ) {}
 
   /** Read what is PENDING, in the background. One run at a time. */
   kick(): void {
+    this.hearing?.kick();
     if (this.embedder.state() !== 'ready') return;
     if (this.run) {
       this.again = true;
@@ -187,17 +190,28 @@ export class VaultIngest {
     // Nothing to read: the path body slice 2 wrote stays, and is embedded as
     // the cloud embeds an attached file's post ("Post", title, body).
     if (!isReadable(name) || head.size > MAX_EXTRACT_BYTES) {
-      const rows = await this.db.query<{ id: number; seq: number; text: string }>(
-        'SELECT "id", "seq", "text" FROM "PostContent" WHERE "postId" = $1 ORDER BY "seq"',
-        [row.postId]
-      );
-      await this.writeVectors(
-        rows.map((r, i) => ({
-          id: r.id,
-          text: i === 0 ? ['Post', name, r.text].join('\n') : r.text
-        }))
-      );
-      await this.done(row.id, null);
+      const read = () =>
+        this.db.query<{ id: number; seq: number; text: string }>(
+          'SELECT "id", "seq", "text" FROM "PostContent" WHERE "postId" = $1 ORDER BY "seq"',
+          [row.postId]
+        );
+      // A video's words can land while its path is being embedded (they
+      // follow the file, `vaultTranscript`): embedded again until none did.
+      let rows = await read();
+      for (;;) {
+        await this.writeVectors(
+          rows.map((r, i) => ({
+            id: r.id,
+            text: i === 0 ? ['Post', name, r.text].join('\n') : r.text
+          }))
+        );
+        const now = await read();
+        if (now.length === rows.length) break;
+        rows = now;
+      }
+      // Rows past the path are words heard (a recording's, a video's): the
+      // file is read, so Categorize sorts it and its page shows them.
+      await this.done(row.id, rows.length > 1 ? 'SPEECH' : null);
       return;
     }
 

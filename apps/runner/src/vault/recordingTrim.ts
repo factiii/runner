@@ -8,6 +8,8 @@ import {
   type ComposeClipInfo,
   composeProbeArgs,
   composeTimeoutMs,
+  FFMPEG_FILTERS_ARGS,
+  listsCaptionFilter,
   parseComposeProbe
 } from '@shared/all/domains/recordingCompose';
 import { POSTER_MAX_BYTES, POSTER_MAX_SIDE } from '@shared/all/domains/recordingStore';
@@ -86,9 +88,10 @@ export async function trimRecordingFile(
 }
 
 /** One clip of a new video, as ffprobe sees it (.specs/screen-recording.md
- *  → Make a video). */
-export async function probeClip(file: string, tools: FfmpegTools, runner: RunTool = runTool): Promise<ComposeClipInfo> {
-  return parseComposeProbe(await runner(tools.ffprobe, composeProbeArgs(file), PROBE_TIMEOUT_MS));
+ *  → Make a video); with `sound`, a sound of its audio row, or ('image')
+ *  an overlay's still picture. */
+export async function probeClip(file: string, tools: FfmpegTools, runner: RunTool = runTool, sound: boolean | 'image' = false): Promise<ComposeClipInfo> {
+  return parseComposeProbe(await runner(tools.ffprobe, composeProbeArgs(file), PROBE_TIMEOUT_MS), sound);
 }
 
 /** Run `composeArgs`'s encode. */
@@ -103,8 +106,8 @@ export async function composeFile(
 
 /** Whether this ffmpeg can draw captions (libass's `subtitles` filter). */
 export async function drawsCaptions(tools: FfmpegTools, runner: RunTool = runTool): Promise<boolean> {
-  const filters = await runner(tools.ffmpeg, ['-hide_banner', '-filters'], PROBE_TIMEOUT_MS).catch(() => '');
-  return /\ssubtitles\s/.test(filters);
+  const filters = await runner(tools.ffmpeg, FFMPEG_FILTERS_ARGS, PROBE_TIMEOUT_MS).catch(() => '');
+  return listsCaptionFilter(filters);
 }
 
 /** A private folder for one trim, removed by `done` whatever happened. The

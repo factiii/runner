@@ -618,6 +618,18 @@ export interface ServerToClientEvents {
   // carries no level and can raise none; a runner from before it ignores it.
   'runner:member-removed': (data: { userId: string; board: string }) => void;
 
+  // Server -> runner: the factiiis the runner's owner shares now, as Factiii
+  // keeps them (.specs/factiiis.md → Sharing): sent when the runner connects,
+  // when the owner removes a share, and when a board they share with is
+  // deleted (`boardGone`, its space id). The runner drops what it keeps that
+  // is not in the list, and `boardGone` from the links board members hold. It
+  // only takes away: a share is added by the owner's own app, over the direct
+  // link (`vaultFactiiiShares`). A runner from before it ignores it.
+  'runner:factiii-shares': (data: {
+    shares: { factiiiId: number; userId: number | null; spaceId: number | null }[];
+    boardGone?: number;
+  }) => void;
+
   // Server -> runner: the access token this connection came in with is past
   // its `exp`, so the connection is good for `runner:token-refresh` and
   // nothing else. Sent once, on connect. The runner refreshes with its refresh
@@ -837,6 +849,10 @@ export type RunnerScope =
       /** The owner's profile board is public and the runner let the public
        *  into Runner (`PUBLIC_VAULT_MEMBER`): read only. */
       vaultPublic?: boolean;
+      /** Boards the runner said it is on that both they and its owner have
+       *  joined: they read what the owner made public or shared in Runner
+       *  (.specs/runner-vault.md "Sharing"). Carries no level. */
+      boardIds?: number[];
       /** They share a secure chat with the owner, whose signed Vault address
        *  names this runner: they may deliver mail to its mailbox and nothing
        *  else (.specs/secure-chat.md → Vault mailbox). */
@@ -1166,9 +1182,12 @@ export interface ClientToServerEvents {
   // level, and refuses a non-owner job call early below the Jobs level; the
   // runner enforces all of it too.
   // `vault`: the accounts the owner let into the runner's Vault.
+  // `boards`: the ids of the boards it is on, once its owner has made a file
+  // public or shared a factiii in Runner; their members may then read those.
   'runner:access-state': (data: {
     grants: RunnerGrants;
     vault?: string[];
+    boards?: number[];
   }) => void;
   // Runner -> server: its owner's Vault mailbox took mail
   // (.specs/secure-chat.md → Vault mailbox). The Signal way: no content, no
@@ -1316,6 +1335,9 @@ export interface SocketData {
   runnerGrants?: RunnerGrants;
   /** From the same report: who the owner let into the runner's Vault. */
   runnerVaultMembers?: string[];
+  /** From the same report: the boards whose members read what the owner
+   *  made public or shared in Runner. */
+  runnerBoards?: number[];
   /** The runner sent `runner:going-to-sleep` on this connection and no
    *  `runner:awake` since: its drop is the Mac sleeping, so it shows Asleep. */
   runnerGoingToSleep?: boolean;

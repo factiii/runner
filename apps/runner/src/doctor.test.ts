@@ -68,6 +68,7 @@ function fakeHost(over: Partial<DoctorHost> = {}): DoctorHost {
     tools: async () => toolPlans(),
     vaultEngine: () => true,
     vaultEmbedder: () => 'ready',
+    vaultTranscriber: () => 'ready',
     localAiModel: async () => ({ state: 'ready', detail: 'Llama 3.1 8B in Ollama' }),
     health: async () => ({
       level: 'ok',
@@ -398,6 +399,36 @@ describe('fixes', () => {
     assert.ok(text.includes('factiii-runner service install'));
     assert.ok(text.includes('https://github.com/getsops/sops/releases'));
     assert.equal(results.find((r) => r.id === 'sops')?.fix, undefined);
+  });
+
+  it('warns when a board’s unattended tier is on and the disk is not encrypted', async () => {
+    const fdesetup = (output: string, code = 0) =>
+      fakeHost({
+        unattendedBoards: () => ['factiii', 'beta'],
+        async run(bin, args) {
+          if (bin === 'fdesetup') return { code, output };
+          return fakeHost().run(bin, args);
+        }
+      });
+    const tier = async (host: DoctorHost) => {
+      const { results, exitCode } = await runDoctor(buildChecks(host), fakeUi(null), { fix: false });
+      // Never held against the machine: the tier is the owner's choice.
+      assert.equal(exitCode, 0);
+      return results.find((r) => r.id === 'tier-disk');
+    };
+
+    const off = await tier(fdesetup('FileVault is Off.\n'));
+    assert.equal(off?.state, 'unmet');
+    assert.match(off?.detail ?? '', /factiii, beta .* FileVault is off/);
+    assert.equal((await tier(fdesetup('FileVault is On.\n')))?.state, 'met');
+    assert.equal((await tier(fdesetup('', 1)))?.state, 'unknown');
+    // Linux: the runner does not read LUKS, and says the key is on the disk.
+    const linux = await tier(fakeHost({ platform: 'linux', unattendedBoards: () => ['beta'] }));
+    assert.equal(linux?.state, 'unknown');
+    assert.match(linux?.detail ?? '', /beta keeps its key in a file/);
+    // No tier on (or none this user can read): nothing to warn about.
+    assert.equal((await tier(fakeHost()))?.state, 'met');
+    assert.equal((await tier(fakeHost({ unattendedBoards: () => [] })))?.state, 'met');
   });
 
   it('only prints the sleep, power and auto-login steps on a Mac', async () => {

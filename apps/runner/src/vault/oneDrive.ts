@@ -541,7 +541,7 @@ export class RunnerOneDrive {
       {
         sql: `DELETE FROM "Post" WHERE "id" IN (
                 SELECT pu."A" FROM "_postUploads" pu WHERE pu."B" = ANY($1::text[]))
-              AND "userId" = $2 AND "status" = 'PRIVATE' AND "parentPostId" IS NULL`,
+              AND "userId" = $2 AND "status" IN ('PRIVATE', 'PUBLISHED') AND "parentPostId" IS NULL`,
         params: [uploadIds, this.options.ownerId]
       },
       { sql: 'DELETE FROM "Upload" WHERE "id" = ANY($1::text[])', params: [uploadIds] }

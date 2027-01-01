@@ -56,12 +56,12 @@ const READ_CHARS = 24_000;
 
 /** The caller's rows: a file of anyone it reads, or a note of its own (a
  *  post with no upload). `u` is the post's upload, LEFT JOINed. */
-const MINE = `p."status" = 'PRIVATE' AND p."parentPostId" IS NULL
+const MINE = `p."status" IN ('PRIVATE', 'PUBLISHED') AND p."parentPostId" IS NULL
   AND ((u."id" IS NOT NULL AND u."userId" = ANY($1::int[])) OR (u."id" IS NULL AND p."userId" = $2))`;
 /** MINE inside a folder chat's folder (`$n`, underFolder's pattern; null
  *  for the whole store): its files only, and no note. Never a folder's
  *  placeholder. */
-const mineIn = (n: number) => `p."status" = 'PRIVATE' AND p."parentPostId" IS NULL
+const mineIn = (n: number) => `p."status" IN ('PRIVATE', 'PUBLISHED') AND p."parentPostId" IS NULL
   AND ((u."id" IS NOT NULL AND u."userId" = ANY($1::int[]) AND ${notKeep('u."name"')}
         AND ($${n}::text IS NULL OR u."name" LIKE $${n}))
        OR (u."id" IS NULL AND p."userId" = $2 AND $${n}::text IS NULL))`;
@@ -160,7 +160,7 @@ export class VaultAskTools {
          FROM "Upload" u
          JOIN "_postUploads" pu ON pu."B" = u."id"
          JOIN "Post" p ON p."id" = pu."A"
-        WHERE u."userId" = ANY($1::int[]) AND p."parentPostId" IS NULL AND p."status" = 'PRIVATE'
+        WHERE u."userId" = ANY($1::int[]) AND p."parentPostId" IS NULL AND p."status" IN ('PRIVATE', 'PUBLISHED')
           AND ($3::text IS NULL OR u."name" LIKE $3) AND ${notKeep('u."name"')}
         ORDER BY u."createdAt" DESC, u."id" DESC
         LIMIT $2`,

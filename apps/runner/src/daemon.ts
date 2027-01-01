@@ -422,7 +422,10 @@ function toChannelScope(raw: RunnerScope | undefined): ChannelScope | null {
     // An older server vouches for no id; the owner is still the owner.
     return { role: 'owner', userId: userId || ownerActor.userId, name };
   }
-  return scope;
+  // A board the server names counts only if this runner is on it: its own
+  // half of a board member's way in (shared/vault-core/access.ts `board`).
+  const own = new Set(knownBoards(CONFIG_DIR).map((board) => board.id));
+  return { ...scope, boardIds: (scope.boardIds ?? []).filter((id) => own.has(id)) };
 }
 
 /** Offered for H.264, then replaced by whatever the answer settles on — the
@@ -779,9 +782,16 @@ export async function startDaemon(config: RunnerConfig): Promise<void> {
   // The Vault, runner-wide too (vault/daemonVault.ts). Who the owner let in
   // goes to the server beside the grants, which vouches only those of them
   // who are in the owner's shared vault on Factiii.
+  /** What the server is told: the levels, who is let into Runner, and once
+   *  the owner shares something there, the boards whose members may read it. */
+  const accessReport = () => ({
+    grants,
+    vault: vault.members(),
+    boards: vault.sharesWithBoards() ? knownBoards(CONFIG_DIR).map((board) => board.id) : []
+  });
   const onVaultMembers = () => {
     if (socket.connected) {
-      socket.emit('runner:access-state', { grants, vault: vault.members() });
+      socket.emit('runner:access-state', accessReport());
     }
     // Taken out: a link with nothing else on this runner goes.
     for (const [scope, close] of [...linkClosers]) {
@@ -882,7 +892,10 @@ export async function startDaemon(config: RunnerConfig): Promise<void> {
     reaches(scope, 'jobs') ||
     (scope.role === 'member' && scope.vault === true && vault.isMember(scope.userId)) ||
     // A public profile board's reader (vault-core/access.ts).
-    (scope.role === 'member' && scope.vaultPublic === true && vault.isMember(PUBLIC_VAULT_MEMBER));
+    (scope.role === 'member' && scope.vaultPublic === true && vault.isMember(PUBLIC_VAULT_MEMBER)) ||
+    // A member of a board this runner is on, once the owner shares
+    // something in Runner: they read that and nothing else.
+    (scope.role === 'member' && (scope.boardIds?.length ?? 0) > 0 && vault.sharesWithBoards());
   /** Someone in a secure chat with the owner who comes only to deliver mail
    *  to the Vault mailbox. Admitted while the owner has delivery on. */
   const mailOnly = (scope: ChannelScope): boolean => isMailOnly(scope, reachesMore(scope));
@@ -1317,7 +1330,7 @@ export async function startDaemon(config: RunnerConfig): Promise<void> {
     if (!ownerUserId || nextGrants === grants) return;
     writeRunnerGrants(CONFIG_DIR, ownerUserId, nextGrants);
     grants = nextGrants;
-    if (socket.connected) socket.emit('runner:access-state', { grants, vault: vault.members() });
+    if (socket.connected) socket.emit('runner:access-state', accessReport());
   }
 
   function getEngine(spaceSlug: string, spaceId?: number): BoardAgentEngine {
@@ -1617,7 +1630,7 @@ export async function startDaemon(config: RunnerConfig): Promise<void> {
     grants = next;
     // The server refuses a job call and a link early by this; the runner
     // still checks on its own (relayedCallRefusal, channelLevel).
-    if (socket.connected) socket.emit('runner:access-state', { grants, vault: vault.members() });
+    if (socket.connected) socket.emit('runner:access-state', accessReport());
     const detail = `user ${userId} on ${boardName(spaceSlug)}: ${before} -> ${level}${why}`;
     const cuts = levelChangeCuts(before, level);
     // Below Shell, every AI session they started on this board stops too (a
@@ -2063,7 +2076,7 @@ export async function startDaemon(config: RunnerConfig): Promise<void> {
     reportConnections();
     // The server keeps the last report per connection, so every (re)connect
     // says it again; until it does, the server treats every member as None.
-    socket.emit('runner:access-state', { grants, vault: vault.members() });
+    socket.emit('runner:access-state', accessReport());
     // The server keeps the last reading per connection, as with the grants.
     const health = healthWatch.current();
     if (health) socket.emit('runner:health', health);
@@ -2102,6 +2115,37 @@ export async function startDaemon(config: RunnerConfig): Promise<void> {
       { actor: { userId: '', name: 'Factiii' }, via: 'api' },
       ' (board membership ended)'
     );
+    // What they read in Runner as a member of that board ends too, on the
+    // links they hold now; one with nothing else left is closed.
+    const boardId = boardOf(board)?.id;
+    for (const [scope, close] of [...linkClosers]) {
+      if (scope.role !== 'member' || scope.userId !== userId) continue;
+      scope.boardIds = (scope.boardIds ?? []).filter((id) => id !== boardId);
+      if (!mayConnect(scope)) close();
+    }
+  });
+
+  // The owner's share list as Factiii keeps it, sent on every connect and
+  // when a share or a shared board goes: a share the owner removed while
+  // their app was away from this runner ends here now, not at the app's next
+  // connection. It only takes away (vault/service.ts `setFactiiiShares`
+  // with `prune`): the list is checked there, and nothing in it is added.
+  socket.on('runner:factiii-shares', (data: unknown) => {
+    const { shares, boardGone } = (data ?? {}) as { shares?: unknown; boardGone?: unknown };
+    if (!ownerUserId) return;
+    void vault
+      .handle('vaultFactiiiShares', { shares, prune: true }, { ...ownerActor, role: 'owner' })
+      .catch((err: unknown) => {
+        console.error(`[vault] shares not updated from Factiii: ${err instanceof Error ? err.message : String(err)}`);
+      });
+    // A deleted board's members read nothing here as its members, on the
+    // links they hold now; one with nothing else left is closed.
+    if (typeof boardGone !== 'number') return;
+    for (const [scope, close] of [...linkClosers]) {
+      if (scope.role !== 'member' || !scope.boardIds?.includes(boardGone)) continue;
+      scope.boardIds = scope.boardIds.filter((id) => id !== boardGone);
+      if (!mayConnect(scope)) close();
+    }
   });
 
   socket.on('disconnect', (reason: string) => {

@@ -273,8 +273,10 @@ export class VaultAsk {
 
   async handle(action: BoardAgentAction, payload: unknown, scope: VouchedScope): Promise<unknown> {
     const entered = await this.vault.enter(scope);
-    // A reader of a public board reads files; Ask runs on the owner's machine.
-    if (entered.role === 'reader') throw new Error(vaultOwnerOnly(action));
+    // A reader of a public board reads files, and so does a member of a
+    // board the runner is on; Ask runs on the owner's machine and reads
+    // every file.
+    if (entered.role === 'reader' || entered.role === 'board') throw new Error(vaultOwnerOnly(action));
     this.sweep();
     switch (action) {
       case 'vaultAskModels':

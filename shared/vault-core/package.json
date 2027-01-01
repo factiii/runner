@@ -11,6 +11,7 @@
     "./keyring": "./keyring.ts",
     "./like": "./like.ts",
     "./objectStore": "./objectStore.ts",
+    "./postAccess": "./postAccess.ts",
     "./runnerCloudSeal": "./runnerCloudSeal.ts",
     "./schemaGen": "./schemaGen.ts",
     "./sealedDb": "./sealedDb.ts",

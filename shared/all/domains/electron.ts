@@ -58,6 +58,9 @@ import type {
   RunnerJobHistoryPage,
   RunnerJobLog
 } from './runnerActivity';
+import type { ClipTransition } from './recordingCompose';
+import type { ComposeOverlay } from './recordingOverlays';
+import type { ComposeMark } from './recordingText';
 import type { RunnerAutoUpdateState } from './runnerAutoUpdate';
 import type {
   SecureVaultAck,
@@ -478,7 +481,25 @@ export type AuditEntry = {
     | 'tunnel-token'
     /** A session took the board's GitHub token through git's credential
      *  helper (`factiii-secrets git-credential`). `detail` as above. */
-    | 'git-credential';
+    | 'git-credential'
+    /** The unattended tier (.specs/runner-secrets-unattended.md). The owner
+     *  moved a secret between the gated store and the tier (`keys` names it,
+     *  `detail` says which way, or `refused:` and why). */
+    | 'tier-set'
+    /** The owner allowed a job to run unattended on this board, or took the
+     *  allow away. `command` is the definition allowed; `detail` its digest. */
+    | 'unattended-allow'
+    | 'unattended-revoke'
+    /** The tier was turned on (with the password), or off or paused (Lock
+     *  now; `detail` says which). */
+    | 'unattended-on'
+    | 'unattended-off'
+    /** A job ran on the tier: no prompt, no unlock window. Written when the
+     *  tier's store is opened for it, before its `job-end`. */
+    | 'unattended-run'
+    /** A job that asks to run unattended was gated instead; `detail` says
+     *  which line of the rule failed. Once per job per hour. */
+    | 'unattended-refused';
   job: string | null;
   /** Key names (and file-blob names) only. */
   keys: string[];
@@ -490,6 +511,9 @@ export type AuditEntry = {
   unlockedBy: string | null;
   /** Free-form, value-free context (e.g. "inbox", "shared=true"). */
   detail?: string;
+  /** The job ran on the unattended tier, with nobody answering a prompt
+   *  (`unattended-run`, and that call's `job-end`). Absent otherwise. */
+  unattended?: true;
   prev: string;
 };
 
@@ -515,6 +539,10 @@ export type RunnerJobInfo = {
    *  the Shell level waits for the runner owner to approve each call (owner-approval.ts). Absent from an older runner,
    *  which does not gate on it. */
   dangerous?: boolean;
+  /** jobs.json asks to run it with no unlock, on the board's unattended
+   *  tier. A request: whether it does is the owner's allow
+   *  (`unattendedState`). Absent from an older runner. */
+  unattended?: boolean;
   /** When the job was last called, from the runner's audit log (its newest
    *  `job` or `job-end` line). Null = never in the current log; absent = an
    *  older runner that does not say. */
@@ -524,6 +552,44 @@ export type RunnerJobInfo = {
   lastExit?: number | null;
   /** Who made that call, as the audit line names them. */
   lastRunBy?: string | null;
+};
+
+/** A board's unattended tier as its owner sees it (`unattendedState`,
+ *  .specs/runner-secrets-unattended.md). Names, switches and dates only:
+ *  never a value, and never the tier's key. */
+export type UnattendedState = {
+  /** The owner turned the tier on here at least once: its store and key
+   *  exist. */
+  exists: boolean;
+  /** The tier's file does not read as this board's, so every job is gated
+   *  until the owner turns the tier on again. */
+  broken: boolean;
+  on: boolean;
+  /** Lock now paused it, until a password holder next answers the gate. */
+  paused: boolean;
+  /** The ops user holds the store: a session on this runner cannot read the
+   *  tier's values. False = any process of the runner user can. */
+  opsUser: boolean;
+  /** The secrets in the tier, by name. */
+  keys: string[];
+  files: string[];
+  /** When the tier's key was made (a password change makes a new one). */
+  keyCreatedAt: string | null;
+  runsLastHour: number;
+  /** The board's gated secrets, each with why it may not be moved into the
+   *  tier (null = it may). An env file is only known once its move opens
+   *  it, so a file's null is not yet a yes. */
+  gated: { name: string; kind: 'env' | 'file'; refusal: string | null }[];
+  /** Every job that asks to run unattended, and every job still allowed. */
+  jobs: {
+    name: string;
+    keys: string[];
+    allowed: boolean;
+    allowedBy: string | null;
+    allowedAt: string | null;
+    /** Why a call of it is gated right now; null = it runs unattended. */
+    gatedBecause: string | null;
+  }[];
 };
 
 /** The runner's answer to `attention`. Names and booleans only. */
@@ -542,6 +608,14 @@ export type RunnerAttention = {
    *  removed): the AI's user can reach that copy. Absent from an older
    *  runner. */
   oldSecretsCopy?: boolean;
+  /** The CLIs whose own sign-in needs the owner: `again` when it ended (it
+   *  was signed in and no longer is, or the account refused a run), and when
+   *  the CLI says it ends (ISO; only Claude Code says). State and a date,
+   *  never a token. A CLI with nothing to say is left out. Absent from an
+   *  older runner. */
+  cliSignins?: Partial<
+    Record<AgentProvider, { again: boolean; expiresAt: string | null }>
+  >;
 };
 
 /** The runner's own always-on service (`factiii-runner service`), as Runner
@@ -1834,6 +1908,86 @@ export type RunnerStoreName = 'vault' | 'runner';
 
 /** One file in a runner's Vault (.specs/runner-vault.md "Database"): its
  *  Upload row, with the type and size its object has. */
+/** A factiii made on a runner (.specs/factiiis.md "Factiiis on a runner"):
+ *  private to that store until its owner publishes it. Its id is below
+ *  zero, where no id of Factiii's ever is. */
+export type RunnerOnlyFactiii = {
+  id: number;
+  name: string;
+  slug: string;
+  description: string | null;
+  /** The posts it is on, in that store. */
+  posts: number;
+};
+
+/** A factiii the owner published from a runner: the id Factiii gave it
+ *  and when. The files it was on are tagged with that id from then on. */
+export type RunnerFactiiiPublished = { serverId: number; syncedAt: string };
+
+/** What `vaultFactiii` does. All but `list` are the owner's alone. */
+export type RunnerFactiiiCall =
+  | { op: 'list' }
+  /** Make one (no `id`) or change one. */
+  | { op: 'save'; id?: number; name: string; description?: string | null }
+  | { op: 'delete'; id: number }
+  /** Put it on a file's post, or take it off. */
+  | { op: 'tag'; id: number; uploadId: string; on: boolean }
+  /** Factiii made it as `serverId`: its tags here name that id from now
+   *  on, and the runner's own row is gone. */
+  | { op: 'published'; id: number; serverId: number };
+
+/** A post in a runner's store as a feed card counts it (.specs/posts.md
+ *  "Posts on a runner"). */
+export type RunnerPostSummary = {
+  /** Post.uuid */
+  id: string;
+  voteCount: number;
+  /** The caller's own vote. */
+  voted: 'UPVOTE' | 'DOWNVOTE' | null;
+  /** Its direct replies. */
+  replies: number;
+};
+
+/** A post in a runner's store, as its thread reads it: a file's post, or a
+ *  reply under one. Who wrote it is a Factiii user id; the app names them. */
+export type RunnerPost = RunnerPostSummary & {
+  /** The post it answers (Post.uuid); null on a file's own post. */
+  parentId: string | null;
+  userId: number;
+  content: string;
+  /** ISO, UTC. */
+  createdAt: string;
+  /** A repost: the file's post it reposts (Post.uuid), in the same store. */
+  repostOf?: string | null;
+};
+
+/** What `vaultPost` does. Reading a thread, replying and voting are open to
+ *  anyone who may read the post (shared/vault-core/postAccess.ts). */
+export type RunnerPostCall =
+  | { op: 'thread'; postId: string }
+  | { op: 'reply'; postId: string; content: string }
+  | { op: 'vote'; postId: string; type: 'UPVOTE' | 'DOWNVOTE' }
+  /** Repost a file's post inside its store, with the caller's words. */
+  | { op: 'repost'; postId: string; content: string }
+  /** The store's newest reposts of files the caller reads. */
+  | { op: 'reposts' }
+  /** Change the words of a reply or a repost: its writer's alone. */
+  | { op: 'edit'; postId: string; content: string }
+  /** Delete a reply or a repost, with what is under it: its writer, or the
+   *  store's owner. A file's own post goes with its file (vaultDelete). */
+  | { op: 'delete'; postId: string };
+
+/** A repost in a store, with the file it reposts. */
+export type RunnerRepost = { post: RunnerPost; file: RunnerVaultFile };
+
+/** A thread: the post at its top (a file's, or a repost of one), that file
+ *  (null for a note) and every reply under it, oldest first. */
+export type RunnerPostThread = {
+  post: RunnerPost;
+  file: RunnerVaultFile | null;
+  replies: RunnerPost[];
+};
+
 export type RunnerVaultFile = {
   /** Upload.id */
   id: string;
@@ -1846,6 +2000,9 @@ export type RunnerVaultFile = {
   ingestStatus: 'PENDING' | 'EMBEDDED' | 'FAILED';
   /** The caller added it: only they may delete it. */
   mine: boolean;
+  /** Public on this runner: read by everyone let onto it. Absent: private,
+   *  read by its owner and whoever a factiii on it is shared with. */
+  isPublic?: true;
   /** Who added it, when it was not the caller (server user id). */
   addedBy: string | null;
   /** The categories (factiii ids) the runner's Categorize tagged it with.
@@ -1855,6 +2012,10 @@ export type RunnerVaultFile = {
    *  runner"), not a file: `id` is its Post.uuid and `name` its title. It
    *  opens with `vaultNotes`, never as a download. */
   note?: true;
+  /** The file's post on the runner, as a list reads it: what the feed's card
+   *  needs to vote and reply on it (`vaultPost`). Absent from an older
+   *  runner, and on a note. */
+  post?: RunnerPostSummary;
   /** Which of the runner's stores holds it. Absent from a runner from before
    *  Runner: its Vault. */
   store?: RunnerStoreName;
@@ -2944,6 +3105,44 @@ export type BoardAgentActionMap = {
     payload: { id: string; approve: boolean };
     result: { success: boolean };
   };
+  /** The board's unattended tier (owner only): what is in it, which jobs
+   *  may run on it, and why each other one is gated. Names only. */
+  unattendedState: {
+    payload: void;
+    result: UnattendedState;
+  };
+  /** Turn the tier on (owner only, with the board password, never over the
+   *  relay; the first time makes its store and key) or off (no password). */
+  unattendedSet: {
+    payload: { on: boolean; password?: string };
+    result: { success: boolean };
+  };
+  /** Move one secret into the unattended tier or back to gated (owner only,
+   *  with the board password, never over the relay). Refused for a name a
+   *  dangerous job or a job with a target uses, a server env value, GH_TOKEN
+   *  / GITHUB_TOKEN and an env file. */
+  secretTierSet: {
+    payload: {
+      name: string;
+      /** `file` for a file secret. Absent = an env key. */
+      kind?: 'env' | 'file';
+      tier: 'gated' | 'unattended';
+      password: string;
+    };
+    result: { success: boolean };
+  };
+  /** Allow one job to run unattended on this board (owner only, with the
+   *  board password, never over the relay). Pinned to the job's definition
+   *  on the default branch: a change to it ends the allow. */
+  unattendedJobAllow: {
+    payload: { job: string; password: string };
+    result: { success: boolean };
+  };
+  /** Take a job's allow away (owner only, no password). */
+  unattendedJobRevoke: {
+    payload: { job: string };
+    result: { success: boolean };
+  };
   /** End the unlock window and every session window now: the runner wipes
    *  the age key from memory. */
   secretsLock: {
@@ -4008,6 +4207,9 @@ export type BoardAgentActionMap = {
       store?: RunnerStoreName;
       /** Only the files under this folder (.specs/runner-chat-files.md). */
       folder?: string;
+      /** Only the files tagged with this factiii: one of Factiii's (above
+       *  zero) or one made on the runner (below it). */
+      factiiiId?: number;
     };
     result: { files: RunnerVaultFile[]; more: boolean };
   };
@@ -4043,6 +4245,34 @@ export type BoardAgentActionMap = {
     };
     result: { ticket: string };
   };
+  /** A stored video's or audio file's words, heard on the device that added
+   *  it (.specs/runner-vault.md "Speech"): written as the file's rows, so
+   *  the store's search and Ask find it by what was said. The caller's own
+   *  file, and only one with no words yet. */
+  vaultTranscript: {
+    payload: {
+      uploadId: string;
+      transcript: string;
+      /** The words in the timed pieces they were heard in, for the file's
+       *  captions (`vaultTranscriptCues`). A runner from before drops them. */
+      cues?: { startSec: number; endSec: number; text: string }[];
+      store?: RunnerStoreName;
+    };
+    result: { added: boolean };
+  };
+  /** A stored video's or audio file's timed lines (feature
+   *  `vaultTranscriptCues`), for captions without hearing it again: what
+   *  this runner's transcripts part heard, else what the device that added
+   *  it sent. `hearing`: the runner has not heard it yet and is doing so;
+   *  ask again later. `none`: no timings and no transcripts part. Whoever
+   *  may download the file may read them. */
+  vaultTranscriptCues: {
+    payload: { uploadId: string; store?: RunnerStoreName };
+    result: {
+      state: 'ready' | 'hearing' | 'none';
+      cues: { startSec: number; endSec: number; text: string }[];
+    };
+  };
   /** One base64 range of a signed write. The last one stores the file and
    *  answers with its row. */
   vaultWrite: {
@@ -4077,6 +4307,28 @@ export type BoardAgentActionMap = {
   vaultShareSet: {
     payload: { memberId: string; shared: boolean };
     result: RunnerVaultStatus;
+  };
+  /** Owner only: the factiiis they shared with a person or a board
+   *  (.specs/factiiis.md → Sharing), by ids. The whole list, which replaces
+   *  the one Runner keeps. With `prune` (Factiii's own copy, sent by the
+   *  server: `runner:factiii-shares`) it only takes away: what Runner keeps
+   *  that is not in the list goes, and nothing is added. */
+  vaultFactiiiShares: {
+    payload: {
+      shares: {
+        factiiiId: number;
+        userId: number | null;
+        spaceId: number | null;
+      }[];
+      prune?: boolean;
+    };
+    result: { shares: number };
+  };
+  /** Owner only: make their files in Runner public (read by everyone let
+   *  onto this runner, never the internet), or private again. */
+  vaultPublicSet: {
+    payload: { uploadIds: string[]; isPublic: boolean };
+    result: { changed: number };
   };
   /** Oakbox Ask on the runner (.specs/runner-vault-ask.md "Ask with a runner's
    *  model"): what the caller may ask with. Claude and Codex for the owner
@@ -4203,6 +4455,31 @@ export type BoardAgentActionMap = {
     payload: { store?: RunnerStoreName };
     result: RunnerCategorizeStatus;
   };
+  /** A post in a store and its thread (.specs/posts.md "Posts on a
+   *  runner"): read it, reply under it, vote on it. For anyone who may read
+   *  the post; the runner checks each call. A reply answers with the thread
+   *  as it now is, a vote with the post's new count. */
+  vaultPost: {
+    payload: RunnerPostCall & { store?: RunnerStoreName };
+    result:
+      | RunnerPostThread
+      | RunnerPostSummary
+      | { reposts: RunnerRepost[] }
+      | { deleted: true };
+  };
+  /** The factiiis made on this runner, in one store. The owner makes,
+   *  changes, deletes and tags with them, and records a publish; anyone
+   *  else reads the ones on files they read. Each call answers with the
+   *  list as it now is. */
+  vaultFactiii: {
+    payload: RunnerFactiiiCall & { store?: RunnerStoreName };
+    result: {
+      factiiis: RunnerOnlyFactiii[];
+      /** The owner's published ones; none for anyone else, or from a
+       *  runner older than this. */
+      published?: RunnerFactiiiPublished[];
+    };
+  };
   /** One file's page, owner only: what was read off it and its categories
    *  (.specs/runner-vault-ask.md "A runner file's page"). */
   vaultFilePost: {
@@ -4280,11 +4557,66 @@ export type BoardAgentActionMap = {
         trim?: { startSec: number; endSec: number };
         /** Timed words on the clip's own file's timeline. */
         captions?: { startSec: number; endSec: number; text: string }[];
+        /** The clip's sound (feature `recordingComposeSound`): silenced,
+         *  or scaled by `volume` (1 when absent, at most 2). */
+        muted?: boolean;
+        volume?: number;
+        /** With `verticalMode` fill: where the clip's kept part sits along
+         *  its cropped axis, 0 to 1 (the middle when absent). */
+        crop?: number;
+        /** What plays between this clip and the next (feature
+         *  `recordingComposeTransitions`): a cut when absent. Never longer
+         *  than half of either clip; the video is shorter by it. */
+        transition?: ClipTransition;
       }[];
+      /** The audio row (feature `recordingComposeAudio`): sounds mixed under
+       *  the clips, each read as a clip is (a video's sound, or a sound
+       *  file), starting at `startSec` of the new video, cut to `trim` of
+       *  its own file, scaled by `volume` and faded. What runs past the
+       *  video's end is cut. */
+      audio?: {
+        from:
+          | { store: RunnerStoreName; uploadId: string }
+          | { url: string; size: number; name: string; contentType: string };
+        startSec: number;
+        trim?: { startSec: number; endSec: number };
+        muted?: boolean;
+        volume?: number;
+        fadeInSec?: number;
+        fadeOutSec?: number;
+      }[];
+      /** The clips' own loudness while a sound of `audio` plays, 0 to 1
+       *  (as it is when absent). */
+      duck?: number;
+      /** The overlay layer (feature `recordingComposeOverlays`): videos and
+       *  images (`image`) drawn over the clips and under the captions, each
+       *  read as a clip is, in a box given as parts of the frame
+       *  (domains/recordingOverlays.ts). Later in the list is on top. A
+       *  video overlay's sound is mixed in as the audio row's is. */
+      overlays?: (ComposeOverlay & {
+        from:
+          | { store: RunnerStoreName; uploadId: string }
+          | { url: string; size: number; name: string; contentType: string };
+        image?: boolean;
+      })[];
+      /** Text and stickers (feature `recordingComposeMarks`,
+       *  domains/recordingText.ts): words in the caption font or a
+       *  built-in shape, drawn over the overlays and under the captions. */
+      marks?: ComposeMark[];
       to: { store: RunnerStoreName };
       name: string;
       vertical: boolean;
+      /** The new video's shape, a ratio (feature `recordingComposeShape`).
+       *  Absent: 9:16 when `vertical`, else the first clip's own shape. */
+      shape?: { w: number; h: number };
+      /** How a video of a shape uses its frame (feature
+       *  `recordingComposeFill`): fit (absent) or fill. */
+      verticalMode?: 'fit' | 'fill';
       captions: boolean;
+      /** The clips' `captions` are caption lines already, edited or not:
+       *  drawn as sent, not cut into words again. An older runner cuts
+       *  them again, which changes little. */
+      captionLines?: boolean;
       transcript?: string;
     };
     result: { jobId: string };

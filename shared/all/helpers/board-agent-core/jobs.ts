@@ -90,7 +90,13 @@ const jobSchema = z.object({
    *  target runs on any board of this runner, another waits for it
    *  ('waiting-target', FIFO). Same shape as a job name. Absent = no
    *  cross-board wait. */
-  target: z.string().regex(JOB_NAME).optional()
+  target: z.string().regex(JOB_NAME).optional(),
+  /** Asks to run with no unlock, on the board's unattended tier
+   *  (secrets-tier.ts). A request, never a grant: it runs that way only
+   *  once the runner owner allowed this exact definition on the board, and
+   *  only while every key and file it names is in that tier. Never with
+   *  `dangerous` or a `target` (parseJobs refuses the pair). */
+  unattended: z.boolean().optional()
 });
 
 const jobsFileSchema = z.object({ jobs: z.array(jobSchema) });
@@ -126,6 +132,11 @@ export function parseJobs(raw: string): JobDef[] {
         `Job "${job.name}" names ${clash} as both a key and a file.`
       );
     }
+    if (job.unattended && (job.dangerous || job.target)) {
+      throw new Error(
+        `Job "${job.name}" asks to run unattended, which a job that is dangerous or has a target never does.`
+      );
+    }
   }
   return parsed.data.jobs;
 }
@@ -138,7 +149,8 @@ function describeJob(def: JobDef): RunnerJobInfo {
     keys: [...def.keys],
     files: [...def.files],
     params: { ...def.params },
-    dangerous: def.dangerous === true
+    dangerous: def.dangerous === true,
+    unattended: def.unattended === true
   };
 }
 
@@ -349,6 +361,9 @@ export type JobHost = {
     callId: string;
     signal: AbortSignal;
     def: JobDef;
+    /** The whole allowlist `def` was read from, for the unattended tier's
+     *  rule (a name a dangerous job also names is never unattended). */
+    defs: JobDef[];
     env: Record<string, string>;
     cwd: string;
     caller: WindowActor;
@@ -424,6 +439,8 @@ type Call = {
   abort: AbortController;
   /** Frees the target this call holds; called once, when it ends. */
   release: (() => void) | null;
+  /** The allowlist this call's job was read from (JobHost.execute `defs`). */
+  defs: JobDef[];
 };
 
 export class JobRunner {
@@ -480,11 +497,8 @@ export class JobRunner {
     mayRunDangerous?: boolean;
   }): Promise<{ callId: string }> {
     if (this.destroyed) throw new Error('This space is shutting down.');
-    const { def, env } = resolveCall(
-      await this.host.load(),
-      opts.job,
-      opts.params
-    );
+    const defs = await this.host.load();
+    const { def, env } = resolveCall(defs, opts.job, opts.params);
     const askOwner = needsOwnerApproval(def, opts.mayRunDangerous === true);
     const callId = opts.callId || crypto.randomUUID();
     if (this.calls.has(callId)) {
@@ -503,7 +517,8 @@ export class JobRunner {
       proc: null,
       caller: opts.caller,
       abort: new AbortController(),
-      release: null
+      release: null,
+      defs
     };
     this.calls.set(callId, call);
     void this.host.audit?.append({
@@ -662,6 +677,7 @@ export class JobRunner {
     let state: RunnerJobEndState = 'failed';
     let exitCode: number | null = null;
     let unlockedBy: string | null = null;
+    let unattended = false;
     try {
       if (this.destroyed) throw new Error('This space is shutting down.');
       if (call.abort.signal.aborted) throw new Error('Cancelled.');
@@ -671,6 +687,7 @@ export class JobRunner {
         callId: call.callId,
         signal: call.abort.signal,
         def,
+        defs: call.defs,
         env: {
           ...env,
           ...jobCallEnv(def.name, call.callId, opts.caller, opts.via)
@@ -693,6 +710,7 @@ export class JobRunner {
       } else {
         exitCode = res.code;
         unlockedBy = res.unlockedBy;
+        unattended = res.unattended === true;
         state = res.code === 0 ? 'done' : 'failed';
       }
     } catch (err) {
@@ -711,7 +729,16 @@ export class JobRunner {
       // A killed command's -1 or 143 is not an exit code the job chose.
       exitCode = null;
     }
-    await this.end(call, def, opts, state, exitCode, unlockedBy, started);
+    await this.end(
+      call,
+      def,
+      opts,
+      state,
+      exitCode,
+      unlockedBy,
+      started,
+      unattended
+    );
   }
 
   /** Settle a call: its final state, the job-end audit line, and onEnd. It
@@ -723,7 +750,9 @@ export class JobRunner {
     state: RunnerJobEndState,
     exitCode: number | null,
     unlockedBy: string | null,
-    started: number
+    started: number,
+    /** It ran on the unattended tier: no prompt, no window. */
+    unattended = false
   ): Promise<void> {
     call.release?.();
     call.release = null;
@@ -741,7 +770,8 @@ export class JobRunner {
       exitCode,
       durationMs: call.endedAt - started,
       unlockedBy,
-      detail: state
+      detail: state,
+      ...(unattended ? { unattended: true as const } : {})
     });
     this.host.onEnd?.(call.callId, state, exitCode);
   }

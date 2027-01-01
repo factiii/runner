@@ -10,7 +10,13 @@ import {
 } from './domains/mediaTranscript';
 import { MARKETING_BRANDS } from './domains/marketingEmail';
 import { PASSWORD_CODE_LENGTH } from './domains/passwordCode';
-import { COMPOSE_MAX_CLIPS } from './domains/recordingCompose';
+import {
+  COMPOSE_MAX_AUDIO,
+  COMPOSE_MAX_CLIPS,
+  COMPOSE_MAX_VOLUME,
+  VERTICAL_MODES
+} from './domains/recordingCompose';
+import { COMPOSE_MAX_OVERLAYS } from './domains/recordingOverlays';
 import { POSTER_MAX_BYTES } from './domains/recordingStore';
 import {
   isUnclaimableUsername,
@@ -39,7 +45,15 @@ import {
   RECORDING_MAX_PARTS,
   RECORDING_PART_BYTES
 } from './uploadTypes';
-import { captionSegmentsSchema } from './validators/runnerVault';
+import {
+  captionSegmentsSchema,
+  composeAudioFields,
+  composeMarksSchema,
+  composeOverlayFields,
+  composeDuckSchema,
+  composeShapeSchema,
+  composeTransitionSchema
+} from './validators/runnerVault';
 
 const usernameValidationRegex = /^[a-zA-Z0-9_]+$/;
 
@@ -383,19 +397,64 @@ export const prepareRecordingSchema = z.object({
   transcript: mediaTranscriptSchema.optional()
 });
 
-// A new video from earlier Factiii recordings, made on the server.
+// A new video from the caller's own Factiii videos, made on the server.
+// `trim` is the part of a clip to use, on its uncut file's timeline; absent,
+// the clip is used as it was last cut. The same video may be a clip more than
+// once (a split). `muted` and `volume` (1 when absent) are the clip's sound.
+// `shape` is the new video's ratio; an app from before shapes sends only
+// `vertical` (true: 9:16; false: the first clip's own shape).
+// `verticalMode` (fit when absent) is how a video of a shape uses its frame;
+// with fill, `crop` (0 to 1, the middle when absent) is where each clip's
+// kept part sits.
 export const composeRecordingSchema = z.object({
   clips: z
     .array(
       z.object({
         uploadId: z.string().guid(),
-        captions: captionSegmentsSchema.optional()
+        trim: videoTrimSchema.optional(),
+        captions: captionSegmentsSchema.optional(),
+        muted: z.boolean().optional(),
+        volume: z.number().min(0).max(COMPOSE_MAX_VOLUME).optional(),
+        crop: z.number().min(0).max(1).optional(),
+        // Into the next clip; a cut when absent.
+        transition: composeTransitionSchema.optional()
       })
     )
     .min(1)
     .max(COMPOSE_MAX_CLIPS),
+  // The audio row: the sound of the maker's own Factiii videos, mixed under
+  // the clips.
+  audio: z
+    .array(
+      z.object({
+        uploadId: z.string().guid(),
+        trim: videoTrimSchema.optional(),
+        ...composeAudioFields
+      })
+    )
+    .max(COMPOSE_MAX_AUDIO)
+    .optional(),
+  duck: composeDuckSchema.optional(),
+  // The overlay layer: the maker's own Factiii videos drawn over the clips
+  // (an image overlay is a runner's for now); later in the list is on top.
+  overlays: z
+    .array(
+      z.object({
+        uploadId: z.string().guid(),
+        trim: videoTrimSchema.optional(),
+        ...composeOverlayFields
+      })
+    )
+    .max(COMPOSE_MAX_OVERLAYS)
+    .optional(),
+  // Text and stickers, drawn over the overlays and under the captions.
+  marks: composeMarksSchema.optional(),
   vertical: z.boolean(),
-  captions: z.boolean()
+  shape: composeShapeSchema.optional(),
+  verticalMode: z.enum(VERTICAL_MODES).optional(),
+  captions: z.boolean(),
+  // The clips' captions are lines already: drawn as sent (captionCues).
+  captionLines: z.boolean().optional()
 });
 
 // Admin storage waiver (.specs/uploads.md → "Admin storage waiver"): the
@@ -1008,6 +1067,7 @@ export const crossPostPlatformEnum = z.enum([
   'FACEBOOK',
   'TWITTER',
   'LINKEDIN',
+  'GREASEMOTO',
   'REDDIT'
 ]);
 export type CrossPostPlatform = z.infer<typeof crossPostPlatformEnum>;
@@ -1034,12 +1094,110 @@ export const tiktokPostChoicesSchema = z.object({
   consent: z.literal(true)
 });
 export type TikTokPostChoices = z.infer<typeof tiktokPostChoicesSchema>;
+// The same choices made in New Post, sent per account in `crossPostChoices`.
+// No title: it is the post's own text, read when the row is sent
+// (tiktokRowChoices in tiktokPosting.ts).
+export const tiktokComposerChoicesSchema = tiktokPostChoicesSchema.omit({
+  title: true,
+  description: true
+});
+export type TikTokComposerChoices = z.infer<typeof tiktokComposerChoicesSchema>;
+
+// What the member chose for one GreaseMoto post (.specs/crosspost.md →
+// Per-network options). Dates are the venue's wall clock, as GreaseMoto
+// stores them. An EVENT needs its category and start.
+export const GREASEMOTO_KINDS = ['NEWS', 'HOW_TO', 'BUILD', 'EVENT'] as const;
+export const GREASEMOTO_EVENT_CATEGORIES = [
+  'RIDE',
+  'RALLY',
+  'BIKE_NIGHT',
+  'SHOW',
+  'SWAP_MEET',
+  'TRACK_DAY',
+  'RACE',
+  'CHARITY',
+  'OTHER'
+] as const;
+const wallClock = z
+  .string()
+  .regex(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/, 'Pick a date and time');
+// A form's untouched field arrives as '': the same as left out.
+const dropBlank = (value: unknown): unknown =>
+  value && typeof value === 'object'
+    ? Object.fromEntries(Object.entries(value).filter(([, v]) => v !== ''))
+    : (value ?? {});
+const greaseMotoChoicesShape = z
+  .object({
+    kind: z.enum(GREASEMOTO_KINDS).default('NEWS'),
+    category: z.enum(GREASEMOTO_EVENT_CATEGORIES).optional(),
+    startsAt: wallClock.optional(),
+    endsAt: wallClock.optional(),
+    venueName: z.string().trim().max(120).optional(),
+    address: z.string().trim().max(200).optional(),
+    city: z.string().trim().max(80).optional(),
+    state: z
+      .string()
+      .trim()
+      .regex(/^([A-Za-z]{2})?$/, 'Use a 2-letter state')
+      .optional()
+  })
+  .refine((v) => v.kind !== 'EVENT' || v.category, {
+    message: 'Pick what kind of event it is',
+    path: ['category']
+  })
+  .refine((v) => v.kind !== 'EVENT' || v.startsAt, {
+    message: 'Pick when the event starts',
+    path: ['startsAt']
+  })
+  // Both are zero-padded, so string order is time order.
+  .refine((v) => !v.endsAt || !v.startsAt || v.endsAt > v.startsAt, {
+    message: 'The end must be after the start',
+    path: ['endsAt']
+  });
+export const greaseMotoChoicesSchema = z.preprocess(
+  dropBlank,
+  greaseMotoChoicesShape
+);
+// What is remembered on the account between posts: the type alone, never an
+// event's date or place.
+export const greaseMotoDefaultsSchema = z.object({
+  kind: z.enum(GREASEMOTO_KINDS)
+});
+export type GreaseMotoChoices = z.infer<typeof greaseMotoChoicesSchema>;
+
+// Which accounts and which options a cross-post goes out with. `platforms`
+// alone (an older client) sends to each network's first account.
+// `connectionIds`: the accounts ticked (SocialConnection ids); a network in
+// `platforms` with none of its accounts listed still gets its first.
+// `choices`: per account id, that network's options (PLATFORM_CHOICES in
+// crosspostChoices.ts), checked by the server against the network's schema.
+const MAX_CROSSPOST_ACCOUNTS = 50;
+export const crossPostTargetsShape = {
+  connectionIds: z
+    .array(z.number().int().positive())
+    .max(MAX_CROSSPOST_ACCOUNTS)
+    .optional(),
+  choices: z.record(z.string(), z.unknown()).optional()
+};
+
+// crosspost.getTikTokComposerForm: the TikTok accounts ticked in New Post.
+export const tiktokComposerFormSchema = z.object({
+  connectionIds: crossPostTargetsShape.connectionIds.unwrap().min(1)
+});
 
 export const crossPostSubmitSchema = z.object({
   postId: z.string(),
   platforms: z.array(crossPostPlatformEnum).min(1).max(5),
   scheduledFor: z.coerce.date().optional(),
-  tiktok: tiktokPostChoicesSchema.optional()
+  tiktok: tiktokPostChoicesSchema.optional(),
+  ...crossPostTargetsShape
+});
+
+// crosspost.setDefaultChoices: an account's saved options, changed from
+// Settings › Connected Apps.
+export const crossPostDefaultChoicesSchema = z.object({
+  connectionId: z.number().int().positive(),
+  choices: z.unknown()
 });
 
 // crosspost.retry. TikTok needs its choices again for each upload.
@@ -1058,6 +1216,8 @@ export const crossPostRetrySchema = z.object({
 // opt-in X needs. Left out, X auto-post asks on each post.
 export const autoCrossPostPlatformSchema = z.object({
   platform: crossPostPlatformEnum,
+  // One account of the network; left out (an older client), every account.
+  connectionId: z.number().int().positive().optional(),
   enabled: z.boolean(),
   consent: z.boolean().optional()
 });
@@ -1123,7 +1283,8 @@ export const schedulePostSchema = z.object({
   // Left out, the post takes the next free slot of the auto schedule.
   scheduledFor: z.coerce.date().optional(),
   // The author's zone, so a first schedule lands at 9am their time.
-  timeZone: z.string().refine(isValidTimeZone, 'Unknown time zone').optional()
+  timeZone: z.string().refine(isValidTimeZone, 'Unknown time zone').optional(),
+  ...crossPostTargetsShape
 });
 
 export const scheduledPostTimeSchema = z.object({
@@ -1412,6 +1573,10 @@ export * from './validators/business';
 export * from './validators/e2ee';
 export * from './validators/mcpApprovals';
 export * from './validators/previewAccess';
+export * from './validators/factiiiShare';
 export * from './validators/reportSites';
+export * from './validators/search';
 export * from './validators/secureChat';
 export * from './validators/spaceMembers';
+// The admin error log's filters and its ignore list (.specs/admin.md → Ignored errors).
+export * from './validators/errorLog';

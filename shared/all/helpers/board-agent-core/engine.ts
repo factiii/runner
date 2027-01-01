@@ -43,7 +43,11 @@ import {
 import { chatCli, type ChatPane } from '../terminal-ai/chatCli';
 import { listConversations } from '../terminal-ai/chatHistory';
 import { ChatRuns } from '../terminal-ai/chatRun';
-import { pasteIntoAgent, terminalInterrupt } from '../terminal-ai/chatTerminal';
+import {
+  pasteIntoAgent,
+  personTypingIn,
+  terminalInterrupt
+} from '../terminal-ai/chatTerminal';
 import {
   readChatTranscript,
   readWorkPath,
@@ -183,6 +187,7 @@ import {
   storeKeyFor
 } from './secrets-backup';
 import { type InboxSubmit, SecretsInbox } from './secrets-inbox';
+import { type TierActor, UnattendedTier } from './secrets-unattended';
 import {
   type AuditVia,
   authorizeAndRun,
@@ -204,6 +209,7 @@ import {
   sameHolder
 } from './session-hypervisor';
 import { SessionInbox } from './session-inbox';
+import { cliSigninWatch } from './signin-watch';
 import { SimulatorStore } from './simulator-store';
 import { BrowserStore } from './browser-store';
 import { SpaceCore, type SpaceCoreOptions } from './space-core';
@@ -408,6 +414,26 @@ function hypervisorState(
   return 'idle';
 }
 
+const UNATTENDED_ACTIONS: ReadonlySet<string> = new Set([
+  'unattendedState',
+  'unattendedSet',
+  'secretTierSet',
+  'unattendedJobAllow',
+  'unattendedJobRevoke'
+]);
+
+const UNATTENDED_OWNER_ONLY =
+  "Only the runner's owner changes or reads a board's unattended tier.";
+
+/** The board password off an owner action's payload: giving anything to
+ *  the unattended tier takes one. */
+function boardPassword(raw: unknown): string {
+  if (typeof raw !== 'string' || raw === '') {
+    throw new Error('This needs the board password.');
+  }
+  return raw;
+}
+
 const DANGEROUS_APPROVAL_OWNER_ONLY =
   'Only the owner of this runner can see or answer a dangerous job approval.';
 
@@ -463,7 +489,8 @@ const SECRETS_STORE_WRITES: ReadonlySet<string> = new Set([
   'secretFileEnvSet',
   'secretFileEnvUnset',
   'secretsImportBackupApply',
-  'secretsInboxAnswer'
+  'secretsInboxAnswer',
+  'secretTierSet'
 ]);
 
 /** How much of a held message the holder's rail shows. */
@@ -502,6 +529,9 @@ export class BoardAgentEngine {
   private runnerService?: RunnerServiceHost;
   private runnerParts?: RunnerPartsHost;
   private jobRunner: JobRunner | null = null;
+  /** The board's unattended tier (secrets-unattended.ts), built on first
+   *  use. With the ops user on it is the ops half's, not this one. */
+  private unattendedTier: UnattendedTier | null = null;
   /** The ops user's side of this board, when the runner turned it on. */
   private opsLink: OpsLink | null = null;
   private inbox: SecretsInbox | null = null;
@@ -596,6 +626,10 @@ export class BoardAgentEngine {
       neverPrompted: (id, pane) => this.neverPrompted(id, pane),
       agent: (id, paneId) =>
         this.terminal.agents(id).find((a) => a.paneId === paneId) ?? null,
+      typing: async (id, paneId) => {
+        const target = this.getCardTarget(id);
+        return target ? personTypingIn(target, paneId) : false;
+      },
       paste: async (id, paneId, text) => {
         const target = this.getCardTarget(id);
         if (!target) throw new Error('The session is gone.');
@@ -709,6 +743,8 @@ export class BoardAgentEngine {
           { actor, via: 'owner-terminal', role: 'owner' }
         )
     };
+    // A free command gets a tier secret it names, after its prompt.
+    if (!this.opsLink) this.core.sessionTier = () => this.tier().forSession();
     // The space publishes the change and keeps the activity row; this is only
     // the deploy run's own view of it.
     this.gate.subscribe(() => this.projectGateOntoRun());
@@ -792,6 +828,9 @@ export class BoardAgentEngine {
     // session windows so the log says what Lock now ended.
     const jobWindowWasOpen = this.core.window.lock();
     const sessionsWereOpen = this.core.sessionWindows.lockAll();
+    // Lock now also stops the unattended tier, until a password holder next
+    // answers this board's gate (it writes its own line).
+    await this.tier().pause({ by: ctx.actor, via: ctx.via });
     if (jobWindowWasOpen || sessionsWereOpen) {
       await this.core.audit.append({
         actor: ctx.actor,
@@ -1114,6 +1153,7 @@ export class BoardAgentEngine {
         callId,
         signal,
         def,
+        defs,
         env,
         cwd,
         caller,
@@ -1134,6 +1174,7 @@ export class BoardAgentEngine {
           origin: `Job ${def.name} · ${caller.name}`,
           gate: this.gate,
           window: this.core.window,
+          tier: this.tier().forJob(def, defs, caller, via),
           job: def.name,
           caller,
           // $WORKSPACE names the checkout the job runs in, not the deploy
@@ -1161,6 +1202,94 @@ export class BoardAgentEngine {
         this.onJobState?.(callId, state, via, wait)
     });
     return this.jobRunner;
+  }
+
+  // ── The unattended tier (.specs/runner-secrets-unattended.md) ──
+
+  private tier(): UnattendedTier {
+    this.unattendedTier ??= new UnattendedTier({
+      spaceDir: this.core.spaceDir(),
+      board: this.core.spaceSlug,
+      audit: this.core.audit,
+      loadJobs: () => this.loadJobs(),
+      requiredKeys: async () => {
+        const files = await cachedOriginFiles(
+          this.core.spaceDir(),
+          this.core.readConfig().mainBranch,
+          [REQUIRED_VARIABLES_PATH]
+        );
+        // No clone to read is not "declares nothing": the tier's rules
+        // refuse on it.
+        if (!files) throw new Error('This space has no repository clone yet.');
+        return requiredVariableKeys(files[0] ?? '').map((v) => v.key);
+      }
+    });
+    return this.unattendedTier;
+  }
+
+  /** The tier's owner actions: the channel's level already says owner
+   *  (OWNER_ONLY_ACTIONS); a member's context is refused here too (dispatch
+   *  checks it before either half answers). */
+  private tierOwner(ctx: ActionContext): TierActor {
+    if (!isOwnerContext(ctx)) throw new Error(UNATTENDED_OWNER_ONLY);
+    return { by: ctx.actor, via: ctx.via };
+  }
+
+  unattendedState(): Promise<
+    BoardAgentActionMap['unattendedState']['result']
+  > {
+    return this.tier().state(false);
+  }
+
+  async unattendedSet(
+    payload: BoardAgentActionMap['unattendedSet']['payload'],
+    ctx: ActionContext = OWNER_CONTEXT
+  ): Promise<{ success: boolean }> {
+    const a = this.tierOwner(ctx);
+    if (payload?.on !== true) await this.tier().disable(a);
+    else await this.tier().enable(boardPassword(payload.password), a);
+    return { success: true };
+  }
+
+  async secretTierSet(
+    payload: BoardAgentActionMap['secretTierSet']['payload'],
+    ctx: ActionContext = OWNER_CONTEXT
+  ): Promise<{ success: boolean }> {
+    const a = this.tierOwner(ctx);
+    if (payload?.tier !== 'gated' && payload?.tier !== 'unattended') {
+      throw new Error('A secret is gated or unattended.');
+    }
+    await this.tier().move(
+      {
+        name: String(payload.name ?? ''),
+        kind: payload.kind === 'file' ? 'file' : 'env',
+        to: payload.tier
+      },
+      boardPassword(payload.password),
+      a
+    );
+    return { success: true };
+  }
+
+  async unattendedJobAllow(
+    payload: BoardAgentActionMap['unattendedJobAllow']['payload'],
+    ctx: ActionContext = OWNER_CONTEXT
+  ): Promise<{ success: boolean }> {
+    const a = this.tierOwner(ctx);
+    await this.tier().allow(
+      String(payload?.job ?? ''),
+      boardPassword(payload?.password),
+      a
+    );
+    return { success: true };
+  }
+
+  async unattendedJobRevoke(
+    payload: BoardAgentActionMap['unattendedJobRevoke']['payload'],
+    ctx: ActionContext = OWNER_CONTEXT
+  ): Promise<{ success: boolean }> {
+    await this.tier().revoke(String(payload?.job ?? ''), this.tierOwner(ctx));
+    return { success: true };
   }
 
   /** Hold one member's dangerous job call for the runner owner, and put
@@ -1273,6 +1402,9 @@ export class BoardAgentEngine {
     const config = this.core.readConfig();
     const spaceDir = this.core.spaceDir();
     const repoConnected = hasGithubApi(config);
+    // The CLIs' own status commands (about 0.1s each), a signed-in answer
+    // kept a few minutes.
+    await cliSigninWatch.refresh(this.core.hostTarget());
     const files = hasRepo(config)
       ? await cachedOriginFiles(spaceDir, config.mainBranch, [
           REQUIRED_VARIABLES_PATH,
@@ -1324,6 +1456,7 @@ export class BoardAgentEngine {
           ? this.opsLink.gateState().unlocked
           : this.core.window.state()) === null,
       repoConnected,
+      cliSignins: cliSigninWatch.attention(),
       // The ops user holds the store, and this user still has the copy
       // setup made it from (opsRemoveOldCopy removes it).
       oldSecretsCopy: this.opsLink
@@ -4453,6 +4586,8 @@ export class BoardAgentEngine {
     if (this.opsLink && action === 'secretsOpenBackup') {
       throw new Error(OPS_BACKUP_OPEN_REFUSED);
     }
+    // The unattended tier is the owner's on either half.
+    if (UNATTENDED_ACTIONS.has(action)) this.tierOwner(ctx);
     const result =
       this.opsLink && isOpsStoreAction(action)
         ? await runOpsStoreAction(
@@ -4758,6 +4893,28 @@ export class BoardAgentEngine {
       case 'secretsImportBackupApply':
         return (await this.secretsImportBackupApply(
           payload as BoardAgentActionMap['secretsImportBackupApply']['payload'],
+          ctx
+        )) as BoardAgentActionMap[A]['result'];
+      case 'unattendedState':
+        return (await this.unattendedState()) as BoardAgentActionMap[A]['result'];
+      case 'unattendedSet':
+        return (await this.unattendedSet(
+          payload as BoardAgentActionMap['unattendedSet']['payload'],
+          ctx
+        )) as BoardAgentActionMap[A]['result'];
+      case 'secretTierSet':
+        return (await this.secretTierSet(
+          payload as BoardAgentActionMap['secretTierSet']['payload'],
+          ctx
+        )) as BoardAgentActionMap[A]['result'];
+      case 'unattendedJobAllow':
+        return (await this.unattendedJobAllow(
+          payload as BoardAgentActionMap['unattendedJobAllow']['payload'],
+          ctx
+        )) as BoardAgentActionMap[A]['result'];
+      case 'unattendedJobRevoke':
+        return (await this.unattendedJobRevoke(
+          payload as BoardAgentActionMap['unattendedJobRevoke']['payload'],
           ctx
         )) as BoardAgentActionMap[A]['result'];
       case 'opsRemoveOldCopy':

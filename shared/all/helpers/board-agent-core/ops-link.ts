@@ -95,7 +95,12 @@ export type OpsStoreOp =
   | 'backup-import'
   | 'file-env-keys'
   | 'file-env-set'
-  | 'file-env-unset';
+  | 'file-env-unset'
+  | 'tier-state'
+  | 'tier-switch'
+  | 'tier-move'
+  | 'tier-allow'
+  | 'tier-revoke';
 
 export type OpsLinkFactory = (hooks: OpsJobHooks) => OpsLink;
 

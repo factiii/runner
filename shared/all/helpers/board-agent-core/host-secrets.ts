@@ -41,6 +41,9 @@ const execFileAsync = promisify(execFile);
 // until it expires, is locked, or the runner restarts (unwrapIdentity).
 // The key lives beside the store it opens, in `<space>/secrets/`, so a board's
 // password opens that board's secrets and nothing else (spaceKeyDir).
+// The one key that IS on disk unwrapped is the unattended tier's, a second
+// store with its own key ("The unattended tier" below): it opens that store
+// and nothing of this one.
 
 const IDENTITY_FILE = 'age-identity.enc';
 const RECIPIENT_FILE = 'age-recipient.txt';
@@ -618,6 +621,14 @@ async function stageEnv(
  * recipient list) are not stored keys and are dropped.
  */
 export async function storedSecretKeys(spaceDir: string): Promise<string[]> {
+  // A secret moved to the unattended tier is still one of the board's.
+  const tier = (await tierNames(spaceDir)).keys;
+  return [...new Set([...(await gatedKeys(spaceDir)), ...tier])];
+}
+
+/** storedSecretKeys for one store's own dotenv: the gated store of a space,
+ *  or the tier's (tierDir). */
+async function gatedKeys(spaceDir: string): Promise<string[]> {
   const raw = await fs.readFile(envPath(spaceDir), 'utf-8').catch(() => '');
   const keys: string[] = [];
   for (const line of raw.split('\n')) {
@@ -637,7 +648,10 @@ export async function listSecretKeys(
   password: string
 ): Promise<string[]> {
   const identity = await identityFor(configDir, password);
-  return Object.keys(await readEnv(spaceDir, identity));
+  const tier = (await tierNames(spaceDir)).keys;
+  return [
+    ...new Set([...Object.keys(await readEnv(spaceDir, identity)), ...tier])
+  ];
 }
 
 export async function setSecret(
@@ -653,9 +667,10 @@ export async function setSecret(
   }
   const identity = await identityFor(configDir, password);
   await withStoreLock(spaceDir, async () => {
-    const values = await readEnv(spaceDir, identity);
+    const s = await storeHolding(configDir, spaceDir, identity, 'env', key);
+    const values = await readEnv(s.spaceDir, s.identity);
     values[key] = value;
-    await writeEnv(configDir, spaceDir, identity, values);
+    await writeEnv(s.configDir, s.spaceDir, s.identity, values);
   });
   return { success: true };
 }
@@ -668,9 +683,10 @@ export async function unsetSecret(
 ): Promise<{ success: boolean }> {
   const identity = await identityFor(configDir, password);
   await withStoreLock(spaceDir, async () => {
-    const values = await readEnv(spaceDir, identity);
+    const s = await storeHolding(configDir, spaceDir, identity, 'env', key);
+    const values = await readEnv(s.spaceDir, s.identity);
     delete values[key];
-    await writeEnv(configDir, spaceDir, identity, values);
+    await writeEnv(s.configDir, s.spaceDir, s.identity, values);
   });
   // The description outlives nothing: a key removed and later re-added is a
   // different credential, and inheriting the old purpose would misdescribe it.
@@ -711,6 +727,7 @@ export async function setSecretWithIdentity(
   if (!SECRET_NAME.test(key)) {
     throw new Error('Key must be an env-style name (letters, digits, _).');
   }
+  await refuseTierName(spaceDir, 'env', key);
   await withStoreLock(spaceDir, async () => {
     const values = await readEnv(spaceDir, identity);
     values[key] = value;
@@ -764,6 +781,12 @@ function blobPath(spaceDir: string, name: string): string {
 
 /** The file-secret NAMES this space holds, without the password. */
 export async function storedSecretFiles(spaceDir: string): Promise<string[]> {
+  const tier = (await tierNames(spaceDir)).files;
+  return [...new Set([...(await gatedFiles(spaceDir)), ...tier])].sort();
+}
+
+/** storedSecretFiles for one store's own blobs (see gatedKeys). */
+async function gatedFiles(spaceDir: string): Promise<string[]> {
   const entries = await fs.readdir(filesDir(spaceDir)).catch(() => []);
   return entries
     .filter((f) => f.endsWith('.enc'))
@@ -782,6 +805,7 @@ export async function setSecretFileWithIdentity(
   name: string,
   data: Buffer
 ): Promise<void> {
+  await refuseTierName(spaceDir, 'file', name);
   await withStoreLock(spaceDir, () =>
     writeBlob(configDir, spaceDir, identity, name, data)
   );
@@ -841,9 +865,10 @@ export async function setSecretFile(
   data: Buffer
 ): Promise<{ success: boolean }> {
   const identity = await identityFor(configDir, password);
-  await withStoreLock(spaceDir, () =>
-    writeBlob(configDir, spaceDir, identity, name, data)
-  );
+  await withStoreLock(spaceDir, async () => {
+    const s = await storeHolding(configDir, spaceDir, identity, 'file', name);
+    await writeBlob(s.configDir, s.spaceDir, s.identity, name, data);
+  });
   return { success: true };
 }
 
@@ -855,10 +880,11 @@ export async function unsetSecretFile(
   password: string,
   name: string
 ): Promise<{ success: boolean }> {
-  await identityFor(configDir, password);
-  await withStoreLock(spaceDir, () =>
-    fs.rm(blobPath(spaceDir, name), { force: true })
-  );
+  const identity = await identityFor(configDir, password);
+  await withStoreLock(spaceDir, async () => {
+    const s = await storeHolding(configDir, spaceDir, identity, 'file', name);
+    await fs.rm(blobPath(s.spaceDir, name), { force: true });
+  });
   return { success: true };
 }
 
@@ -1205,7 +1231,7 @@ async function reencryptStore(
 ): Promise<boolean> {
   // File blobs are encrypted to the recipient too, so they move with the
   // store; left behind they would be readable only by the key being retired.
-  for (const name of await storedSecretFiles(spaceDir)) {
+  for (const name of await gatedFiles(spaceDir)) {
     const data = await readSecretFileWithIdentity(spaceDir, identity, name);
     await writeBlob(configDir, spaceDir, identity, name, data);
     data.fill(0);
@@ -1248,8 +1274,317 @@ export async function changeSpacePassword(
       decryptIdentity(box, currentPassword)
     );
     await rekeyLocked(spaceDir, oldIdentity, nextPassword);
+    // A password change is how someone is cut off, so the tier's key goes
+    // with it: whoever copied the old one opens nothing written after this.
+    await rekeyTier(spaceDir);
     return { success: true };
   });
+}
+
+// ── The unattended tier (.specs/runner-secrets-unattended.md) ─────────
+//
+// A second store on the same board, with an age key of its own that sits
+// beside it in a 0600 file, NOT sealed under the password: the runner opens
+// it by itself, so a job the owner allowed runs with nobody there
+// (secrets-unattended.ts). It lives in `<space>/secrets/unattended/`, laid
+// out as a space is (`secrets/` with the recipient, the dotenv and the
+// blobs), so every store function above reads and writes it unchanged when
+// handed that folder as its space.
+//
+// Two keys, two stores, one name in one of them. The tier's key decrypts
+// nothing of the gated store, and the gated key above is still never on disk
+// unwrapped. Nothing here exists until the owner turns the tier on with the
+// board password (createTier), and a value only ever crosses between the two
+// stores in moveSecretTier, with the password.
+
+const TIER_DIR = 'unattended';
+const TIER_KEY_FILE = 'age-key.json';
+
+/** The tier's key, in the clear. `v` is the wrap's version, so a wrapped
+ *  form (a Secure Enclave key on a Mac) can come later without moving a
+ *  value; `createdAt` starts the key's 12-month period
+ *  (docs/security/nist-800-57-gap.md). */
+type TierKeyFile = { v: 1; createdAt: string; identity: string };
+
+/** The tier's store and the key that opens it, for one spawn. */
+export type TierStore = { identity: string; storeDir: string };
+
+type StoreRef = { configDir: string; spaceDir: string; identity: string };
+
+/** `<space>/secrets/unattended`: the tier's folder, and its "space" for the
+ *  store functions. */
+export function tierDir(spaceDir: string): string {
+  return path.join(spaceDir, 'secrets', TIER_DIR);
+}
+
+const tierKeyPath = (spaceDir: string) =>
+  path.join(spaceKeyDir(tierDir(spaceDir)), TIER_KEY_FILE);
+
+/** Whether the owner ever turned the tier on here (its key file is there). */
+export function tierExists(spaceDir: string): Promise<boolean> {
+  return exists(tierKeyPath(spaceDir));
+}
+
+/** The tier's key, read off disk. Throws when there is no tier or its key
+ *  file does not read as one: callers fail closed (the job is gated). */
+export async function openTier(spaceDir: string): Promise<TierStore> {
+  let key: Partial<TierKeyFile> | null = null;
+  try {
+    key = JSON.parse(
+      await fs.readFile(tierKeyPath(spaceDir), 'utf-8')
+    ) as Partial<TierKeyFile> | null;
+  } catch {
+    key = null;
+  }
+  if (
+    key?.v !== 1 ||
+    typeof key.identity !== 'string' ||
+    !key.identity.startsWith('AGE-SECRET-KEY-')
+  ) {
+    throw new Error("This board's unattended tier has no readable key.");
+  }
+  return { identity: key.identity, storeDir: tierDir(spaceDir) };
+}
+
+/** When the tier's key was made, or null with no readable key file. */
+export async function tierKeyCreatedAt(
+  spaceDir: string
+): Promise<string | null> {
+  try {
+    const key = JSON.parse(
+      await fs.readFile(tierKeyPath(spaceDir), 'utf-8')
+    ) as Partial<TierKeyFile> | null;
+    return typeof key?.createdAt === 'string' ? key.createdAt : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Atomic, 0600, as the gated key's box is written. */
+async function writeTierKey(spaceDir: string, identity: string): Promise<void> {
+  const file = tierKeyPath(spaceDir);
+  const key: TierKeyFile = {
+    v: 1,
+    createdAt: new Date().toISOString(),
+    identity
+  };
+  const tmp = `${file}.${process.pid}.tmp`;
+  await fs.writeFile(tmp, JSON.stringify(key), { mode: 0o600 });
+  await fs.rename(tmp, file);
+}
+
+/** The names the tier holds, without any key: sops leaves them in cleartext
+ *  there as it does in the gated store. Empty with no tier. */
+export async function tierNames(
+  spaceDir: string
+): Promise<{ keys: string[]; files: string[] }> {
+  const dir = tierDir(spaceDir);
+  return { keys: await gatedKeys(dir), files: await gatedFiles(dir) };
+}
+
+/**
+ * Make the board's unattended store and its key. Only with the board
+ * password (checked under the guess limit like every other), and only once:
+ * a board that has one keeps it.
+ */
+export async function createTier(
+  spaceDir: string,
+  password: string
+): Promise<void> {
+  await assertBinaries();
+  await identityFor(spaceKeyDir(spaceDir), password);
+  await withStoreLock(spaceDir, async () => {
+    if (await tierExists(spaceDir)) return;
+    const keyDir = spaceKeyDir(tierDir(spaceDir));
+    await fs.mkdir(keyDir, { recursive: true, mode: 0o700 });
+    await ensureSecretsDir(spaceDir);
+    await ensureSecretsDir(tierDir(spaceDir));
+    const { identity, recipient } = await generateKeypair();
+    await fs.writeFile(path.join(keyDir, RECIPIENT_FILE), `${recipient}\n`, {
+      mode: 0o600
+    });
+    await writeTierKey(spaceDir, identity);
+  });
+}
+
+/** The store a write of `name` lands in: the tier's when the tier holds
+ *  that name (a value changed in place keeps its tier), else the gated one.
+ *  The caller has checked the password and holds the store lock. */
+async function storeHolding(
+  configDir: string,
+  spaceDir: string,
+  identity: string,
+  kind: 'env' | 'file',
+  name: string
+): Promise<StoreRef> {
+  const names = await tierNames(spaceDir);
+  const held = kind === 'env' ? names.keys : names.files;
+  if (!held.includes(name)) return { configDir, spaceDir, identity };
+  const tier = await openTier(spaceDir);
+  return {
+    configDir: spaceKeyDir(tier.storeDir),
+    spaceDir: tier.storeDir,
+    identity: tier.identity
+  };
+}
+
+/** The laptop inbox never writes the tier: a value a job reads with nobody
+ *  there is typed in the app, with the password. */
+async function refuseTierName(
+  spaceDir: string,
+  kind: 'env' | 'file',
+  name: string
+): Promise<void> {
+  const names = await tierNames(spaceDir);
+  if ((kind === 'env' ? names.keys : names.files).includes(name)) {
+    throw new Error(
+      `${name} is in this board's unattended tier. Change it in the app (Board Settings > Secrets), with the board password.`
+    );
+  }
+}
+
+/** Whether these bytes are an env file (as openEnvFile decides it). */
+function isEnvFileData(data: Buffer): boolean {
+  const text = data.toString('utf-8');
+  return Buffer.from(text, 'utf-8').equals(data) && parseEnvFile(text) !== null;
+}
+
+/** The names both stores hold: what a move that stopped between its two
+ *  writes leaves. Names only, no key. */
+async function inBothStores(
+  spaceDir: string
+): Promise<{ keys: string[]; files: string[] }> {
+  const [gatedK, gatedF, tier] = await Promise.all([
+    gatedKeys(spaceDir),
+    gatedFiles(spaceDir),
+    tierNames(spaceDir)
+  ]);
+  return {
+    keys: tier.keys.filter((k) => gatedK.includes(k)),
+    files: tier.files.filter((f) => gatedF.includes(f))
+  };
+}
+
+/** healTier for a caller that holds the store lock. */
+async function healTierLocked(spaceDir: string): Promise<void> {
+  const both = await inBothStores(spaceDir);
+  if (both.keys.length > 0) {
+    const tier = await openTier(spaceDir);
+    const values = await readEnv(tier.storeDir, tier.identity);
+    for (const key of both.keys) delete values[key];
+    await writeEnv(
+      spaceKeyDir(tier.storeDir),
+      tier.storeDir,
+      tier.identity,
+      values
+    );
+  }
+  for (const name of both.files) {
+    await fs.rm(blobPath(tierDir(spaceDir), name), { force: true });
+  }
+}
+
+/**
+ * Finish a move that stopped between its two writes (moveSecretTier): a
+ * name in both stores stays in the gated one and leaves the tier, whichever
+ * way it was going, so one name is in exactly one store again and the doubt
+ * ends on the side that asks. Needs no password: it only takes away from
+ * the tier, with the tier's own key. Called before the tier is read
+ * (secrets-unattended.ts); it throws when the tier cannot be rewritten, and
+ * the caller fails closed.
+ */
+export async function healTier(spaceDir: string): Promise<void> {
+  const both = await inBothStores(spaceDir);
+  if (both.keys.length + both.files.length === 0) return;
+  await withStoreLock(spaceDir, () => healTierLocked(spaceDir));
+}
+
+/**
+ * Move one secret between the board's two stores: decrypted from one and
+ * encrypted to the other under the store lock, the plaintext in this
+ * process's memory only. The board password is checked first, in both
+ * directions.
+ *
+ * `refuse` is asked before a move INTO the tier, with whether a file secret
+ * is an env file (only readable here, after the decrypt): a reason refuses
+ * the move and nothing is written (secrets-tier.ts tierRefusal).
+ *
+ * The destination is written before the source loses the value, so a crash
+ * between the two leaves the secret in both, never in neither. healTier
+ * then takes it out of the tier, before the tier is next read.
+ */
+export async function moveSecretTier(
+  spaceDir: string,
+  password: string,
+  move: { name: string; kind: 'env' | 'file'; to: 'gated' | 'unattended' },
+  refuse: (envFile: boolean) => string | null = () => null
+): Promise<void> {
+  await assertBinaries();
+  const configDir = spaceKeyDir(spaceDir);
+  const identity = await identityFor(configDir, password);
+  await withStoreLock(spaceDir, async () => {
+    await healTierLocked(spaceDir);
+    const tier = await openTier(spaceDir);
+    const gated: StoreRef = { configDir, spaceDir, identity };
+    const unattended: StoreRef = {
+      configDir: spaceKeyDir(tier.storeDir),
+      spaceDir: tier.storeDir,
+      identity: tier.identity
+    };
+    const into = move.to === 'unattended';
+    const [from, to] = into ? [gated, unattended] : [unattended, gated];
+    const missing = `${move.name} is not in the ${into ? 'gated store' : 'unattended tier'} of this board.`;
+    const refused = (envFile: boolean) => {
+      const reason = into ? refuse(envFile) : null;
+      if (reason) throw new Error(reason);
+    };
+
+    if (move.kind === 'env') {
+      const source = await readEnv(from.spaceDir, from.identity);
+      const value = source[move.name];
+      if (value === undefined) throw new Error(missing);
+      refused(false);
+      const target = await readEnv(to.spaceDir, to.identity);
+      target[move.name] = value;
+      await writeEnv(to.configDir, to.spaceDir, to.identity, target);
+      delete source[move.name];
+      await writeEnv(from.configDir, from.spaceDir, from.identity, source);
+      return;
+    }
+    if (!(await gatedFiles(from.spaceDir)).includes(move.name)) {
+      throw new Error(missing);
+    }
+    const data = await readSecretFileWithIdentity(
+      from.spaceDir,
+      from.identity,
+      move.name
+    );
+    try {
+      refused(isEnvFileData(data));
+      await writeBlob(to.configDir, to.spaceDir, to.identity, move.name, data);
+      await fs.rm(blobPath(from.spaceDir, move.name), { force: true });
+    } finally {
+      data.fill(0);
+    }
+  });
+}
+
+/** A new key for the tier, its store re-encrypted to it. Both keys are in
+ *  the key file while the store is mixed, as rekeyLocked does for the gated
+ *  one. The caller holds the store lock. A tier whose key no longer reads is
+ *  left as it is: it opens nothing either way. */
+async function rekeyTier(spaceDir: string): Promise<void> {
+  const old = await openTier(spaceDir).catch(() => null);
+  if (!old) return;
+  const keyDir = spaceKeyDir(old.storeDir);
+  const { identity, recipient } = await generateKeypair();
+  const both = `${old.identity}\n${identity}`;
+  await writeTierKey(spaceDir, both);
+  await fs.writeFile(path.join(keyDir, RECIPIENT_FILE), `${recipient}\n`, {
+    mode: 0o600
+  });
+  await reencryptStore(keyDir, old.storeDir, both);
+  await writeTierKey(spaceDir, identity);
 }
 
 // ── What each key is FOR (plaintext sidecar, no password) ──
@@ -1411,11 +1746,33 @@ export async function readStoreForBackup(
       meta: await readSecretMeta(spaceDir),
       files: []
     };
-    for (const name of await storedSecretFiles(spaceDir)) {
+    for (const name of await gatedFiles(spaceDir)) {
       contents.files.push({
         name,
         data: await readSecretFileWithIdentity(spaceDir, identity, name)
       });
+    }
+    // The unattended tier's secrets are the board's too. A backup does not
+    // mark them: a restore or import lands them gated, and the owner moves
+    // them again.
+    const tier = await openTier(spaceDir).catch(() => null);
+    if (tier) {
+      contents.values = {
+        ...(await readEnv(tier.storeDir, tier.identity)),
+        ...contents.values
+      };
+      const held = new Set(contents.files.map((f) => f.name));
+      for (const name of await gatedFiles(tier.storeDir)) {
+        if (held.has(name)) continue;
+        contents.files.push({
+          name,
+          data: await readSecretFileWithIdentity(
+            tier.storeDir,
+            tier.identity,
+            name
+          )
+        });
+      }
     }
     return contents;
   });
@@ -1454,7 +1811,7 @@ export async function compareBackupWithStore(
     const current = new Map(
       Object.entries(identity ? await readEnv(spaceDir, identity) : {})
     );
-    const stored = new Set(identity ? await storedSecretFiles(spaceDir) : []);
+    const stored = new Set(identity ? await gatedFiles(spaceDir) : []);
     const plan: ImportPlanRows = { secrets: [], files: [] };
     for (const name of Object.keys(backup.values).sort()) {
       const value = backup.values[name]!;
@@ -1553,6 +1910,16 @@ export async function importBackupIntoStore(
   if (keyPicks.length + filePicks.length === 0) {
     throw new Error('Pick what to import.');
   }
+  // An import writes the gated store, and one name lives in one store.
+  const tier = await tierNames(spaceDir);
+  const inTier =
+    keyPicks.find((pick) => tier.keys.includes(pick.name)) ??
+    filePicks.find((pick) => tier.files.includes(pick.name));
+  if (inTier) {
+    throw new Error(
+      `${inTier.name} is in this board's unattended tier. Move it back to gated before importing it.`
+    );
+  }
   const identity = await targetKey();
   return withStoreLock(spaceDir, async () => {
     const current = new Map(Object.entries(await readEnv(spaceDir, identity)));
@@ -1564,7 +1931,7 @@ export async function importBackupIntoStore(
         mine === values.get(pick.name) ? 'same' : 'differs'
       );
     });
-    const stored = new Set(await storedSecretFiles(spaceDir));
+    const stored = new Set(await gatedFiles(spaceDir));
     const writtenFiles: BackupImportPick[] = [];
     for (const pick of filePicks) {
       let state: 'absent' | 'same' | 'differs' = 'absent';

@@ -39,7 +39,12 @@ import {
 // anyone the server vouches `vaultPublic` for, while Runner's list holds
 // `PUBLIC_VAULT_MEMBER`, is a `reader`: they list, search and download the
 // owner's own files, and nothing else.
-export type VaultRole = 'owner' | 'member' | 'reader';
+//
+// A member of a board the runner is on (.specs/runner-vault.md "Sharing",
+// Jon 2026-12-30) is `board`: they list, search and download what the rule
+// in postAccess.ts lets them read (the owner's public files and the ones
+// carrying a factiii shared with them), and nothing else.
+export type VaultRole = 'owner' | 'member' | 'reader' | 'board';
 
 /** Who the channel behind `scope` is in `store`: the owner, a member both
  *  halves let in (Runner only), a reader of a public board, or nobody.
@@ -53,15 +58,27 @@ export function vaultRole(
   if (scope.role === 'owner') return 'owner';
   if (store === 'vault') return null;
   if (scope.vault === true && members.has(scope.userId)) return 'member';
-  return scope.vaultPublic === true && members.has(PUBLIC_VAULT_MEMBER) ? 'reader' : null;
+  if (scope.vaultPublic === true && members.has(PUBLIC_VAULT_MEMBER)) return 'reader';
+  // The daemon kept only the boards this runner is on (daemon.ts
+  // `toChannelScope`), so one left is both halves.
+  return (scope.boardIds?.length ?? 0) > 0 ? 'board' : null;
 }
 
-/** All a reader of a public board does: read the owner's files. */
+/** All a reader of a public board does: read the owner's files. A board
+ *  member does the same over the files they may read. */
 const READER_ACTIONS: ReadonlySet<BoardAgentAction> = new Set<BoardAgentAction>([
   'vaultFiles',
   'vaultSearch',
   'vaultDownload',
-  'vaultRead'
+  'vaultRead',
+  // A file's timed lines, of a file they may read.
+  'vaultTranscriptCues',
+  // The names of the runner's own factiiis on files they may read; the
+  // store refuses them every other call of it (runnerFactiiis.ts).
+  'vaultFactiii',
+  // The post of a file they may read and its thread: whoever reads a post
+  // may reply under it and vote on it (postAccess.ts `mayAnswerPost`).
+  'vaultPost'
 ]);
 
 /** Categorize on the runner (categorize.ts): it runs on the owner's machine
@@ -89,9 +106,11 @@ const ENGAGEMENT_ACTIONS: ReadonlySet<BoardAgentAction> = new Set<BoardAgentActi
 
 export function vaultActionAllowed(role: VaultRole, action: BoardAgentAction): boolean {
   if (role === 'owner') return true;
-  if (role === 'reader') return READER_ACTIONS.has(action);
+  if (role === 'reader' || role === 'board') return READER_ACTIONS.has(action);
   return (
     action !== 'vaultShareSet' &&
+    action !== 'vaultFactiiiShares' &&
+    action !== 'vaultPublicSet' &&
     action !== 'vaultOneDrive' &&
     action !== 'vaultRename' &&
     action !== 'vaultAskChange' &&

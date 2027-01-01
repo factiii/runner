@@ -301,6 +301,28 @@ describe('store channel', { skip: !hasDeviceHalf && 'the device half (shared/uti
     assert.ok(listed.files.length > 0);
   });
 
+  it('asks Factiii for a new ticket once when the service did not take the first', async () => {
+    const channel = {} as DataChannelInterface;
+    let asks = 0;
+    // The first ticket is past its time when it arrives; the second is good.
+    noteStoreRunner(channel, async (k: string) => ({
+      publicKey: keys.publicKey,
+      ticket: ticketFor(OWNER, k, asks++ === 0 ? Date.now() - 1 : undefined)
+    }));
+    const listed = (await storeCall(channel, 'vaultFiles', { store: 'runner' }, relay, forwarded)) as { files: RunnerVaultFile[] };
+    assert.ok(listed.files.length > 0);
+    assert.equal(asks, 2);
+    // A ticket the service never takes fails after the one new ask.
+    const stuck = {} as DataChannelInterface;
+    asks = 0;
+    noteStoreRunner(stuck, async (k: string) => {
+      asks++;
+      return { publicKey: keys.publicKey, ticket: ticketFor(OWNER, k, Date.now() - 1) };
+    });
+    await assert.rejects(storeCall(stuck, 'vaultFiles', {}, relay, forwarded), channelEsc(BAD_TICKET));
+    assert.equal(asks, 2);
+  });
+
   it('goes the forwarded way only when Factiii has no key', async () => {
     const channel = {} as DataChannelInterface;
     noteStoreRunner(channel, async () => null);

@@ -93,6 +93,12 @@ describe('embedder install', () => {
     assert.equal(embedderInstalled(paths, 'onnx'), false);
   });
 
+  it('pins torch on a Mac as on Linux: a newer one cannot trace', () => {
+    for (const runtime of ['coreml', 'onnx'] as const) {
+      assert.ok(buildPlan(runtime, '/r').tools[0].args.includes('torch==2.14.1'), runtime);
+    }
+  });
+
   it('serves Linux without Core ML or pyobjc, and keeps torch off PyPI there', () => {
     const plan = buildPlan('onnx', '/p');
     assert.deepEqual(plan.serve, ['-r', '/p/requirements-onnx.txt', '--override', '/p/overrides-onnx.txt']);
@@ -171,7 +177,7 @@ describe('embedder install', () => {
     );
     assert.deepEqual(log, [
       'uv venv --python 3.12 --managed-python --clear venv',
-      'uv pip install --python python torch torchvision open_clip_torch transformers==4.46.3 -r requirements.txt',
+      'uv pip install --python python torch==2.14.1 torchvision==0.29.1 open_clip_torch==3.3.0 transformers==4.46.3 -r requirements.txt',
       'python convert_text.py',
       'python convert_clip.py',
       'uv venv --python 3.12 --managed-python --clear venv',
@@ -201,7 +207,7 @@ describe('embedder install', () => {
     assert.deepEqual(log, [
       'uv venv --python 3.12 --managed-python --clear venv',
       'uv pip install --python python --index-url cpu torch==2.14.1 torchvision==0.29.1',
-      'uv pip install --python python open_clip_torch transformers==4.46.3 onnx onnxscript onnxruntime',
+      'uv pip install --python python open_clip_torch==3.3.0 transformers==4.46.3 onnx onnxscript onnxruntime',
       'python convert_onnx.py text',
       'python convert_onnx.py clip',
       'uv venv --python 3.12 --managed-python --clear venv',
@@ -216,7 +222,7 @@ describe('embedder install', () => {
   it('stops at a failed step and installs nothing', async () => {
     const runnerDir = tmp();
     const run: RunStep = async (bin, args, options) =>
-      args[0] === 'pip' && args[1] === 'install' && args.includes('torch')
+      args[0] === 'pip' && args[1] === 'install' && args.includes('torch==2.14.1')
         ? { code: 1, signal: null, output: 'error: no matching distribution' }
         : fakeRun([])(bin, args, options);
     await assert.rejects(
