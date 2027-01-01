@@ -62,7 +62,9 @@ CAPABILITIES THAT RESEMBLE MALWARE
      the OS keychain (macOS Keychain via `security`, libsecret on Linux,
      DPAPI on Windows).
    - The owner can keep deploy secrets in a local, encrypted store. They are
-     handed to commands only through named jobs the owner defines, and each
+     handed only to named jobs the owner defines, or to a one-off command a
+     session asks to run (`factiii-secrets run`) once someone who holds the
+     password approves it. A command gets only the secrets it names, and each
      use is recorded in an audit log the owner can read.
    - Off by default: the owner can turn on a second, separate store whose key
      is a file on this machine (readable by the runner's user only), so that
@@ -99,7 +101,8 @@ CAPABILITIES THAT RESEMBLE MALWARE
 8. Updating itself
    The runner checks npm and its GitHub Releases (github.com/factiii/runner)
    for a newer @factiii/runner. By default it installs one by itself when
-   nothing is running, about every 6 hours; "factiii-runner update auto off"
+   nothing is running: it looks shortly after it starts, when Factiii
+   announces a release, and once a day. "factiii-runner update auto off"
    turns that off, and then it installs only after a person clicks "Approve
    update" in the Factiii app. It installs only a version newer than the one
    running, only from the npm registry or a GitHub Release tarball that

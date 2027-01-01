@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.11.1] - 2027-01-01
+
+### Changed
+- **The README (the npm page) is rewritten for the runner as it is today**: install from GitHub Releases or npm, the parts, every command, updates, platforms, security and uninstall. It still said npm blocked every release and linked 0.39.0.
+- `DISCLOSURE`: how often the runner looks for an update (after it starts, when a release is announced, once a day), and that an approved one-off command can use deploy secrets, not only a named job. No code changed.
+
 ## [1.11.0] - 2027-01-01
 
 ### Added

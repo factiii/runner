@@ -1,15 +1,22 @@
 # @factiii/runner
 
-A headless daemon that runs Factiii's Board AI agents (Claude-driven coding sessions) on a machine you control. Install it on a workstation, dev box, or VM with a stable network connection. Agents run directly on that machine, so it can drive whatever the machine can: simulators, native builds, platform toolchains. The mobile and web [Factiii](https://factiii.com) clients then connect to it over WebRTC and offload AI work.
+Run Claude Code, Codex or Grok Build on a computer you own, and steer it from the [Factiii](https://factiii.com) web, desktop and phone apps.
+
+The runner is a background program for a Mac, a Linux box or a VM that stays on. You pair it with your Factiii account, and your apps connect to it to open terminals, start AI sessions and run jobs. The work happens on that machine, so an agent can use whatever the machine has: your repositories, simulators, native builds, local AI models.
+
+**Platforms:** macOS is supported. Linux and Windows (through WSL2) are in beta: same version, tested less often.
+
+It gives remote shell access to the computer it runs on. Read [Security](#security) before you install it.
 
 ## Requirements
 
-- Node 20+
-- git and tmux on PATH (installed for you when a space first opens); redis, OrbStack and Tailscale are optional extras
-- The agent CLIs: `claude` and `codex`
-- Optional, by feature: `sops` and `age` (Secrets), Xcode with a simulator (simulator panel, macOS)
+- Node 20 to 24 (the install script brings its own if you have none)
 - A Factiii account
-- Outbound network access to the Factiii API server
+- Outbound internet access
+- A keychain the runner can use: macOS Keychain, or `secret-tool` (libsecret) with an unlocked keyring on Linux
+- Your own sign-in for each AI you use (Claude, Codex or Grok)
+
+Pairing needs nothing else. Other tools, such as git, tmux or Xcode, are needed only by the [parts](#parts) that use them.
 
 ## Install
 
@@ -17,122 +24,183 @@ A headless daemon that runs Factiii's Board AI agents (Claude-driven coding sess
 curl -fsSL https://factiii.com/runner.sh | sh
 ```
 
-It installs the newest release from [github.com/factiii/runner](https://github.com/factiii/runner/releases) after checking its `.sha256`, brings its own Node when the machine has none (or one outside 20 to 24), then runs `factiii-runner setup`. Run it again to update. npm has blocked every release after 0.27.0, so `npm install -g @factiii/runner` installs that old version until npm unblocks the package.
+The script installs the newest [GitHub Release](https://github.com/factiii/runner/releases/latest), then runs `factiii-runner setup`. It refuses a release whose SHA-256 checksum or Ed25519 signature (by Factiii's release key) does not check out. Run it again at any time to update.
 
-Without the script:
+Or from npm:
 
 ```bash
-npm install -g https://github.com/factiii/runner/releases/download/v0.39.0/factiii-runner-0.39.0.tgz
+npm install -g @factiii/runner
 factiii-runner setup
 ```
 
-## Usage
+Each version goes live on npm once its publisher approves it, so npm can be a little behind GitHub Releases.
+
+On a Mac you can use [Factiii Desktop](https://factiii.com/download) instead. It carries its own runner and sets it up without a terminal.
+
+## First run
+
+`factiii-runner setup`:
+
+1. Opens your browser to pair this machine with your account.
+2. Lists the parts and what is already installed.
+3. Offers the **ops user** (macOS and Linux, recommended). It keeps secrets away from AI sessions and needs your admin password once. See [Security](#security).
+4. Offers to start the runner at login. The default is no.
+
+If you said no to the last one, start it yourself and keep the process running:
 
 ```bash
-factiii-runner setup       # install and pair the connector, then list the parts
-factiii-runner connect     # re-pair with a different account
-factiii-runner start       # run the daemon (keep this process alive)
-factiii-runner status      # show current config + credential storage state
-factiii-runner parts list | add | remove | start | stop <part>   # pick what this runner does
-factiii-runner doctor      # check what this machine needs, and fix what the runner may fix
-factiii-runner service install | status | remove   # start at login, restart after a crash
-factiii-runner password    # enter an old connection password once, to remove it (see Security notes)
+factiii-runner start
 ```
 
-`setup` walks you through the browser pairing flow and installs nothing else: the runner starts as a **connector** (pairing plus the encrypted link to your devices). After it finishes, `factiii-runner start` runs the daemon. Everything else is a part you add (below). A board's own toolchain (git, tmux, node, the Claude CLI, and the board's provider CLI when it is Codex) also installs when you first open a space on the board, with progress shown there; `factiii-runner setup --tools` runs the same install from the terminal.
+Then open your runner in the Factiii app, add a board and connect a repository. To install the basic board tools (git, tmux, node and Claude Code) from the terminal, run `factiii-runner setup --tools`. Opening a board in the app installs them too.
 
-### Parts
+If something does not work, run `factiii-runner doctor`.
 
-Each part says what it does, whether it is installed, and about how much disk and memory it costs. The same list is in the app under the runner's Status > Features, where one button adds, removes, starts or stops a part and installs run in the background.
+## Parts
 
-| Part | Needs |
-|---|---|
-| `terminals` | git, tmux, script |
-| `claude` / `codex` | node and that agent CLI |
-| `secrets` | sops and age |
-| `simulator` (macOS) | Xcode and an iOS simulator |
-| `local-ai` | Ollama (start and stop run `ollama serve`) |
-| `vault` | its database, PGlite (installed into the runner folder; removing the part keeps your files) |
+Setup installs only the connector: the pairing and the link to your devices. You add the rest, in the app (the runner's Status > Features) or with `factiii-runner parts add <part>`.
 
-- `add` runs the `doctor` fixes for that part's requirements only. What needs `sudo` or a settings pane is printed, never run.
-- `remove` uninstalls only what `add` installed (kept in `parts.json` in the runner folder), never node, git or script, and never a tool another installed part uses.
-- A part already on the machine reads as installed, so updating an existing runner changes nothing.
-
-`doctor` is the first thing to run when a board reports "Couldn't initialize the environment". It prints the resolved location of every tool the runner needs and the PATH it searched, which separates a tool that is genuinely absent from one that is installed somewhere the runner cannot see.
-
-### The checklist (`doctor`)
-
-`doctor` prints a checklist of the machine at any time. Each item says which feature needs it and whether it is required, so nobody installs Xcode for a runner that never shows a simulator. Only the connector's items are required; every tool is optional, named by the part that needs it. An unmet item gets one of two things:
-
-- **"Fix it for me? [Y/n]"** when no administrator is needed: a tool Homebrew or npm installs (tmux, sops, age, the agent CLIs), or the runner's own folder. With a yes the runner installs tools and nothing else.
-- **The command to copy** when it needs `sudo` or is your decision to make: packages on Linux (apt, dnf, pacman), sleep and power settings, automatic login, lingering. The runner prints it and never runs it.
-
-The tools of this checklist (git, tmux, script, node, claude, codex, redis, sops, age, OrbStack, Tailscale) also show in the app, item by item, under the runner's Status > Features. Initialize installs the basics (git, tmux, script, node, claude); each extra (codex, redis for live agent status in terminals, sops and age, OrbStack for containers, Tailscale for remote access) has its own Install button, and Connect Codex installs codex itself. Tailscale's Install also starts tailscaled as a system service (your password, once), makes you its operator, and runs `tailscale up`: open the "Sign in to Tailscale" button it shows, or set `TAILSCALE_AUTH_KEY` (an auth key, or an OAuth client secret with `?preauthorized=true` and its tags) in the runner's environment to join with no sign-in. Screen Sharing then works at `vnc://<its tailnet IP>`, even when Factiii is down.
-
-`doctor` exits 1 while a required item is unmet and 0 otherwise. Without a terminal, or with `--no-fix`, it only reports: it asks nothing and changes nothing. `--json` prints the same report for a script.
-
-sops is not packaged for Debian, Ubuntu or Fedora; there `doctor` points at the release page instead of offering an install.
-
-### Always on (`service`)
-
-```bash
-factiii-runner service install   # start at login, restart after a crash
-factiii-runner service status    # installed? running? what it runs, where it logs
-factiii-runner service remove    # stop it and delete what install wrote
-```
-
-`setup` offers this at the end ("Keep this runner running after a restart?"). It uses the operating system's own service manager, for the current user, without `sudo`:
-
-| | What is installed | Where |
+| Part | What it adds | Needs |
 |---|---|---|
-| macOS | a LaunchAgent | `~/Library/LaunchAgents/com.factiii.runner.plist` |
-| Linux | a systemd user service | `~/.config/systemd/user/factiii-runner.service` |
-| Windows | a scheduled task at logon | task `FactiiiRunner`, files in `~/.factiii-runner/service/` |
+| `terminals` | Shells, and a clone of each board's repository | git, tmux, script |
+| `claude` | Claude Code | node, the `claude` CLI |
+| `codex` | OpenAI Codex | node, the `codex` CLI |
+| `grok` | xAI Grok Build | the `grok` CLI |
+| `secrets` | An encrypted store for deploy keys, used by jobs | sops, age |
+| `simulator` | An iOS simulator you can watch and control (macOS) | Xcode, an iOS simulator |
+| `local-ai` | AI models on this machine | Ollama |
+| `local-ai-model` | A model picked to fit this machine | `local-ai` |
+| `vault-storage` | Your files, kept on this machine | nothing else |
+| `vault-search` | Search files by what they say (Apple silicon or Linux) | `vault-storage` |
+| `vault-transcripts` | Search video and audio by what was said (Apple silicon or Linux) | `vault-storage` |
 
-- The service runs `factiii-runner start` with the node and the runner that were installed when you ran `service install`, and the PATH of that terminal. If you move to another Node version or reinstall the runner somewhere else, run `service install` again: it rewrites its file and restarts the service.
-- It restarts the runner after a crash, not after a stop: a runner you disconnect from your account in Settings stays down.
-- Updates approved from the app work as before, and the runner also updates itself when nothing is running (on by default; `factiii-runner update auto off`). It relaunches itself; the service is not involved. A new version that fails to start is rolled back to the one before (`factiii-runner update status`).
-- Output goes to `~/.factiii-runner/logs/runner.log`. When it passes 10 MB the runner copies it to `runner.log.1` (replacing the last one) and empties it, at start and once an hour, so the two files are all it ever keeps.
-- If a runner is already running when you install the service (started by hand, or under another process manager), the service is written but not started, so there are never two. Stop the old one and run `service install` again.
-- `install` refuses to overwrite a file of the same name that it did not write, and `remove` deletes only what `install` wrote.
-- A runner set up with `FACTIII_RUNNER_DIR` gets its own service name and log.
+- `factiii-runner parts list` shows what is installed and about how much disk and memory each part uses.
+- `parts add` installs only what needs no administrator. For the rest, including tmux and the AI CLIs, it prints what to do.
+- `parts remove` uninstalls only what the runner installed, and never a tool another part still needs.
 
-**After a restart with nobody at the machine.** The service starts when its user logs in, and the key that opens the runner's config is in that user's keychain, which is locked until then. So an unattended machine needs one more thing, and it is yours to decide. The runner explains it and never does it:
+## Commands
 
-- **macOS:** automatic login (System Settings > Users & Groups > Automatically log in as). It is a security trade: anyone who can reach the Mac gets a logged-in session, and macOS does not offer it while FileVault is on.
-- **Linux:** `sudo loginctl enable-linger <user>` starts user services at boot. The login keyring still has to be unlocked for the runner to read its config.
-- **Windows:** automatic logon (`netplwiz`), with the same trade as macOS.
-- **Sleep and power:** `service install` and `doctor` print the commands (`pmset` on macOS, including "start up automatically after a power failure"). They never run them.
+Add `--help` to any command for its options.
 
-**Secrets stay locked after a restart.** The board password is never stored. The runner comes back by itself, but each board's secrets stay locked until someone unlocks them from the app.
+**Set up and run**
 
-### What works on each platform today
+| Command | What it does |
+|---|---|
+| `setup` | Pair this machine and choose the optional extras |
+| `connect` | Pair again, for example with another account |
+| `start` | Run the runner |
+| `status` | Show the server, the runner's name and its boards |
+| `doctor` | Check what this machine needs and offer fixes |
+| `parts list`, `add`, `remove`, `start`, `stop`, `unload` | Manage parts |
+| `parts clean` | List files the runner can make again; `--confirm` removes them |
+| `service install`, `status`, `remove` | Start at login |
+| `update status`, `update auto on`, `update auto off` | Automatic updates |
 
-- **macOS:** everything above. The LaunchAgent has not yet been run on a real Mac by us; its file is checked with `plutil` and its commands are tested against a fake launchd.
-- **Linux:** the runner, the checklist and the service file are implemented. The libsecret keychain path and the systemd unit are untested on a real machine (beta).
-- **Windows:** a runner that hosts boards needs WSL2, because tmux and redis have no Windows build; install the runner inside WSL2 and it is a Linux runner. On Windows itself `doctor` says WSL2 is missing, and the scheduled task is implemented but untested (beta).
+**Jobs and secrets, from any terminal**
 
-## Security notes
+| Command | What it does |
+|---|---|
+| `login`, `logout` | Sign this terminal in to your account, or out |
+| `runners` | List the runners you may use on a board |
+| `job [name]` | Call a job on a runner; `--list` shows the jobs |
+| `cancel <callId>` | Cancel a job call |
+| `secret set <KEY>` | Send an encrypted secret for approval |
+| `verify-ip` | Confirm this terminal's address with your authenticator code |
+| `audit` | Print a runner's audit log (owner only) |
 
-The credentials the runner itself stores in `~/.factiii-runner/` — each board's GitHub PAT (`<board>/.creds/`), and the pairing JWT (`config.json`) — are **encrypted at rest** with AES-256-GCM at permissions `0600`, all under the same machine keychain key. Existing plaintext files migrate automatically on the first read; no re-pairing. A board's `onedrive.json`, left by the since-removed runner OneDrive index, is deleted on the first read: nothing uses it. The Claude/Codex sign-ins are not in this list: see Provider sign-ins below.
+**Back up, move, erase**
 
-**There is no plaintext fallback.** A host with no usable keychain (headless Linux without libsecret, a CI container, a locked login keyring) stores nothing at all: `setup` refuses, and a running daemon connects but fails every credential read and write. It tells you which tool is missing and how to install it, both on the console and in Runner Settings → Secrets. Fix the keyring, restart, and it picks up where it left off.
+| Command | What it does |
+|---|---|
+| `backup export`, `backup restore` | One board's secrets, as an encrypted file |
+| `migrate export`, `import`, `check` | Move the runner to another machine |
+| `nuke` | Erase everything the runner holds and unpair it |
 
-### The machine key, and the connection password that is gone
+**Advanced**
 
-1. **Machine key (always).** A 32-byte key in the OS keychain — macOS Keychain, libsecret on Linux, DPAPI on Windows. Bound to the logged-in OS user, so the daemon works unattended. The runner touches exactly one keychain item (`factiii-runner` / `config-encryption-key`) and never deletes anything; if that item exists but can't be read, it reports the problem rather than minting a replacement over the top of it.
-2. **Connection password (removed).** Older versions let you put a password on top of the machine key. It sealed the GitHub connections (and the OneDrive ones of the since-removed runner OneDrive index) under a data key (`vault-key.json`), so a password-protected runner came up locked after every restart (including auto-update) and could not clone, deploy, or even show which GitHub user was connected until someone typed it. That password can no longer be set or changed. The connections are sealed under the machine key alone, like the pairing config, and the runner reads them the moment it starts. Values that must stay behind a password belong in deploy secrets (below).
+| Command | What it does |
+|---|---|
+| `ops` | The ops user: secrets and jobs under their own system user |
+| `devvm` | Run sessions in a virtual machine (macOS) |
+| `ai-account`, `store`, `gatekeeper` | Run the runner and its AI in their own macOS user |
+| `status-page` | Send heartbeats to a status page |
+| `set-server <url>` | Change the server address, keeping the pairing |
+| `mail-reset` | Set up secure chat's Vault mailbox again after a new phone |
+| `password` | Remove the connection password a very old version may have set |
 
-**Upgrading a runner that has a password set: one unlock, then never again.** Connection files written before this change are still in the old envelope. With no password set they are converted at the first start. With a password set, the runner needs it **one last time**: it starts, connects, and reports those files as locked (console, and Runner Settings → Secrets) rather than as "no repository". Enter the password once — in the app, at the terminal prompt `start` shows, or with `factiii-runner password` on a host with neither — and every board's files are rewritten under the machine key together. A file is rewritten only after it has been decrypted, through a temp file and a rename, so a failed conversion leaves the old file as it was. **An update approved from the app never waits at a terminal for this.** The relaunch after a self-update skips the terminal prompt even when the runner was started in a terminal — nobody is sitting at it — so the runner connects with those connections locked, prints the problem and the ways to unlock, and the app asks its owner for the password in the same banner that offered the update, on any page. A runner that is unlocked with `factiii-runner password` while it is running notices within a few seconds and tells its connected clients.
+`doctor` asks before each fix, and prints anything that needs an administrator instead of running it. It exits 1 while something required is missing. With `--no-fix` or `--json` it only reports.
 
-**When the vault file goes.** As soon as no file is left in the old envelope — at start, or right after that unlock — `vault-key.json` is renamed to `vault-key.retired.json` and the password stops existing: no later restart asks for it. A runner that has a password set but nothing sealed under it loses the password at start without being asked. If a file will not decrypt even with the vault open, it is left in place and named on the console, and the vault stays until that board is reconnected (which replaces the file).
+## Always on
 
-### Provider sign-ins
+```bash
+factiii-runner service install
+```
 
-The Claude/Codex OAuth files are written by those CLIs into each board's state dir (`<board>/claude`, `<board>/codex`) or the OS keychain, and the CLIs own them. **The runner does not encrypt them.** An earlier version of this section said they were sealed between sessions; no code does that, and the files are exactly as the CLI left them.
+This starts the runner when you log in and restarts it after a crash. It is for your user only and needs no `sudo`. It can be turned on only from a terminal on the machine, never from the app.
 
-> **Beta on Linux and Windows.** Only the macOS Keychain path has been tested end to end. The libsecret (`secret-tool`) and Windows DPAPI paths are implemented but unverified — we have no machine to exercise them on yet. They now fail closed rather than degrading, so the expected failure mode is "the runner says it can't store credentials", not silent plaintext. Please report it if you hit that.
+| System | What it adds |
+|---|---|
+| macOS | LaunchAgent `~/Library/LaunchAgents/com.factiii.runner.plist` |
+| Linux | systemd user service `~/.config/systemd/user/factiii-runner.service` |
+| Windows | Scheduled task `FactiiiRunner` |
 
-What this protects is **offline** access to the files without the login keychain: a synced folder, a backup, a disk read on another machine. It does **not** protect against someone signed in as the runner's OS user, nor a compromised runner host — the daemon can always read what it can use. Only run a runner on a machine you trust, and only pair with accounts you own.
+- Logs go to `~/.factiii-runner/logs/runner.log`. At 10 MB it moves to `runner.log.1`, and only those two are kept.
+- If you move to another Node, run `service install` again.
+- **After a restart, someone has to log in** before the runner can read its key. For an unattended machine you can turn on automatic login, but then anyone who can reach the machine gets a logged-in session, and macOS does not offer it with FileVault on. On Linux, `loginctl enable-linger` starts the service at boot, but the keyring still has to be unlocked.
+- **Boards' secrets lock again** at every restart, until someone enters the board password in the app.
+- A sleeping computer runs nothing. `doctor` prints the commands that keep it awake.
 
-The deploy **Secrets** panel is a separate store with a different model: sops/age, under a password supplied per operation and never cached. The two passwords are independent on purpose — deploy secrets never need to be read unattended, connection tokens do, which is why connection tokens no longer sit behind any password. See `.specs/runner-secrets-store.md`.
+## Updates
+
+The runner updates itself when nothing is running on it. It looks shortly after it starts, when Factiii announces a release, and once a day.
+
+- It installs the signed GitHub Release, and refuses one whose checksum or signature does not check out. If npm has a newer version than GitHub, it installs that one from npm.
+- It keeps a copy of the version it replaces. If the new one fails to start, the old one comes back and the failed version is not installed automatically again.
+- `factiii-runner update auto off` turns this off. You can then update from the app or with the install script.
+- The runner inside Factiii Desktop updates with the app.
+
+What changed in each version: [CHANGELOG](https://github.com/factiii/runner/blob/main/apps/runner/CHANGELOG.md).
+
+## Platforms
+
+- **macOS:** supported.
+- **Linux (beta):** everything but the simulator and the other macOS-only features. The libsecret keychain and the systemd service have not been verified on a real machine.
+- **Windows (beta):** install the runner inside WSL2, where it is a Linux runner. Directly on Windows it can only pair and connect, because tmux has no Windows build. The DPAPI key storage and the scheduled task there have not been verified on a real machine.
+
+## Security
+
+Install the runner only on a computer you trust, and pair it only with an account you own. [DISCLOSURE](https://github.com/factiii/runner/blob/main/apps/runner/DISCLOSURE) lists everything it does that could look like malware, why, and how you control it.
+
+**Who can use it.** You, and board members you give a level. None is the default. Jobs lets a member call jobs, and watch and control the simulator and browser panels. Shell is a real shell as the runner's user, so give it only to people you would trust with the machine. If you share files from the runner, members of that board can read those files, whatever their level.
+
+**The link.** Your apps connect over WebRTC, which is encrypted. When no WebRTC route works, the link goes through Factiii's server, **which could read what it carries**, terminals included. The app shows when that is the case. Passwords, secret values, Vault files and sign-ins are refused on that link. Factiii's server also sets up each connection and says who is connecting, so a direct link protects against a server that reads, not against one that has been taken over.
+
+**What is encrypted on disk.** The pairing token and GitHub connections, with AES-256-GCM under a key in your system's keychain. There is no plaintext fallback: without a usable keychain, setup stops. This protects a backup, a synced folder or a stolen disk. It does **not** protect against someone signed in as the runner's user, or against a compromised machine.
+
+**What is not.** The Claude, Codex and Grok sign-ins are kept by those CLIs, as they store them. The runner does not encrypt them.
+
+**Deploy secrets.** Each board has its own store, encrypted with sops and age under a board password that is never saved.
+
+- A job or command gets only the secrets it names, and their values are removed from its output. Each use is written to an audit log.
+- A password unlocks one use, or a period you pick, up to 12 hours. The key stays in memory for that time.
+- You can let chosen jobs run with no password (off by default). Their secrets are in a separate store whose key is a file on this machine. Without the ops user, any session on the machine can read that file.
+- **Without the ops user, secrets are not protected from sessions on the same machine.** An AI session, or a member with Shell, runs as the same user as the runner and can reach secrets while they are unlocked. The ops user moves the secrets and jobs to a separate system user that sessions cannot read.
+
+**Your files.** The Vault is for you alone, and only local AI (Ollama) can read it. It is encrypted only after you set up a Vault key, and while it is unlocked, anyone in control of the runner's user can read it. [SECURITY.md](https://github.com/factiii/runner/blob/main/SECURITY.md) has the details and how to report a problem.
+
+## Uninstall
+
+```bash
+factiii-runner nuke
+```
+
+This erases everything the runner holds, **secrets and Vault files included**, removes the login service, unpairs the runner and offers to remove the npm package. That includes its copies of your repositories, so push work you want to keep. Nothing can be recovered without a backup. If you set up the ops user, it prints what is left for an administrator to remove.
+
+To remove only the program and keep its data in `~/.factiii-runner`:
+
+```bash
+factiii-runner service remove
+npm uninstall -g @factiii/runner
+```
+
+Questions: support@factiii.com
